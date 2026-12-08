@@ -1,0 +1,40 @@
+#include "cstdlib/cstdlib.th"
+#include "cstring/cstring.th"
+#include "entry.th"
+#include "rc.th"
+#include "void.th"
+/* S02 from c-kernel-cache-lab/src/bug_harness.c (lines 49-59).
+ * The C program has undefined behavior and must not be run without a checker. */
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+_Safe int kclab_bug_spatial_heap_overflow(size_t n) {
+  /* Only 16 bytes are allocated. */
+  Ptr<char> packet = c2tc_ptr_from_any_default_owned<char>(refcount_malloc(16));
+  if ((packet).is_null()) {
+    int __c2tc_return_0 = -1;
+    return __c2tc_return_0;
+  }
+
+  /* Written length is n + 16; any n > 0 exceeds the 16-byte buffer. */
+  c2tc_discard<AnyPtr>(refcount_memset((packet).to_any(), 0x41, n + 16));
+  int out = (packet).read_at((ptrdiff_t)(0));
+  c2tc_free_typed<char>((packet).clone());
+  int __c2tc_return_1 = out;
+  return __c2tc_return_1;
+}
+
+static _Safe int __c2tc_main(int, Ptr<Ptr<char>>);
+_Unsafe int main(int argc, char **argv) {
+  C2TCArgv __c2tc_args = C2TCArgv::from_native(argv);
+  int __c2tc_status = __c2tc_main(argc, __c2tc_args.as_ptr());
+  return __c2tc_status;
+}
+static _Safe int __c2tc_main(int argc, Ptr<Ptr<char>> argv) {
+  (void)(void)0;
+  /* bug path: n = 1, memset writes 17 bytes into a 16-byte buffer.
+     normal path: n = 0, memset writes exactly 16 bytes. */
+  int __c2tc_return_2 = kclab_bug_spatial_heap_overflow(argc > 1 ? 1u : 0u);
+  return __c2tc_return_2;
+}

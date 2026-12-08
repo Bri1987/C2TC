@@ -1,0 +1,15 @@
+#ifndef C2TC_RC_TEST_COUNTS_H
+#define C2TC_RC_TEST_COUNTS_H
+
+#include "rc.th"
+
+// The fixture holds a weak observer while reading a possibly expired block.
+_Unsafe static unsigned c2tc_test_weak_count<R>(const void *control) {
+    return ((const RcData<R> *)control)->weak_count;
+}
+
+_Unsafe static int c2tc_test_borrow_count<T>(void *control) {
+    return c2tc_rc_value<RefCell<T>>(control)->borrow_count.get();
+}
+
+#endif

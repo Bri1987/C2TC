@@ -1,0 +1,61 @@
+#include "termios/shim.th"
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_TERMIOS_FIELDS(F, C) \
+    F(C, Value, (tcflag_t), c_iflag, offsetof(struct termios, c_iflag), 0) \
+    F(C, Value, (tcflag_t), c_oflag, offsetof(struct termios, c_oflag), 0) \
+    F(C, Value, (tcflag_t), c_cflag, offsetof(struct termios, c_cflag), 0) \
+    F(C, Value, (tcflag_t), c_lflag, offsetof(struct termios, c_lflag), 0) \
+    F(C, Value, (cc_t), c_line, offsetof(struct termios, c_line), 0) \
+    F(C, Array, (unsigned char), c_cc, offsetof(struct termios, c_cc), NCCS) \
+    F(C, Value, (speed_t), c_ispeed, offsetof(struct termios, c_ispeed), 0) \
+    F(C, Value, (speed_t), c_ospeed, offsetof(struct termios, c_ospeed), 0)
+
+#define C2TC_WINSIZE_FIELDS(F, C) \
+    F(C, Value, (__typeof__(((Winsize){0}).ws_row)), ws_row, offsetof(struct winsize, ws_row), 0) \
+    F(C, Value, (__typeof__(((Winsize){0}).ws_col)), ws_col, offsetof(struct winsize, ws_col), 0) \
+    F(C, Value, (__typeof__(((Winsize){0}).ws_xpixel)), ws_xpixel, offsetof(struct winsize, ws_xpixel), 0) \
+    F(C, Value, (__typeof__(((Winsize){0}).ws_ypixel)), ws_ypixel, offsetof(struct winsize, ws_ypixel), 0)
+
+// c_cc 的现有目标表示仍为 FixedArray；转换仅负责真实 NCCS 元素和原生字段。
+C2TC_DEFINE_NATIVE_CLONE(Termios, C2TC_TERMIOS_FIELDS)
+
+_Safe Termios Termios::from_libc(const struct termios *_Borrow source) {
+    Vec<unsigned char> values = Vec<unsigned char>::new();
+    for (size_t i = 0; i < NCCS; ++i) values.push(source->c_cc[i]);
+    Termios result = {
+        .c_iflag = source->c_iflag, .c_oflag = source->c_oflag,
+        .c_cflag = source->c_cflag, .c_lflag = source->c_lflag,
+        .c_line = source->c_line,
+        .c_cc = FixedArray<unsigned char>::from_vec(values),
+        .c_ispeed = source->c_ispeed, .c_ospeed = source->c_ospeed
+    };
+    return result;
+}
+
+// 内联原生数组的容量来自 NCCS；已有短/长目标值只复制两边共同的有效元素。
+_Safe struct termios Termios::to_libc(const This *_Borrow this) {
+    struct termios result = {0};
+    result.c_iflag = this->c_iflag;
+    result.c_oflag = this->c_oflag;
+    result.c_cflag = this->c_cflag;
+    result.c_lflag = this->c_lflag;
+    result.c_line = this->c_line;
+    result.c_ispeed = this->c_ispeed;
+    result.c_ospeed = this->c_ospeed;
+    size_t count = this->c_cc.length() < NCCS ? this->c_cc.length() : NCCS;
+    for (size_t i = 0; i < count; ++i) result.c_cc[i] = *this->c_cc.get(i);
+    return result;
+}
+
+// 对应 Record 派生；使用源字段偏移，原生 _Impl 在本模块只定义一次。
+C2TC_DEFINE_NATIVE_RECORD(Termios, sizeof(struct termios), C2TC_TERMIOS_FIELDS)
+
+// 对应 ByteRepr 派生；只写源字段，保留 padding 和未声明的源字段字节。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Termios, sizeof(struct termios), c2tc_termios, C2TC_TERMIOS_FIELDS)
+
+// 对应 Record 派生；使用源字段偏移，原生 _Impl 在本模块只定义一次。
+C2TC_DEFINE_NATIVE_RECORD(Winsize, sizeof(struct winsize), C2TC_WINSIZE_FIELDS)
+
+// 对应 ByteRepr 派生；只写源字段，保留 padding 和未声明的源字段字节。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Winsize, sizeof(struct winsize), c2tc_winsize, C2TC_WINSIZE_FIELDS)

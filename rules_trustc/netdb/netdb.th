@@ -1,0 +1,7 @@
+#ifndef C2TC_RULE_NETDB_H
+#define C2TC_RULE_NETDB_H
+#include "netdb/shim.th"
+#include <netdb.h>
+_Safe int refcount_getaddrinfo(Ptr<char> a0, Ptr<char> a1, Ptr<Addrinfo> a2, Ptr<Ptr<Addrinfo>> a3);
+_Safe void refcount_freeaddrinfo(Ptr<Addrinfo> a0);
+#endif

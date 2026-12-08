@@ -1,0 +1,130 @@
+#include "libc2tc.th"
+#include "rc_test_counts.th"
+#include "libc2tc_macros.th"
+
+_Safe FixedArray<unsigned char> bytes(size_t length) {
+    Vec<unsigned char> values = Vec<unsigned char>::with_capacity(length);
+    for (size_t i = 0; i < length; ++i) values.push(0);
+    return FixedArray<unsigned char>::from_vec(values);
+}
+
+typedef struct PositionRecord {
+    int first, second;
+} PositionRecord;
+C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(PositionRecord, PositionRecordRepr)
+#define POSITION_FIELDS(F) \
+    F((int), first, offsetof(PositionRecord, first), sizeof(int), (0), (this->first), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>())) \
+    F((int), second, offsetof(PositionRecord, second), sizeof(int), (0), (this->second), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
+C2TC_DEFINE_RECORD((PositionRecord), sizeof(PositionRecord), POSITION_FIELDS)
+C2TC_DEFINE_BYTE_REPR((PositionRecord), sizeof(PositionRecord), POSITION_FIELDS, true)
+C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(PositionRecord, PositionRecordRepr)
+
+_Safe _Bool inline_field_distance(void) {
+    Value<PositionRecord> owner = c2tc_value_new<PositionRecord>((PositionRecord){1, 2});
+    Ptr<PositionRecord> record = Ptr<PositionRecord>::from_stack_single(&_Const owner);
+    Ptr<int> member = c2tc_value_field_ptr<PositionRecord, int>(&_Const owner,
+        PositionRecord::record(), offsetof(PositionRecord, second));
+    C2TCByteRepr<PositionRecord> repr = c2tc_byte_repr_ops<PositionRecordRepr>();
+    Ptr<unsigned char> start = c2tc_reinterpret_cast_with_source<PositionRecord, unsigned char>(
+        &_Const record, &_Const repr);
+    Ptr<unsigned char> field = c2tc_reinterpret_cast<int, unsigned char>(&_Const member);
+    ptrdiff_t expected = (ptrdiff_t)offsetof(PositionRecord, second);
+    ptrdiff_t forward = field.difference(&_Const start);
+    ptrdiff_t backward = start.difference(&_Const field);
+    return forward == expected && backward == -expected;
+}
+
+_Safe int main(int argc, char **argv) {
+    _Static_assert(sizeof(void *) != 8 || sizeof(Ptr<int>) == 40,
+                   "source layout must not enlarge a 64-bit Ptr");
+    Value<FixedArray<unsigned char>> a = c2tc_value_new<FixedArray<unsigned char>>(bytes(1));
+    Value<FixedArray<unsigned char>> b = c2tc_value_new<FixedArray<unsigned char>>(bytes(1));
+    Ptr<unsigned char> left = Ptr<unsigned char>::from_stack_array(&_Const a);
+    Ptr<unsigned char> right = Ptr<unsigned char>::from_stack_array(&_Const b);
+    size_t la = left.address(), ra = right.address();
+    size_t distance = la < ra ? ra - la : la - ra;
+    if (distance == 0 || distance > 1024 * 1024) return 1;
+    // 两个真实存储均扩大到包含该下标，随后取合法元素，强制造出旧模型的地址碰撞。
+    c2tc_value_write<FixedArray<unsigned char>>(&_Const a, bytes(distance + 1));
+    c2tc_value_write<FixedArray<unsigned char>>(&_Const b, bytes(distance + 1));
+    Ptr<unsigned char> lp = left.offset_by(la < ra ? (ptrdiff_t)distance : 0);
+    Ptr<unsigned char> rp = right.offset_by(ra < la ? (ptrdiff_t)distance : 0);
+    if (lp.address() != rp.address() || lp.eq(&_Const rp)) return 2;
+    if (lp.partial_cmp(&_Const rp) == PtrEqual) return 3;
+    Ptr<unsigned char> before = left.offset_by(-1);
+    if (before.partial_cmp(&_Const left) != PtrLess ||
+        left.partial_cmp(&_Const before) != PtrGreater) return 23;
+    Ptr<unsigned char> low = Ptr<unsigned char>::address_only(1);
+    Ptr<unsigned char> high = Ptr<unsigned char>::address_only(SIZE_MAX);
+    if (low.partial_cmp(&_Const high) != PtrLess) return 24;
+    lp.write(17); rp.write(29);
+    if (lp.read() != 17 || rp.read() != 29) return 4;
+    AnyPtr le = lp.to_any(), re = rp.to_any();
+    if (le.eq(&_Const re)) return 5;
+    size_t li = le.to_int(), ri = re.to_int();
+    if (li == ri) return 9;
+    Ptr<unsigned char> li_back = Ptr<unsigned char>::from_int(li);
+    Ptr<unsigned char> ri_back = Ptr<unsigned char>::from_int(ri);
+    if (!li_back.eq(&_Const lp) || !ri_back.eq(&_Const rp) ||
+        li_back.read() != 17 || ri_back.read() != 29) return 10;
+    // Distinct positions must remain distinct when compared as object bytes.
+    C2TCByteValue lbits = C2TCByteValue::object(le.clone());
+    C2TCByteValue rbits = C2TCByteValue::object(re.clone());
+    size_t encoded = lbits.bits();
+    if (encoded == 0 || encoded == rbits.bits()) return 11;
+    C2TCByteValue zero = C2TCByteValue::object(c2tc_any_null());
+    if (zero.bits() != 0) return 12;
+    unsigned stable_weaks = a.weak_ref_count();
+    for (int i = 0; i < 200; ++i) {
+        C2TCByteValue alias = C2TCByteValue::object(lp.to_any());
+        if (alias.bits() != encoded) return 13;
+    }
+    if (a.weak_ref_count() != stable_weaks) return 14;
+    {
+        RefMut<FixedArray<unsigned char>> guard = a.deref()->borrow_mut();
+        if (lbits.bits() != encoded) return 15;
+    }
+    // Cached identity metadata cannot retain the object, and is swept after expiration.
+    ValueWeak<int> observed = ValueWeak<int>::empty();
+    size_t expired_bits = 0;
+    {
+        Value<int> local = c2tc_value_new<int>(7);
+        ValueWeak<int> watch = ValueWeak<int>::new(&_Const local);
+        safe_swap<ValueWeak<int>>(&_Mut observed, &_Mut watch);
+        Ptr<int> local_pointer = Ptr<int>::from_stack_single(&_Const local);
+        C2TCByteValue local_bits = C2TCByteValue::object(local_pointer.to_any());
+        expired_bits = local_bits.bits();
+        if (local.strong_ref_count() != 1) return 17;
+    }
+    if (observed.strong_ref_count() != 0) return 18;
+    if (lbits.bits() != encoded) return 19;
+    // The public count is zero after the payload dies. Inspect the retained
+    // header here to verify that the identity cache released its observer.
+    _Unsafe if (c2tc_test_weak_count<RefCell<int>>(observed.identity()) != 1) return 20;
+    {
+        Value<int> local = c2tc_value_new<int>(7);
+        Ptr<int> local_pointer = Ptr<int>::from_stack_single(&_Const local);
+        C2TCByteValue local_bits = C2TCByteValue::object(local_pointer.to_any());
+        if (local_bits.bits() == expired_bits) return 21;
+    }
+    if (argc == 3) { Ptr<unsigned char> invalid = Ptr<unsigned char>::from_int(encoded); int result = invalid.read(); return result; }
+    if (argc > 1) {
+        // A fragment from a different pointer cannot supply the missing provenance.
+        C2TCObjectBytes first = C2TCObjectBytes::zeroed(sizeof(size_t));
+        C2TCObjectBytes second = C2TCObjectBytes::zeroed(sizeof(size_t));
+        first.view_mut().pointer(le.clone()); second.view_mut().pointer(re.clone());
+        first.view_mut().sub_mut(sizeof(size_t) - 1, sizeof(size_t)).copy_from(
+            second.view().sub(sizeof(size_t) - 1, sizeof(size_t)));
+        AnyPtr invalid = first.view().pointer();
+        return 8;
+    }
+    Ptr<char> lc = c2tc_reinterpret_cast<unsigned char, char>(&_Const lp);
+    Ptr<char> rc = c2tc_reinterpret_cast<unsigned char, char>(&_Const rp);
+    if (lc.eq(&_Const rc) || lc.read() != 17 || rc.read() != 29) return 6;
+    C2TCByteValue char_bits = C2TCByteValue::object(lc.to_any());
+    if (char_bits.bits() != encoded) return 16;
+    Ptr<char> recovered = c2tc_ptr_from_any_default<char>(&_Const le);
+    if (!recovered.eq(&_Const lc)) return 7;
+    if (!inline_field_distance()) return 22;
+    return 0;
+}

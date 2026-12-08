@@ -1,0 +1,8 @@
+#ifndef C2TC_TEST_IFADDRS_BASIC_H
+#define C2TC_TEST_IFADDRS_BASIC_H
+
+#include "ifaddrs/shim.th"
+
+_Safe int c2tc_test_ifaddrs_other(const Ifaddrs * _Borrow node);
+
+#endif

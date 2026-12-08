@@ -1,0 +1,132 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "stat/stat.th"
+#include "pwd/pwd.th"
+#include "pwd_query_shim.h"
+#include "compat.th"
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <string.h>
+_Safe int records_defaults(void);
+_Unsafe int c2tc_test_pwd_calls(void);
+_Unsafe void c2tc_test_pwd_reset(void);
+
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<char> buffer(size_t count) {
+    Vec<char> bytes = Vec<char>::new(); for (size_t i = 0; i < count; ++i) bytes.push('!');
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<Passwd> record(void) { Passwd value = (Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()}; Ptr<Passwd> result = Ptr<Passwd>::alloc(value); return result; }
+_Safe static Ptr<Stat> stat_record(void) { Stat value = (Stat){0}; Ptr<Stat> result = Ptr<Stat>::alloc(value); return result; }
+_Safe static Ptr<Ptr<Passwd>> result_slot(void) { Ptr<Passwd> empty = Ptr<Passwd>::null(); Ptr<Ptr<Passwd>> result = Ptr<Ptr<Passwd>>::alloc(empty); return result; }
+_Safe static void delete_user(const Ptr<Passwd> *_Borrow user) {
+    { StrongPtr<Passwd> guard_root = user->upgrade(); BorrowRef<Passwd> guard = guard_root.borrow(); guard.deref()->pw_name.delete(); guard.deref()->pw_passwd.delete(); guard.deref()->pw_gecos.delete(); guard.deref()->pw_dir.delete(); guard.deref()->pw_shell.delete(); }
+    user->delete();
+}
+_Unsafe static int check_stat(const char *name) {
+    Ptr<char> path = text(name); Ptr<Stat> value = stat_record(); Ptr<int64_t> modified = c2tc_field_ptr<Stat, int64_t>(&_Const value, Stat::record(), offsetof(Stat, st_mtime));
+    struct stat native; if (stat(name, &native) != 0 || refcount_stat(path.clone(), value.clone()) != 0) return 1;
+    { StrongPtr<Stat> guard_root = value.upgrade(); BorrowRef<Stat> guard = guard_root.borrow(); if (guard.deref()->st_atim.tv_nsec != native.st_atim.tv_nsec || guard.deref()->st_mtim.tv_nsec != native.st_mtim.tv_nsec || guard.deref()->st_ctim.tv_nsec != native.st_ctim.tv_nsec || guard.deref()->st_size != 3 || guard.deref()->st_ino != (uint64_t)native.st_ino || guard.deref()->st_mode != (uint32_t)native.st_mode) return 2; }
+    if (modified.read() != (int64_t)native.st_mtime) return 3;
+    modified.write(-17); { StrongPtr<Stat> guard_root = value.upgrade(); BorrowRef<Stat> guard = guard_root.borrow(); if (guard.deref()->st_mtime != -17) return 4; }
+    int fd = open(name, O_RDONLY); if (fd < 0) return 5;
+    int registered = fd;
+    if (refcount_fstat(registered, value.clone()) != 0 || modified.read() != (int64_t)native.st_mtime) return 6;
+    // 关闭实际标准 fd 后，fstat 规则也按 C 返回 EBADF。
+    int saved = dup(1); if (saved < 0 || close(1) != 0) return 7;
+    Ptr<int> standard_error = cpp2rust_errno();
+    if (refcount_fstat(1, Ptr<Stat>::null()) != -1 || standard_error.read() != EBADF) return 8;
+    if (dup2(saved, 1) != 1 || close(saved) != 0) return 9;
+    close(registered);
+    Ptr<char> missing = text("/dev/null/cpp2trustc-missing"); Ptr<int> error = cpp2rust_errno();
+    if (refcount_stat(missing.clone(), Ptr<Stat>::null()) != -1 || error.read() != ENOTDIR) return 11;
+    char directory[128]; snprintf(directory, sizeof(directory), "%s.dir", name); Ptr<char> dir = text(directory);
+    mode_t old = umask(0); int created = refcount_mkdir(dir.clone(), S_IFREG | 0750); umask(old);
+    if (created != 0 || stat(directory, &native) != 0 || !S_ISDIR(native.st_mode) || (native.st_mode & 07777) != 0750) return 12;
+    if (refcount_mkdir(dir.clone(), 0700) != -1 || error.read() != EEXIST) return 13; rmdir(directory);
+    if (stat(name, &native) != 0) return 14;
+    time_t *mtime = &native.st_mtime; *mtime = -25; if (native.st_mtime != -25) return 15;
+    int raw = open(name, O_RDONLY); if (raw < 0 || fstat(raw, &native) != 0) return 16; close(raw);
+    if (mkdir(directory, 0700) != 0) return 17; rmdir(directory);
+    path.delete(); missing.delete(); dir.delete(); value.delete(); return 0;
+}
+_Unsafe static int check_pwd(void) {
+    Ptr<int> error = cpp2rust_errno(); error.write(91);
+    Ptr<Passwd> successful = refcount_getpwuid(PWD_TEST_SUCCESS_ERRNO);
+    if (successful.is_null() || error.read() != E2BIG) return 45;
+    delete_user(&_Const successful);
+    error.write(91);
+    Ptr<Passwd> independent = refcount_getpwuid(PWD_TEST_USER);
+    { StrongPtr<Passwd> guard_root = independent.upgrade(); BorrowRef<Passwd> guard = guard_root.borrow(); if (guard.deref()->pw_uid != 37 || guard.deref()->pw_gid != 41 || guard.deref()->pw_name.read_at(0) != 'a' || (unsigned char)guard.deref()->pw_name.read_at(1) != 255 || guard.deref()->pw_name.read_at(2) != 0 || (unsigned char)guard.deref()->pw_passwd.read_at(1) != 255) return 20; }
+    Ptr<Passwd> target = record(); Ptr<Ptr<Passwd>> result = result_slot(); Ptr<char> data = buffer(16), short_data = buffer(15);
+    if (refcount_getpwuid_r(PWD_TEST_USER, target.clone(), short_data.clone(), 15, result.clone()) != ERANGE || error.read() != ERANGE || short_data.read_at(0) != '!') return 21;
+    { Ptr<Passwd> returned = result.read(); if (!returned.is_null()) return 22; }
+    if (refcount_getpwuid_r(PWD_TEST_USER, target.clone(), data.clone(), 16, result.clone()) != 0) return 23;
+    { Ptr<Passwd> returned = result.read(); if (!returned.eq(&_Const target)) return 24; }
+    {
+        StrongPtr<Passwd> guard_root = target.upgrade();
+        BorrowRef<Passwd> guard = guard_root.borrow(); Ptr<char> pass = data.offset_by(3), shell = data.offset_by(13);
+        if (!guard.deref()->pw_name.eq(&_Const data) || !guard.deref()->pw_passwd.eq(&_Const pass) || !guard.deref()->pw_shell.eq(&_Const shell) || guard.deref()->pw_uid != 37 || (unsigned char)data.read_at(1) != 255 || data.read_at(2) != 0 || data.read_at(15) != 0) return 25;
+        guard.deref()->pw_name.write('z'); if (data.read_at(0) != 'z') return 26;
+    }
+    { StrongPtr<Passwd> guard_root = independent.upgrade(); BorrowRef<Passwd> guard = guard_root.borrow(); if (guard.deref()->pw_name.read_at(0) != 'a') return 27; }
+    error.write(91);
+    if (refcount_getpwuid_r(PWD_TEST_MISSING, Ptr<Passwd>::null(), Ptr<char>::null(), 0, result.clone()) != 0 || error.read() != EACCES) return 28;
+    { Ptr<Passwd> returned = result.read(); if (!returned.is_null()) return 29; }
+    Ptr<Passwd> missing = refcount_getpwuid(PWD_TEST_MISSING); if (!missing.is_null() || error.read() != EACCES) return 30;
+    error.write(91);
+    if (refcount_getpwuid_r(PWD_TEST_ERROR, Ptr<Passwd>::null(), Ptr<char>::null(), 0, result.clone()) != EIO || error.read() != EACCES) return 31;
+    Ptr<Passwd> failed = refcount_getpwuid(PWD_TEST_ERROR); if (!failed.is_null() || error.read() != EACCES) return 32;
+    error.write(91); Ptr<Passwd> zero_error = refcount_getpwuid(PWD_TEST_ZERO_ERROR); if (!zero_error.is_null() || error.read() != 0) return 33;
+    c2tc_test_pwd_reset(); Ptr<Passwd> large = refcount_getpwuid(PWD_TEST_LARGE); if (large.is_null() || c2tc_test_pwd_calls() != 1) return 34;
+    { StrongPtr<Passwd> guard_root = large.upgrade(); BorrowRef<Passwd> guard = guard_root.borrow(); if (guard.deref()->pw_name.read_at(69999) != 'L' || guard.deref()->pw_name.read_at(70000) != 0) return 35; }
+    c2tc_test_pwd_reset(); Ptr<Passwd> limit = refcount_getpwuid(PWD_TEST_LIMIT); if (!limit.is_null() || error.read() != ERANGE || c2tc_test_pwd_calls() != 1) return 36;
+    Ptr<Passwd> empty = refcount_getpwuid(PWD_TEST_NULL_FIELDS);
+    { StrongPtr<Passwd> guard_root = empty.upgrade(); BorrowRef<Passwd> guard = guard_root.borrow(); if (!guard.deref()->pw_name.is_null() || !guard.deref()->pw_dir.is_null()) return 37; }
+    // 原生静态记录和受检副本使用同一查询；副本不借出 libc 地址。
+    struct passwd *native = getpwuid(geteuid()); if (native == NULL) return 38;
+    Ptr<Passwd> real = refcount_getpwuid(geteuid()); if (real.is_null()) return 39;
+    { StrongPtr<Passwd> guard_root = real.upgrade(); BorrowRef<Passwd> guard = guard_root.borrow(); if (guard.deref()->pw_uid != native->pw_uid || guard.deref()->pw_gid != native->pw_gid) return 40; }
+    struct passwd record; struct passwd *returned = NULL; char raw[512];
+    if (getpwuid_r(PWD_TEST_USER, &record, raw, sizeof(raw), &returned) != 0 || returned != &record || (unsigned char)record.pw_name[1] != 255) return 41;
+    if (getpwuid_r(PWD_TEST_ERROR, &record, raw, sizeof(raw), &returned) != EIO || errno != EACCES) return 42;
+    if (refcount_getpwuid_r(PWD_TEST_NULL_FIELDS, target.clone(), Ptr<char>::null(), 0, result.clone()) != 0) return 43;
+    { StrongPtr<Passwd> held_root = target.upgrade(); BorrowRef<Passwd> held = held_root.borrow(); if (!held.deref()->pw_name.is_null() || held.deref()->pw_uid != 37) return 44; }
+    Vec<uint64_t> words = Vec<uint64_t>::new(); for (size_t i = 0; i < 3; ++i) words.push(0x2121212121212121ULL);
+    FixedArray<uint64_t> array = FixedArray<uint64_t>::from_vec(words); Ptr<uint64_t> storage = Ptr<uint64_t>::alloc_array(array);
+    Ptr<char> bytes = c2tc_reinterpret_cast<uint64_t, char>(&_Const storage);
+    if (refcount_getpwuid_r(PWD_TEST_LAYOUT, target.clone(), bytes.clone(), 24, result.clone()) != 0 || bytes.read_at(4) != '!' || bytes.read_at(5) != 'h' || bytes.read_at(13) != '/') return 45;
+    { StrongPtr<Passwd> held_root = target.upgrade(); BorrowRef<Passwd> held = held_root.borrow(); Ptr<char> at = bytes.offset_by(5);
+      if (!held.deref()->pw_name.eq(&_Const at) || !held.deref()->pw_name.eq(&_Const held.deref()->pw_passwd) || !held.deref()->pw_gecos.is_null() || !held.deref()->pw_dir.eq(&_Const held.deref()->pw_shell)) return 46;
+      held.deref()->pw_name.write('H'); if (held.deref()->pw_passwd.read() != 'H' || bytes.read_at(5) != 'H') return 47; }
+    error.write(91);
+    if (refcount_getpwuid_r(PWD_TEST_PARTIAL_ERROR, Ptr<Passwd>::null(), bytes.clone(), 24, result.clone()) != EIO || error.read() != ENETUNREACH || bytes.read_at(4) != 'P') return 48;
+    { Ptr<Passwd> returned = result.read(); if (!returned.is_null()) return 49; }
+    storage.delete();
+    delete_user(&_Const independent); delete_user(&_Const large); delete_user(&_Const empty); delete_user(&_Const real);
+    target.delete(); result.delete(); data.delete(); short_data.delete(); return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc == 2) { Ptr<Stat> value = stat_record(); Ptr<int64_t> field = c2tc_field_ptr<Stat, int64_t>(&_Const value, Stat::record(), offsetof(Stat, st_mtime)); value.delete(); int64_t n = field.read(); return (int)n; }
+        if (argc == 3) { Ptr<Stat> value = stat_record(); StrongPtr<Stat> held_root = value.upgrade(); BorrowRef<Stat> held = held_root.borrow(); Ptr<char> path = text("/dev/null"); int code = refcount_stat(path, value); int64_t size = held.deref()->st_size; return code + (int)size; }
+        if (argc == 4) { int result = refcount_fstat(1000000, Ptr<Stat>::null()); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 90; }
+        if (argc == 5) { Ptr<Passwd> target = record(); Ptr<char> data = buffer(16); int code = refcount_getpwuid_r(PWD_TEST_USER, target, data, 16, Ptr<Ptr<Passwd>>::null()); return code; }
+        if (argc == 6) { Ptr<Passwd> target = record(); Ptr<char> data = buffer(16); Ptr<Ptr<Passwd>> out = result_slot(); refcount_getpwuid_r(PWD_TEST_USER, target.clone(), data.clone(), 16, out); data.delete(); StrongPtr<Passwd> held_root = target.upgrade(); BorrowRef<Passwd> held = held_root.borrow(); int byte = held.deref()->pw_name.read(); return byte; }
+        if (argc == 7) { Ptr<Passwd> target = record(); Ptr<char> data = buffer(16); Ptr<Ptr<Passwd>> out = result_slot(); StrongPtr<char> held_root = data.upgrade(); BorrowRef<char> held = held_root.borrow(); int code = refcount_getpwuid_r(PWD_TEST_USER, target, data, 16, out); int byte = *held.deref(); return code + byte; }
+        if (argc == 8) { Ptr<Passwd> target = record(); Ptr<char> data = buffer(10); Ptr<Ptr<Passwd>> out = result_slot(); return refcount_getpwuid_r(PWD_TEST_USER, target, data, 16, out); }
+        if (argc == 9) { Ptr<Passwd> target = record(); Ptr<char> data = buffer(24); Ptr<Ptr<Passwd>> out = result_slot(); return refcount_getpwuid_r(PWD_TEST_BAD_FIELD, target, data, 24, out); }
+        int code = records_defaults(); char path[] = "/tmp/cpp2trustc-records-XXXXXX"; int fd = mkstemp(path); if (fd < 0) return 80;
+        if (write(fd, "abc", 3) != 3) return 81; close(fd);
+        if (code == 0) code = check_stat(path); unlink(path); if (code == 0) code = check_pwd(); return code;
+    }
+}

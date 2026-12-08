@@ -1,0 +1,182 @@
+#include "time.th"
+#include "common/native.th"
+#include "static_storage.th"
+#include <string.h>
+
+// t1-t3 类型与原生零初始化由 bindings_refcount.tc 提供。
+// 直接读取源 C time，成功后受检写回。
+_Safe time_t refcount_time(Ptr<time_t> a0) {
+    time_t result = _Unsafe(time(NULL));
+    if (result == (time_t)-1) { c2tc_rule_capture_errno(); return result; }
+    if (!a0.is_null()) a0.write(result);
+    return result;
+}
+
+// 成功后受检写回原生时间值。
+_Safe int refcount_clock_gettime(clockid_t a0, Ptr<Timespec> a1) {
+    struct timespec native;
+    if (_Unsafe(clock_gettime(a0, &native)) < 0) { c2tc_rule_capture_errno(); return -1; }
+    a1.write(native);
+    return 0;
+}
+
+_Safe static Tm c2tc_time_value(const struct tm *_Borrow native, Ptr<char> zone) {
+    Tm value = {
+        .tm_sec = native->tm_sec, .tm_min = native->tm_min, .tm_hour = native->tm_hour,
+        .tm_mday = native->tm_mday, .tm_mon = native->tm_mon, .tm_year = native->tm_year,
+        .tm_wday = native->tm_wday, .tm_yday = native->tm_yday, .tm_isdst = native->tm_isdst,
+        .tm_gmtoff = native->tm_gmtoff, .tm_zone = zone
+    };
+    return value;
+}
+
+// 日期范围和字段交给原生日期服务。
+// 时区名称复制为受检存储，系统失败时先捕获 errno，不访问输出对象。
+_Safe static Ptr<Tm> time_decode(Ptr<time_t> timer, Ptr<Tm> target, _Bool local,
+                                  _Bool shared_zone) {
+    time_t seconds = timer.read();
+    struct tm native = {0};
+    struct tm *decoded = _Unsafe(local ? localtime_r(&seconds, &native) : gmtime_r(&seconds, &native));
+    if (decoded == nullptr) { c2tc_rule_capture_errno(); return Ptr<Tm>::null(); }
+    Ptr<char> zone = Ptr<char>::null();
+    if (native.tm_zone != nullptr) {
+        _Unsafe Slice<unsigned char> bytes = c2tc_rule_c_string_view((const char *_Borrow)native.tm_zone);
+        Ptr<char> name = shared_zone ? c2tc_from_string_literal<char, unsigned char>(bytes)
+                                     : Ptr<char>::alloc_c_str(bytes);
+        safe_swap<Ptr<char>>(&_Mut zone, &_Mut name);
+    }
+    Tm value = c2tc_time_value(&_Const native, zone);
+    target.write(value);
+    Ptr<Tm> result = target.clone();
+    return result;
+}
+_Safe Ptr<Tm> refcount_gmtime_r(Ptr<time_t> a0, Ptr<Tm> a1) {
+    Ptr<Tm> result = time_decode(a0, a1, false, false);
+    return result;
+}
+// 复用独立的时区名称存储。
+_Safe Ptr<Tm> refcount_localtime_r(Ptr<time_t> a0, Ptr<Tm> a1) {
+    Ptr<Tm> result = time_decode(a0, a1, true, false);
+    return result;
+}
+
+// localtime and gmtime share a result slot on the calling thread.
+_Safe static Ptr<Tm> time_shared_decode(Ptr<time_t> timer, _Bool local) {
+    static const struct C2TCStaticKey key = {0};
+    if (c2tc_static_begin(&_Const key)) {
+        struct tm zero = {0};
+        Tm initial = c2tc_time_value(&_Const zero, Ptr<char>::null());
+        Value<Tm> value = c2tc_value_new<Tm>(initial);
+        c2tc_static_store<Tm>(&_Const key, value);
+        c2tc_static_complete(&_Const key);
+    }
+    Value<Tm> owner = c2tc_static_get<Tm>(&_Const key);
+    Ptr<Tm> target = Ptr<Tm>::from_stack_single(&_Const owner);
+    return time_decode(timer, target, local, true);
+}
+
+_Safe Ptr<Tm> refcount_localtime(Ptr<time_t> timer) {
+    return time_shared_decode(timer, true);
+}
+
+_Safe Ptr<Tm> refcount_gmtime(Ptr<time_t> timer) {
+    return time_shared_decode(timer, false);
+}
+
+_Safe time_t refcount_mktime(Ptr<Tm> target) {
+    StrongPtr<Tm> root = target.upgrade();
+    BorrowMut<Tm> guard = root.borrow_mut();
+    Tm *_Borrow value = guard.deref();
+    struct tm native = {0};
+    native.tm_sec = value->tm_sec;
+    native.tm_min = value->tm_min;
+    native.tm_hour = value->tm_hour;
+    native.tm_mday = value->tm_mday;
+    native.tm_mon = value->tm_mon;
+    native.tm_year = value->tm_year;
+    native.tm_isdst = value->tm_isdst;
+    native.tm_wday = -1;
+    time_t result = _Unsafe(mktime(&native));
+    // mktime sets the weekday on success, including the valid time_t value -1.
+    if (result == (time_t)-1 && native.tm_wday < 0) {
+        c2tc_rule_capture_errno();
+        return result;
+    }
+    Ptr<char> zone = Ptr<char>::null();
+    if (native.tm_zone != nullptr) {
+        _Unsafe Slice<unsigned char> bytes =
+            c2tc_rule_c_string_view((const char *_Borrow)native.tm_zone);
+        Ptr<char> name = c2tc_from_string_literal<char, unsigned char>(bytes);
+        safe_swap<Ptr<char>>(&_Mut zone, &_Mut name);
+    }
+    Tm normalized = c2tc_time_value(&_Const native, zone);
+    safe_swap<Tm>(value, &_Mut normalized);
+    return result;
+}
+
+_Safe int refcount_utime(Ptr<char> path, Ptr<struct utimbuf> times) {
+    _Bool supplied = !times.is_null();
+    struct utimbuf native = {0};
+    if (supplied) native = times.read();
+    Vec<unsigned char> name = c2tc_rule_c_string(path);
+    const unsigned char *_Borrow data = name.get(0);
+    int result = _Unsafe(utime((const char *)(const unsigned char *)data, supplied ? &native : NULL));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+// 原生 utimes 的 NULL times 表示使用当前时间；非空时只读取真实两个 timeval。
+_Safe int refcount_utimes(Ptr<char> path, Ptr<Timeval> times) {
+    _Bool supplied = !times.is_null();
+    struct timeval native[2] = {0};
+    if (supplied) {
+        native[0] = times.read();
+        native[1] = times.read_at(1);
+    }
+    Vec<unsigned char> name = c2tc_rule_c_string(path);
+    const unsigned char *_Borrow data = name.get(0);
+    int result = _Unsafe(utimes((const char *)(const unsigned char *)data, supplied ? native : NULL));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+// 直接调用原生 gettimeofday，仍忽略过时的 timezone，tv 必须可写。
+// Linux glibc 的真实 gettimeofday 签名为 (timeval*, void*), 包装函数的 formal
+// 虽写 struct timezone*, 源规则匹配的是内部真实调用, 所以目标参数对应 AnyPtr.
+_Safe int refcount_gettimeofday(Ptr<Timeval> a0, AnyPtr a1) {
+    struct timeval native;
+    if (_Unsafe(gettimeofday(&native, NULL)) < 0) { c2tc_rule_capture_errno(); return -1; }
+    a0.write(native);
+    return 0;
+}
+
+// 日期字段和格式语义交给原生 strftime。
+// 输入表示单独转换；原生调用借用实际输出容量，包含返回 0 时已写入的字节。
+_Safe size_t refcount_strftime(Ptr<char> out, size_t capacity, Ptr<char> format, Ptr<Tm> time) {
+    struct tm native = {0};
+    Vec<unsigned char> zone = Vec<unsigned char>::new();
+    {
+        StrongPtr<Tm> guard_root = time.upgrade();
+        BorrowRef<Tm> guard = guard_root.borrow(); const Tm *_Borrow value = guard.deref();
+        native.tm_sec = value->tm_sec; native.tm_min = value->tm_min; native.tm_hour = value->tm_hour;
+        native.tm_mday = value->tm_mday; native.tm_mon = value->tm_mon; native.tm_year = value->tm_year;
+        native.tm_wday = value->tm_wday; native.tm_yday = value->tm_yday; native.tm_isdst = value->tm_isdst;
+        native.tm_gmtoff = value->tm_gmtoff;
+        if (!value->tm_zone.is_null()) {
+            Vec<unsigned char> bytes = c2tc_rule_c_string(value->tm_zone.clone());
+            safe_swap<Vec<unsigned char>>(&_Mut zone, &_Mut bytes);
+        }
+    }
+    Vec<unsigned char> pattern = c2tc_rule_c_string(format);
+    if (capacity == 0) return 0;
+    StrongPtr<char> root = out.upgrade();
+    ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const root, capacity, 1, 0);
+    if (!zone.is_empty()) {
+        const unsigned char *_Borrow name = zone.get(0);
+        _Unsafe native.tm_zone = (const char *)(const unsigned char *)name;
+    }
+    const unsigned char *_Borrow pattern_data = pattern.get(0);
+    size_t result = _Unsafe(strftime((char *)guard.write_data(), capacity,
+                                     (const char *)(const unsigned char *)pattern_data, &native));
+    return result;
+}

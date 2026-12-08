@@ -1,0 +1,94 @@
+#include "netdb.th"
+#include "common/native.th"
+#include <string.h>
+
+// 查询和服务解析交给原生 getaddrinfo。
+// 名称、地址、结点均使用既有受检表示；原生表在最终输出写入前释放。
+_Safe int refcount_getaddrinfo(Ptr<char> a0, Ptr<char> a1, Ptr<Addrinfo> a2, Ptr<Ptr<Addrinfo>> a3) {
+    struct addrinfo options = {0}; _Bool has_hints = !a2.is_null();
+    if (has_hints) {
+        StrongPtr<Addrinfo> hints_root = a2.upgrade();
+        BorrowRef<Addrinfo> hints = hints_root.borrow();
+        options.ai_flags = hints.deref()->ai_flags; options.ai_family = hints.deref()->ai_family;
+        options.ai_socktype = hints.deref()->ai_socktype; options.ai_protocol = hints.deref()->ai_protocol;
+    }
+    Vec<unsigned char> host = Vec<unsigned char>::new(), service = Vec<unsigned char>::new();
+    if (!a1.is_null()) { Vec<unsigned char> bytes = c2tc_rule_c_string(a1); safe_swap<Vec<unsigned char>>(&_Mut service, &_Mut bytes); }
+    if (!a0.is_null()) { Vec<unsigned char> bytes = c2tc_rule_c_string(a0); safe_swap<Vec<unsigned char>>(&_Mut host, &_Mut bytes); }
+    Ptr<Addrinfo> head = Ptr<Addrinfo>::null(), tail = Ptr<Addrinfo>::null();
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous;
+    const char *name = nullptr, *port = nullptr;
+    if (!host.is_empty()) {
+        const unsigned char *_Borrow data = host.get(0);
+        name = _Unsafe((const char *)(const unsigned char *)data);
+    }
+    if (!service.is_empty()) {
+        const unsigned char *_Borrow data = service.get(0);
+        port = _Unsafe((const char *)(const unsigned char *)data);
+    }
+    struct addrinfo *raw = nullptr;
+    int code;
+    _Unsafe {
+        errno = previous;
+        code = getaddrinfo(name, port, has_hints ? &options : NULL, &raw);
+        failure = errno;
+    }
+    if (code != 0) { error.write(failure); return code; }
+    for (struct addrinfo *at = raw; at != nullptr; ) {
+        _Unsafe struct addrinfo native = *at;
+        // 原生表仍存活；按ai_addrlen复制实际字节，不推断地址族或扩大到Storage。
+        Ptr<Sockaddr> generic = Ptr<Sockaddr>::null();
+        if (native.ai_addr != nullptr) {
+            const unsigned char *data = _Unsafe((const unsigned char *)native.ai_addr);
+            Vec<unsigned char> bytes = Vec<unsigned char>::new();
+            for (size_t i = 0; i < native.ai_addrlen; ++i) bytes.push(_Unsafe(data[i]));
+            FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(bytes);
+            Ptr<unsigned char> owner = Ptr<unsigned char>::alloc_array(array);
+            Ptr<Sockaddr> copy = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const owner, &_Const c2tc_sockaddr_repr);
+            safe_swap<Ptr<Sockaddr>>(&_Mut generic, &_Mut copy);
+        }
+        Ptr<char> canonical = Ptr<char>::null();
+        if (native.ai_canonname != nullptr) {
+            _Unsafe Slice<unsigned char> text = c2tc_rule_c_string_view((const char *_Borrow)native.ai_canonname);
+            Ptr<char> copy = Ptr<char>::alloc_c_str(text);
+            safe_swap<Ptr<char>>(&_Mut canonical, &_Mut copy);
+        }
+        Addrinfo node = {.ai_flags = native.ai_flags, .ai_family = native.ai_family,
+            .ai_socktype = native.ai_socktype, .ai_protocol = native.ai_protocol,
+            .ai_addrlen = native.ai_addrlen, .ai_addr = generic, .ai_canonname = canonical,
+            .ai_next = Ptr<Addrinfo>::null()};
+        Ptr<Addrinfo> entry = Ptr<Addrinfo>::alloc(node);
+        if (head.is_null()) {
+            Ptr<Addrinfo> first = entry.clone();
+            safe_swap<Ptr<Addrinfo>>(&_Mut head, &_Mut first);
+        } else {
+            StrongPtr<Addrinfo> previous_root = tail.upgrade();
+            BorrowMut<Addrinfo> previous = previous_root.borrow_mut();
+            Ptr<Addrinfo> link = entry.clone();
+            safe_swap<Ptr<Addrinfo>>(&_Mut previous.deref()->ai_next, &_Mut link);
+        }
+        safe_swap<Ptr<Addrinfo>>(&_Mut tail, &_Mut entry);
+        at = native.ai_next;
+    }
+    _Unsafe freeaddrinfo(raw);
+    a3.write(head);
+    if (failure != previous) error.write(failure);
+    return 0;
+}
+// 地址和节点各释放一次，next 通过弱句柄遍历。
+_Safe void refcount_freeaddrinfo(Ptr<Addrinfo> a0) {
+    Ptr<Addrinfo> current = a0;
+    while (!current.is_null()) {
+        Ptr<Addrinfo> next = Ptr<Addrinfo>::null();
+        {
+            StrongPtr<Addrinfo> value_root = current.upgrade();
+            BorrowRef<Addrinfo> value = value_root.borrow();
+            if (!value.deref()->ai_addr.is_null()) value.deref()->ai_addr.delete();
+            if (!value.deref()->ai_canonname.is_null()) value.deref()->ai_canonname.delete();
+            Ptr<Addrinfo> link = value.deref()->ai_next.clone(); safe_swap<Ptr<Addrinfo>>(&_Mut next, &_Mut link);
+        }
+        current.delete();
+        safe_swap<Ptr<Addrinfo>>(&_Mut current, &_Mut next);
+    }
+}

@@ -1,0 +1,81 @@
+#include "io.th"
+
+// printf 族函数值：唯一一次原生变参转发，格式字符串语义由源 C 契约承担。
+__attribute__((format(printf, 1, 2)))
+_Safe int c2tc_native_printf(const char *_Borrow fmt, ...) {
+    int result = 0;
+    _Unsafe {
+        va_list ap;
+        va_start(ap, fmt);
+        result = vprintf((const char *)fmt, ap);
+        va_end(ap);
+    }
+    return result;
+}
+// 对应 snprintf 函数值：size == 0 时不建立借用（C 允许 out == NULL）。
+__attribute__((format(printf, 3, 4)))
+_Safe int c2tc_native_snprintf(Ptr<char> out, size_t size,
+                               const char *_Borrow fmt, ...) {
+    StrongPtr<char> root = StrongPtr<char>::empty();
+    if (size != 0) {
+        StrongPtr<char> upgraded = out.upgrade();
+        safe_swap<StrongPtr<char>>(&_Mut root, &_Mut upgraded);
+    }
+    ByteSliceBorrow<char> guard = size == 0 ? ByteSliceBorrow<char>::empty_slice(&_Const root) :
+        ByteSliceBorrow<char>::new(&_Const root, size, 1, 0);
+    char *_Borrow _Nullable target = size == 0 ? nullptr : guard.write_data();
+    int result;
+    _Unsafe {
+        va_list ap;
+        va_start(ap, fmt);
+        result = vsnprintf((char *)target, size, (const char *)fmt, ap);
+        va_end(ap);
+    }
+    return result;
+}
+
+// key 是静态身份，所有者归共用 TLS 清理。
+static struct C2TCStaticKey c2tc_cfile_keys[3];
+_Safe static Ptr<CFile> c2tc_io_c_stream(int slot) {
+    if (slot < 0 || slot >= 3) c2tc_fail("ub: invalid stdio slot");
+    const struct C2TCStaticKey *_Borrow key = &_Const c2tc_cfile_keys[slot];
+    if (c2tc_static_begin(key)) {
+        // 标准流直接取原生 FILE*；CFile 无析构，不复制描述符也不关闭。
+        FILE *raw = _Unsafe(slot == 0 ? stdin : (slot == 1 ? stdout : stderr));
+        CFile file = { .raw = raw };
+        Value<CFile> owner = Value<CFile>::new(RefCell<CFile>::new(file));
+        c2tc_static_store<CFile>(key, owner); c2tc_static_complete(key);
+    }
+    Value<CFile> owner = c2tc_static_get<CFile>(key);
+    Ptr<CFile> result = Ptr<CFile>::from_stack_single(&_Const owner); return result;
+}
+// C 标准流保留原生描述符 0/1/2。
+_Safe Ptr<CFile> c_stdin(void) { return c2tc_io_c_stream(0); }
+_Safe Ptr<CFile> c_stdout(void) { return c2tc_io_c_stream(1); }
+_Safe Ptr<CFile> c_stderr(void) { return c2tc_io_c_stream(2); }
+
+// 真实字节容量先证明乘积，再由原生切片检查；保留 C 的元素大小/数量。
+_Safe size_t refcount_fread(AnyPtr dst, size_t size, size_t count, Ptr<CFile> stream) {
+    size_t total = c2tc_checked_byte_len(count, size); if (total == 0) return 0;
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const dst);
+    StrongPtr<unsigned char> root = bytes.upgrade();
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, total, 1, 0);
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    unsigned char *_Borrow data = guard.write_data();
+    size_t result = _Unsafe(fread((void *)data, size, count, raw));
+    return result;
+}
+_Safe size_t refcount_fwrite(AnyPtr src, size_t size, size_t count, Ptr<CFile> stream) {
+    size_t total = c2tc_checked_byte_len(count, size); if (total == 0) return 0;
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const src);
+    StrongPtr<unsigned char> root = bytes.upgrade();
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, total, 0, 0);
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    const unsigned char *_Borrow data = guard.read_data();
+    size_t result = _Unsafe(fwrite((const void *)data, size, count, raw));
+    return result;
+}

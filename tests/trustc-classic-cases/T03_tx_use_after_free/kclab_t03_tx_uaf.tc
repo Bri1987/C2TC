@@ -1,0 +1,207 @@
+#include "cstdlib/cstdlib.th"
+#include "cstring/cstring.th"
+#include "inc.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "reinterpret.th"
+#include "void.th"
+/* T03 from c-kernel-cache-lab/src/journal.c (lines 41-80, 214-224).
+ * Simplified probe: the pthread_mutex_t in struct kc_journal and the
+ * kc_writeback_queue dependency are abstracted to an int lock flag and a
+ * record_status array, the same reduction used by SECURITY_REPORT's TrustC
+ * version. The free-then-read data flow of kc_journal_commit_with_late_status
+ * is preserved: journal_submit_and_release ends in journal_tx_free(tx), and
+ * the caller reads tx->last_error on the success path.
+ * The C program has undefined behavior and must not be run without a checker. */
+#include <errno.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct kc_tx {
+  int journal_lock_held;
+  unsigned tid;
+  int last_error;
+  size_t submitted_records;
+  size_t journal_records;
+  size_t journal_committed;
+  /* Two scalar record statuses instead of an inline array: the translator
+   * lowers inline struct arrays to FixedArray whose reads require the
+   * unimplemented ByteRepr path. The array was only the report version's
+   * stand-in for the original writeback queue; scalars keep the same
+   * submit/aggregate data flow. */
+  int record_status_0;
+  int record_status_1;
+};
+#ifndef __C2TC_REPR_DECLARE___c2tc_layout_kc_tx_672
+#define __C2TC_REPR_DECLARE___c2tc_layout_kc_tx_672
+typedef struct kc_tx __c2tc_layout_kc_tx_672;
+C2TC_DECLARE_RECORD_BYTE_REPR(__c2tc_layout_kc_tx_672)
+#endif
+
+#define __c2tc_field___c2tc_layout_kc_tx_672_journal_lock_held(F)                              \
+  F((int), journal_lock_held, 0, 4, (((int)0)), (this->journal_lock_held), Leaf,               \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
+#define __c2tc_field___c2tc_layout_kc_tx_672_tid(F)                                            \
+  F((unsigned int), tid, 4, 4, (((unsigned int)0)), (this->tid), Leaf,                         \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned int>>()))
+#define __c2tc_field___c2tc_layout_kc_tx_672_last_error(F)                                     \
+  F((int), last_error, 8, 4, (((int)0)), (this->last_error), Leaf,                             \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
+#define __c2tc_field___c2tc_layout_kc_tx_672_submitted_records(F)                              \
+  F((unsigned long), submitted_records, 16, 8, (((unsigned long)0)),                           \
+    (this->submitted_records), Leaf,                                                           \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long>>()))
+#define __c2tc_field___c2tc_layout_kc_tx_672_journal_records(F)                                \
+  F((unsigned long), journal_records, 24, 8, (((unsigned long)0)), (this->journal_records),    \
+    Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long>>()))
+#define __c2tc_field___c2tc_layout_kc_tx_672_journal_committed(F)                              \
+  F((unsigned long), journal_committed, 32, 8, (((unsigned long)0)),                           \
+    (this->journal_committed), Leaf,                                                           \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long>>()))
+#define __c2tc_field___c2tc_layout_kc_tx_672_record_status_0(F)                                \
+  F((int), record_status_0, 40, 4, (((int)0)), (this->record_status_0), Leaf,                  \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
+#define __c2tc_field___c2tc_layout_kc_tx_672_record_status_1(F)                                \
+  F((int), record_status_1, 44, 4, (((int)0)), (this->record_status_1), Leaf,                  \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
+#define __c2tc_fields___c2tc_layout_kc_tx_672(F)                                               \
+  __c2tc_field___c2tc_layout_kc_tx_672_journal_lock_held(F)                                    \
+      __c2tc_field___c2tc_layout_kc_tx_672_tid(F)                                              \
+          __c2tc_field___c2tc_layout_kc_tx_672_last_error(F)                                   \
+              __c2tc_field___c2tc_layout_kc_tx_672_submitted_records(F)                        \
+                  __c2tc_field___c2tc_layout_kc_tx_672_journal_records(F)                      \
+                      __c2tc_field___c2tc_layout_kc_tx_672_journal_committed(F)                \
+                          __c2tc_field___c2tc_layout_kc_tx_672_record_status_0(F)              \
+                              __c2tc_field___c2tc_layout_kc_tx_672_record_status_1(F)
+#define __c2tc_fields___c2tc_layout_kc_tx_672_search(F)                                        \
+  if (offset >= 24) {                                                                          \
+    __c2tc_field___c2tc_layout_kc_tx_672_record_status_1(F)                                    \
+        __c2tc_field___c2tc_layout_kc_tx_672_record_status_0(F)                                \
+            __c2tc_field___c2tc_layout_kc_tx_672_journal_committed(F)                          \
+                __c2tc_field___c2tc_layout_kc_tx_672_journal_records(F)                        \
+  }                                                                                            \
+  __c2tc_field___c2tc_layout_kc_tx_672_submitted_records(F)                                    \
+      __c2tc_field___c2tc_layout_kc_tx_672_last_error(F)                                       \
+          __c2tc_field___c2tc_layout_kc_tx_672_tid(F)                                          \
+              __c2tc_field___c2tc_layout_kc_tx_672_journal_lock_held(F)
+C2TC_DEFINE_RECORD((__c2tc_layout_kc_tx_672), 48, __c2tc_fields___c2tc_layout_kc_tx_672_search)
+C2TC_DEFINE_BYTE_REPR((__c2tc_layout_kc_tx_672), 48, __c2tc_fields___c2tc_layout_kc_tx_672,
+                      true)
+C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER(__c2tc_layout_kc_tx_672)
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_tx_672_record_status_0, (struct kc_tx), (int),
+                        record_status_0)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_tx_672_record_status_1, (struct kc_tx), (int),
+                        record_status_1)
+_Safe static int journal_submit_record_0(Ptr<struct kc_tx> tx, size_t index) {
+  if (index == 0) {
+    int __c2tc_return_0 = __c2tc_field_kc_tx_672_record_status_0_read(&_Const(tx));
+    return __c2tc_return_0;
+  }
+  int __c2tc_return_1 = __c2tc_field_kc_tx_672_record_status_1_read(&_Const(tx));
+  return __c2tc_return_1;
+}
+
+_Safe static void journal_tx_free_1(Ptr<struct kc_tx> tx) {
+  if ((tx).is_null()) {
+    return;
+  }
+  refcount_free((tx).to_any_with_repr(
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_ByteRepr___c2tc_layout_kc_tx_672>())));
+}
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_tx_672_submitted_records, (struct kc_tx),
+                        (unsigned long), submitted_records)
+_Safe static int journal_submit_and_release_2(Ptr<struct kc_tx> tx) {
+  int rc = 0;
+  {
+    int __c2tc_rhs = 1;
+    C2TC_WITH_MUT((struct kc_tx), &_Const(tx), __c2tc_record, {
+      int *_Borrow __c2tc_slot = &_Mut __c2tc_record->journal_lock_held;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  for (size_t i = 0; i < __c2tc_field_kc_tx_672_submitted_records_read(&_Const(tx)); i++) {
+    int one = journal_submit_record_0((tx).clone(), i);
+    if (one != 0 && rc == 0) {
+      rc = one;
+    }
+    {
+      C2TC_WITH_MUT((struct kc_tx), &_Const(tx), __c2tc_record, {
+        unsigned long *_Borrow __c2tc_slot = &_Mut __c2tc_record->journal_records;
+        c2tc_postfix_inc<unsigned long>(&_Mut(*__c2tc_slot));
+      });
+    }
+  }
+  {
+    C2TC_WITH_MUT((struct kc_tx), &_Const(tx), __c2tc_record, {
+      unsigned long *_Borrow __c2tc_slot = &_Mut __c2tc_record->journal_committed;
+      c2tc_postfix_inc<unsigned long>(&_Mut(*__c2tc_slot));
+    });
+  }
+  {
+    int __c2tc_rhs = 0;
+    C2TC_WITH_MUT((struct kc_tx), &_Const(tx), __c2tc_record, {
+      int *_Borrow __c2tc_slot = &_Mut __c2tc_record->journal_lock_held;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  {
+    int __c2tc_rhs = rc;
+    C2TC_WITH_MUT((struct kc_tx), &_Const(tx), __c2tc_record, {
+      int *_Borrow __c2tc_slot = &_Mut __c2tc_record->last_error;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  journal_tx_free_1((tx).clone());
+  int __c2tc_return_2 = rc;
+  return __c2tc_return_2;
+}
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_tx_672_last_error, (struct kc_tx), (int), last_error)
+_Safe int kc_journal_commit_with_late_status(Ptr<struct kc_tx> tx) {
+  if ((tx).is_null()) {
+    int __c2tc_return_3 = -22;
+    return __c2tc_return_3;
+  }
+
+  int rc = journal_submit_and_release_2((tx).clone());
+  if (rc == 0) {
+    /* UAF: journal_submit_and_release already freed tx. */
+    int __c2tc_return_4 = __c2tc_field_kc_tx_672_last_error_read(&_Const(tx));
+    return __c2tc_return_4;
+  }
+  int __c2tc_return_5 = rc;
+  return __c2tc_return_5;
+}
+
+_Safe int main(void) {
+  Ptr<struct kc_tx> tx = c2tc_ptr_from_any_owned<struct kc_tx>(
+      refcount_malloc(((unsigned long)48)),
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_ByteRepr___c2tc_layout_kc_tx_672>()));
+  if ((tx).is_null()) {
+    int __c2tc_return_6 = -1;
+    return __c2tc_return_6;
+  }
+  c2tc_discard<AnyPtr>(
+      refcount_memset((tx).to_any_with_repr(C2TC_BORROW_BYTE_REPR(
+                              c2tc_byte_repr_ops<__c2tc_ByteRepr___c2tc_layout_kc_tx_672>())),
+                          0, ((unsigned long)48)));
+  {
+    unsigned int __c2tc_rhs = 1;
+    C2TC_WITH_MUT((struct kc_tx), &_Const(tx), __c2tc_record, {
+      unsigned int *_Borrow __c2tc_slot = &_Mut __c2tc_record->tid;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  {
+    unsigned long __c2tc_rhs = 2;
+    C2TC_WITH_MUT((struct kc_tx), &_Const(tx), __c2tc_record, {
+      unsigned long *_Borrow __c2tc_slot = &_Mut __c2tc_record->submitted_records;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  int __c2tc_return_7 = kc_journal_commit_with_late_status((tx).clone());
+  return __c2tc_return_7;
+}

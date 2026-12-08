@@ -1,0 +1,202 @@
+#include "libc2tc.th"
+
+struct Pair {
+    int first;
+    int second;
+};
+
+_Safe int read_any_int(const AnyPtr * _Borrow any);
+_Safe void release_cached_view(StrongPtr<unsigned int> owner);
+
+_Safe int check_single(void) {
+    Ptr<int> ptr = Ptr<int>::alloc(42);
+    AnyPtr any = ptr.to_any();
+    AnyPtr copy = any.clone();
+    if (any.is_null() || !any.eq(&_Const copy)) return 1;
+    if (read_any_int(&_Const copy) != 42) return 2;
+    Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const any);
+    if (!ptr.eq(&_Const back)) return 3;
+    AnyPtr temporary = c2tc_ptr_to_any_default_owned<Ptr<int>>(ptr.clone());
+    Ptr<int> recovered = c2tc_ptr_from_any_default_owned<int>(temporary);
+    _Bool same_recovered = recovered.eq(&_Const ptr);
+    if (!same_recovered) return 13;
+    Ptr<unsigned char> bytes = any.as_bytes();
+    AnyPtr byte_alias = bytes.to_any();
+    byte_alias.delete();
+    _Bool still_alive = ptr.is_alive() || recovered.is_alive();
+    return still_alive ? 30 : 0;
+}
+
+_Safe int check_vec(void) {
+    Vec<int> values = Vec<int>::new();
+    values.push(4);
+    values.push(9);
+    Value<Vec<int>> owner = Value<Vec<int>>::new(RefCell<Vec<int>>::new(values));
+    Ptr<Vec<int>> ptr_container = Ptr<Vec<int>>::from_stack_single(&_Const owner); Ptr<int> ptr = c2tc_vec_decay<int>(&_Const ptr_container);
+    Ptr<int> second = ptr.offset_by(1);
+    AnyPtr any = second.to_any();
+    Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const any);
+    _Bool same = second.eq(&_Const back);
+    int value = back.read();
+    return same && value == 9 ? 0 : 4;
+}
+
+_Safe int check_struct(void) {
+    struct Pair value = { .first = 12, .second = 21 };
+    Ptr<struct Pair> ptr = Ptr<struct Pair>::alloc(value);
+    AnyPtr any = ptr.to_any();
+    Ptr<struct Pair> back = c2tc_ptr_from_any_default<struct Pair>(&_Const any);
+    _Bool same = ptr.eq(&_Const back);
+    int value_read;
+    {
+        StrongPtr<struct Pair> guard_root = back.upgrade();
+        BorrowRef<struct Pair> guard = guard_root.borrow();
+        value_read = guard.deref()->second;
+    }
+    ptr.delete();
+    return same && value_read == 21 ? 0 : 11;
+}
+
+_Safe int check_null(void) {
+    AnyPtr default_any = AnyPtr::default_ptr();
+    Ptr<int> null_int = Ptr<int>::null();
+    AnyPtr typed_null = null_int.to_any();
+    if (!default_any.is_null() || !typed_null.is_null()) return 5;
+    if (!default_any.eq(&_Const typed_null)) return 6;
+    Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const default_any);
+    _Bool is_null = back.is_null();
+    return is_null ? 0 : 7;
+}
+
+_Safe int check_repeated_lifetime(void) {
+    for (int i = 0; i < 128; ++i) {
+        Ptr<int> ptr = Ptr<int>::alloc(i);
+        {
+            AnyPtr first = ptr.to_any();
+            AnyPtr second = first.clone();
+            Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const second);
+            int value = back.read();
+            if (value != i) return 12;
+        }
+        ptr.delete();
+    }
+    return 0;
+}
+
+// 克隆 AnyPtr 共享同一个 Rc 内的 Ptr，最后一个擦除句柄析构时释放一次弱引用。
+_Safe int check_erased_weak_lifetime(void) {
+    Value<double> owner = Value<double>::new(RefCell<double>::new(3.5));
+    for (int i = 0; i < 128; ++i) {
+        {
+            Ptr<double> pointer = Ptr<double>::from_stack_single(&_Const owner);
+            if (owner.weak_ref_count() != 1) return 15;
+            {
+                AnyPtr erased = pointer.to_any();
+                AnyPtr clone = erased.clone();
+                if (owner.weak_ref_count() != 2) return 16;
+                {
+                    Ptr<double> restored = c2tc_ptr_from_any_default<double>(&_Const clone);
+                    if (restored.read() != 3.5 || owner.weak_ref_count() != 3) return 17;
+                }
+                if (owner.weak_ref_count() != 2) return 18;
+            }
+            if (owner.weak_ref_count() != 1) return 19;
+        }
+        if (owner.weak_ref_count() != 0 || owner.strong_ref_count() != 1) return 20;
+    }
+    return 0;
+}
+
+_Safe int check_erased_object_lifetime(void) {
+    Value<double> owner = c2tc_value_new<double>(3.5);
+    Ptr<double> pointer = Ptr<double>::from_stack_single(&_Const owner);
+    AnyPtr erased = pointer.to_any();
+    C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(sizeof(void *));
+    c2tc_any_to_object(&_Const erased, bytes.view_mut());
+    unsigned weak_count = owner.weak_ref_count();
+    {
+        AnyPtr saved = c2tc_any_from_object(bytes.view());
+        if (saved.borrow_state() != erased.borrow_state() || owner.weak_ref_count() != weak_count) return 31;
+        Ptr<double> restored = c2tc_ptr_from_any_owned<double>(saved, nullptr);
+        if (restored.read() != 3.5 || owner.weak_ref_count() != weak_count + 1) return 32;
+    }
+    Ptr<unsigned char> view = erased.as_bytes();
+    if (!c2tc_position_equal(view.position(), pointer.position()) ||
+        owner.weak_ref_count() != weak_count + 1 || owner.strong_ref_count() != 1) return 33;
+    return 0;
+}
+
+static int cache_writebacks;
+
+_Safe static unsigned int read_cached_int(int value) {
+    return (unsigned int)value + 100;
+}
+
+_Safe static int write_cached_int(unsigned int value) {
+    _Unsafe ++cache_writebacks;
+    return (int)value - 100;
+}
+
+_Safe static int check_cross_unit_caches(void) {
+    Value<int> owner = c2tc_value_new<int>(5);
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    {
+        StrongPtr<unsigned int> cache = StrongPtr<unsigned int>::empty();
+        {
+            Ptr<unsigned int> view = c2tc_value_view_cast<int, unsigned int>(
+                &_Const pointer, read_cached_int, write_cached_int);
+            StrongPtr<unsigned int> next = view.upgrade();
+            safe_swap<StrongPtr<unsigned int>>(&_Mut cache, &_Mut next);
+        }
+        if (owner.strong_ref_count() != 2 || owner.weak_ref_count() != 1) return 21;
+        {
+            BorrowRef<unsigned int> first = cache.borrow();
+            BorrowRef<unsigned int> second = cache.borrow();
+            if (*first.deref() != 105 || *second.deref() != 105) return 22;
+        }
+        {
+            BorrowMut<unsigned int> write = cache.borrow_mut();
+            *write.deref() = 119;
+            if (_Unsafe(cache_writebacks) != 0) return 23;
+        }
+        if (_Unsafe(cache_writebacks) != 1 || pointer.read() != 19) return 24;
+        release_cached_view(cache);
+        if (owner.strong_ref_count() != 1 || owner.weak_ref_count() != 1) return 25;
+    }
+    {
+        StrongPtr<unsigned int> cache = StrongPtr<unsigned int>::empty();
+        {
+            Ptr<unsigned int> view = c2tc_reinterpret_cast<int, unsigned int>(&_Const pointer);
+            if (!view.is_reinterpreted()) return 26;
+            StrongPtr<unsigned int> next = view.upgrade();
+            safe_swap<StrongPtr<unsigned int>>(&_Mut cache, &_Mut next);
+        }
+        if (owner.strong_ref_count() != 2) return 27;
+        {
+            BorrowMut<unsigned int> write = cache.borrow_mut();
+            *write.deref() = 31;
+        }
+        if (pointer.read() != 31) return 28;
+        release_cached_view(cache);
+        if (owner.strong_ref_count() != 1 || owner.weak_ref_count() != 1) return 29;
+    }
+    return 0;
+}
+
+_Safe int main(void) {
+    int status = check_single();
+    if (status != 0) return status;
+    status = check_vec();
+    if (status != 0) return status;
+    status = check_struct();
+    if (status != 0) return status;
+    status = check_null();
+    if (status != 0) return status;
+    status = check_repeated_lifetime();
+    if (status != 0) return status;
+    status = check_erased_weak_lifetime();
+    if (status != 0) return status;
+    status = check_erased_object_lifetime();
+    if (status != 0) return status;
+    return check_cross_unit_caches();
+}

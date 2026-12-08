@@ -1,0 +1,136 @@
+#include "socket_repr_basic.th"
+
+_Safe int socket_check_repr(void) {
+    _Unsafe {
+
+    Sockaddr base = (Sockaddr){ .sa_family = 0, .sa_data = c2tc_socket_zero_bytes<char>(14) };
+    SockaddrIn v4 = (SockaddrIn){ .sin_family = 0, .sin_port = 0, .sin_addr = (InAddr){0}, .sin_zero = c2tc_socket_zero_bytes<unsigned char>(8) };
+    SockaddrIn6 v6 = (SockaddrIn6){ .sin6_family = 0, .sin6_port = 0, .sin6_flowinfo = 0, .sin6_addr = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) }, .sin6_scope_id = 0 };
+    SockaddrUn local = (SockaddrUn){ .sun_family = 0, .sun_path = c2tc_socket_zero_bytes<char>(108) };
+    SockaddrStorage storage = (SockaddrStorage){ .ss_family = 0, .__pad = c2tc_socket_zero_bytes<unsigned char>(126) };
+    {
+        uint16_t *_Borrow family = &_Mut base.sa_family;
+        *family = 3;
+        FixedArray<char> *_Borrow data = &_Mut base.sa_data;
+        *data->get_mut(0) = 11;
+        *data->get_mut(13) = 12;
+    }
+    {
+        uint16_t *_Borrow family = &_Mut v4.sin_family;
+        *family = 2;
+        uint16_t *_Borrow port = &_Mut v4.sin_port;
+        *port = 0x3412;
+        InAddr *_Borrow addr = &_Mut v4.sin_addr;
+        uint32_t *_Borrow value = &_Mut addr->s_addr;
+        *value = 0x0100007f;
+    }
+    {
+        uint16_t *_Borrow family = &_Mut v6.sin6_family;
+        *family = 30;
+        uint32_t *_Borrow scope = &_Mut v6.sin6_scope_id;
+        *scope = 7;
+        In6Addr *_Borrow addr = &_Mut v6.sin6_addr;
+        FixedArray<unsigned char> *_Borrow bytes = &_Mut addr->s6_addr_bytes;
+        for (size_t i = 0; i < 16; ++i)
+            *bytes->get_mut(i) = (unsigned char)i;
+    }
+    {
+        uint16_t *_Borrow family = &_Mut local.sun_family;
+        *family = 1;
+        FixedArray<char> *_Borrow path = &_Mut local.sun_path;
+        *path->get_mut(0) = '/';
+        *path->get_mut(1) = 'a';
+    }
+    {
+        FixedArray<unsigned char> *_Borrow pad = &_Mut storage.__pad;
+        *pad->get_mut(125) = 9;
+    }
+    if (c2tc_socket_repr_other(&_Const base, &_Const v4, &_Const v6,
+                               &_Const local, &_Const storage) != 0)
+        return 1;
+
+    Sockaddr base_copy = base.clone();
+    SockaddrIn v4_copy = v4.clone();
+    SockaddrIn6 v6_copy = v6.clone();
+    SockaddrUn local_copy = local.clone();
+    SockaddrStorage storage_copy = storage.clone();
+    {
+        FixedArray<char> *_Borrow data = &_Mut base.sa_data;
+        *data->get_mut(0) = 99;
+        InAddr *_Borrow addr = &_Mut v4.sin_addr;
+        uint32_t *_Borrow value = &_Mut addr->s_addr;
+        *value = 0;
+        In6Addr *_Borrow addr6 = &_Mut v6.sin6_addr;
+        FixedArray<unsigned char> *_Borrow bytes = &_Mut addr6->s6_addr_bytes;
+        *bytes->get_mut(0) = 99;
+        FixedArray<char> *_Borrow path = &_Mut local.sun_path;
+        *path->get_mut(0) = 'x';
+        FixedArray<unsigned char> *_Borrow pad = &_Mut storage.__pad;
+        *pad->get_mut(125) = 0;
+    }
+    if (c2tc_socket_repr_other(&_Const base_copy, &_Const v4_copy,
+                               &_Const v6_copy, &_Const local_copy,
+                               &_Const storage_copy) != 0)
+        return 2;
+
+    unsigned char bytes[128];
+    {
+        c2tc_byte_repr_to<Sockaddr>((const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr, &_Const base_copy, SliceMut<unsigned char>::new((unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (bytes[0] != 3 || bytes[2] != 11 || bytes[15] != 12) return 3;
+        Sockaddr back = c2tc_byte_repr_from<Sockaddr>((const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr, Slice<unsigned char>::new((const unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (back.sa_family != 3)
+            return 4;
+
+        c2tc_byte_repr_to<SockaddrIn>((const C2TCByteRepr<SockaddrIn> *_Borrow)&c2tc_sockaddr_in_repr, &_Const v4_copy, SliceMut<unsigned char>::new((unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (bytes[0] != 2 || bytes[2] != 0x12 || bytes[3] != 0x34 ||
+            bytes[4] != 0x7f || bytes[7] != 1) return 5;
+        SockaddrIn back4 = c2tc_byte_repr_from<SockaddrIn>((const C2TCByteRepr<SockaddrIn> *_Borrow)&c2tc_sockaddr_in_repr, Slice<unsigned char>::new((const unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (back4.sin_port != 0x3412)
+            return 6;
+
+        c2tc_byte_repr_to<SockaddrIn6>((const C2TCByteRepr<SockaddrIn6> *_Borrow)&c2tc_sockaddr_in6_repr, &_Const v6_copy, SliceMut<unsigned char>::new((unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (bytes[0] != 30 || bytes[8] != 0 || bytes[23] != 15 ||
+            bytes[24] != 7) return 7;
+        SockaddrIn6 back6 = c2tc_byte_repr_from<SockaddrIn6>((const C2TCByteRepr<SockaddrIn6> *_Borrow)&c2tc_sockaddr_in6_repr, Slice<unsigned char>::new((const unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (back6.sin6_scope_id != 7)
+            return 8;
+
+        c2tc_byte_repr_to<SockaddrUn>((const C2TCByteRepr<SockaddrUn> *_Borrow)&c2tc_sockaddr_un_repr, &_Const local_copy, SliceMut<unsigned char>::new((unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (bytes[0] != 1 || bytes[2] != '/' || bytes[3] != 'a' ||
+            bytes[109] != 0) return 9;
+        SockaddrUn back_un = c2tc_byte_repr_from<SockaddrUn>((const C2TCByteRepr<SockaddrUn> *_Borrow)&c2tc_sockaddr_un_repr, Slice<unsigned char>::new((const unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (back_un.sun_family != 1)
+            return 10;
+
+        c2tc_byte_repr_to<SockaddrStorage>((const C2TCByteRepr<SockaddrStorage> *_Borrow)&c2tc_sockaddr_storage_repr, &_Const storage_copy, SliceMut<unsigned char>::new((unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        if (bytes[127] != 9) return 11;
+        SockaddrStorage back_storage =
+            c2tc_byte_repr_from<SockaddrStorage>((const C2TCByteRepr<SockaddrStorage> *_Borrow)&c2tc_sockaddr_storage_repr, Slice<unsigned char>::new((const unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+        const FixedArray<unsigned char> *_Borrow pad = &_Const back_storage.__pad;
+        if (*pad->get(125) != 9) return 12;
+    }
+    // char 的符号不应改变 ByteRepr 往返的原始字节, 也不能影响深拷贝.
+    {
+        FixedArray<char> *_Borrow data = &_Mut base.sa_data;
+        *data->get_mut(0) = (char)0xff;
+    }
+    Sockaddr signed_copy = base.clone();
+    c2tc_byte_repr_to<Sockaddr>(&_Const c2tc_sockaddr_repr, &_Const signed_copy, SliceMut<unsigned char>::new(&_Mut bytes[0], sizeof(bytes)));
+    if (bytes[2] != 0xff) return 13;
+    Sockaddr signed_back = c2tc_byte_repr_from<Sockaddr>(&_Const c2tc_sockaddr_repr, Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes)));
+    const FixedArray<char> *_Borrow data = &_Const signed_back.sa_data;
+    if ((unsigned char)*data->get(0) != 0xff) return 14;
+    // ByteRepr 允许短 sin_zero 写前缀；这里只验证实际表示字段的写入范围。
+    Vec<unsigned char> prefix = Vec<unsigned char>::new(); prefix.push(9);
+    FixedArray<unsigned char> short_zero = FixedArray<unsigned char>::from_vec(prefix);
+    safe_swap<FixedArray<unsigned char>>(&_Mut v4.sin_zero, &_Mut short_zero);
+    unsigned char short_output[16];
+    for (size_t i = 0; i < sizeof(short_output); ++i) short_output[i] = 0xa5;
+    c2tc_byte_repr_to<SockaddrIn>(&_Const c2tc_sockaddr_in_repr, &_Const v4,
+        SliceMut<unsigned char>::new(&_Mut short_output[0], sizeof(short_output)));
+    if (short_output[8] != 9) return 15;
+    for (size_t i = 9; i < sizeof(short_output); ++i) if (short_output[i] != 0xa5) return 16;
+    return 0;
+
+    }
+}

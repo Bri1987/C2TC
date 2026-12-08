@@ -1,0 +1,9 @@
+#ifndef C2TC_RULE_STAT_H
+#define C2TC_RULE_STAT_H
+#include "stat/shim.th"
+#include "void.th"
+#include <sys/stat.h>
+_Safe int refcount_stat(Ptr<char> a0, Ptr<Stat> a1);
+_Safe int refcount_fstat(int a0, Ptr<Stat> a1);
+_Safe int refcount_mkdir(Ptr<char> a0, mode_t a1);
+#endif

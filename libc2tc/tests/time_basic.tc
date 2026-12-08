@@ -1,0 +1,62 @@
+#include "time_basic.th"
+#include "cstr.th"
+
+_Static_assert(__builtin_types_compatible_p(Timeval, struct timeval), "Timeval uses the native C type");
+_Static_assert(__builtin_types_compatible_p(Timespec, struct timespec), "Timespec uses the native C type");
+
+_Safe int time_basic(void) {
+    Tm tm = (Tm){.tm_zone = Ptr<char>::null()};
+    tm.tm_year = 124; tm.tm_mon = 1; tm.tm_mday = 29;
+    tm.tm_hour = 12; tm.tm_min = 34; tm.tm_sec = 56;
+    tm.tm_wday = 4; tm.tm_yday = 59; tm.tm_gmtoff = 28800;
+    _Unsafe {
+        unsigned char name[3] = {'G', 'M', 'T'};
+        Slice<unsigned char> bytes = Slice<unsigned char>::new((const unsigned char *_Borrow)&name[0], 3);
+        Ptr<char> zone = c2tc_from_string_literal<char, unsigned char>(bytes);
+        safe_swap<Ptr<char>>(&_Mut tm.tm_zone, &_Mut zone);
+    }
+    Timeval tv = (Timeval){0};
+    Timespec ts = (Timespec){0};
+    {
+        tv.tv_sec = 9;
+    }
+    {
+        ts.tv_nsec = 123;
+    }
+    if (c2tc_test_time_other(&_Const tm, &_Const tv, &_Const ts) != 0) return 1;
+
+    Tm copy = tm.clone();
+    {
+        copy.tm_mday = 30;
+    }
+    if (tm.tm_mday != 29) return 4;
+    Timeval tv_copy = tv;
+    Timespec ts_copy = ts;
+    {
+        tv_copy.tv_sec = 10;
+    }
+    {
+        ts_copy.tv_nsec = 456;
+    }
+    if (tv.tv_sec != 9 ||
+        ts.tv_nsec != 123) return 7;
+
+    Value<Tm> owner = Value<Tm>::new(RefCell<Tm>::new(tm.clone()));
+    Ptr<Tm> weak = Ptr<Tm>::from_stack_single(&_Const owner);
+    StrongPtr<Tm> guard_root = weak.upgrade();
+    BorrowRef<Tm> guard = guard_root.borrow();
+    if (guard.deref()->tm_year != 124 || guard.deref()->tm_mday != 29 || guard.deref()->tm_sec != 56) return 8;
+    // 原生字段清理必须回收 Ptr 弱句柄；不能仅凭空析构可删除就宣称等价。
+    Value<char> zone_owner = Value<char>::new(RefCell<char>::new('x'));
+    {
+        Tm value = {.tm_zone = Ptr<char>::from_stack_single(&_Const zone_owner)};
+        if (zone_owner.weak_ref_count() != 1) return 9;
+        {
+            Tm cloned = value.clone();
+            if (zone_owner.weak_ref_count() != 2) return 10;
+        }
+        if (zone_owner.weak_ref_count() != 1) return 11;
+    }
+    if (zone_owner.weak_ref_count() != 0) return 12;
+    return 0;
+}

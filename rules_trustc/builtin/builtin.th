@@ -1,0 +1,28 @@
+#ifndef C2TC_RULE_BUILTIN_H
+#define C2TC_RULE_BUILTIN_H
+
+#include "void.th"
+
+// 受检复制并交还原目标。
+_Safe AnyPtr refcount___builtin_memcpy(AnyPtr a0, AnyPtr a1, size_t a2);
+
+// 对应源 builtin/src.c 的 f18；Ptr 字符串转成存活于原生调用期间的 NUL 结尾副本。
+_Safe float refcount___builtin_nanf(Ptr<char> tag);
+
+// 乘法溢出包装共用计算和受检写回。
+// 泛型定义在调用 TU 可见；原生内建直接接受结果位置的可写借用。
+_Safe _Bool refcount___builtin_mul_overflow<A, B, R>(A a0, B a1, Ptr<R> a2) {
+    R value = 0;
+    _Bool overflow = __builtin_mul_overflow(a0, a1, &_Mut value);
+    a2.write(value);
+    return overflow;
+}
+
+static inline _Safe _Bool refcount___builtin_add_overflow(size_t lhs, size_t rhs, Ptr<size_t> out) {
+    size_t value = 0;
+    _Bool overflow = __builtin_add_overflow(lhs, rhs, &_Mut value);
+    out.write(value);
+    return overflow;
+}
+
+#endif

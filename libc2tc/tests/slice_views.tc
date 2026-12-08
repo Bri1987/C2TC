@@ -1,0 +1,156 @@
+#include "slice_record.th"
+
+_Safe int sum(Slice<signed char> data) {
+    int result = 0;
+    for (size_t i = 0; i < data.length(); ++i) result += (int)c2tc_cchar_to_byte<signed char>(*data.get(i));
+    return result;
+}
+_Safe int add(SliceMut<signed char> data, int delta) {
+    int result = 0;
+    for (size_t i = 0; i < data.length(); ++i) {
+        signed char *_Borrow item = data.get_mut(i); *item = (signed char)(*item + delta); result += *item;
+    }
+    return result;
+}
+_Safe StrongPtr<signed char> retained_field_root(void) {
+    Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
+    Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
+    Ptr<signed char> field = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    StrongPtr<signed char> result = field.upgrade();
+    return result;
+}
+_Safe int check(void) {
+    Ptr<signed char> single = Ptr<signed char>::alloc(4);
+    {
+        StrongPtr<signed char> root = single.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 1, 1, 0);
+        if (add(guard.slice_mut(), 1) != 5) return 1;
+    }
+    single.delete();
+    Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
+    Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
+    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    {
+        StrongPtr<signed char> root = tail.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 1, 0, 0);
+        if (sum(guard.slice()) != 9) return 2;
+    }
+    {
+        StrongPtr<signed char> root = tail.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 1, 1, 0);
+        if (add(guard.slice_mut(), 1) != 10) return 3;
+    }
+    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const base, record(), 1);
+    Ptr<signed char> field = c2tc_array_decay<signed char>(&_Const array);
+    {
+        StrongPtr<signed char> guard_root = field.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const guard_root, 3, 0, 0);
+        if (owner.strong_ref_count() != 2 || guard.length() != 3 || *guard.read_data() != 1) return 4;
+    }
+    if (owner.strong_ref_count() != 1) return 5;
+    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
+    {
+        StrongPtr<signed char> root = nested.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 3, 1, 0);
+        if (add(guard.slice_mut(), 1) != 9) return 6;
+    }
+    {
+        StrongPtr<signed char> root = field.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 3, 0, 0);
+        if (sum(guard.slice()) != 9) return 7;
+    }
+    Ptr<Vec<signed char>> vec = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const base, record(), 8);
+    Ptr<signed char> vec_field = c2tc_vec_decay<signed char>(&_Const vec);
+    {
+        StrongPtr<signed char> root = vec_field.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 2, 1, 0);
+        if (add(guard.slice_mut(), 1) != 11) return 8;
+    }
+    Ptr<signed char> view = c2tc_reinterpret_cast<signed char, signed char>(&_Const field);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const view);
+    Ptr<signed char> projected_view = c2tc_reinterpret_cast<unsigned char, signed char>(&_Const bytes);
+    {
+        StrongPtr<signed char> root = projected_view.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 3, 1, 0);
+        if (add(guard.slice_mut(), 1) != 12) return 9;
+    }
+    if (field.read() != 3) return 9;
+    Vec<signed char> values = Vec<signed char>::new(); values.push(6); values.push(7);
+    Ptr<Vec<signed char>> container = Ptr<Vec<signed char>>::alloc(values);
+    Ptr<signed char> heap_vec = c2tc_vec_decay<signed char>(&_Const container);
+    {
+        StrongPtr<signed char> root = heap_vec.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 2, 0, 0);
+        if (sum(guard.slice()) != 13) return 10;
+    }
+    heap_vec.delete();
+    int before = record_drops;
+    {
+        StrongPtr<signed char> guard_root = retained_field_root();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const guard_root, 1, 0, 0);
+        if (record_drops != before || *guard.read_data() != 9) return 11;
+    }
+    if (record_drops != before + 1) return 12;
+    AnyPtr memory = refcount_malloc(2);
+    Ptr<unsigned char> source = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+    source.write(1); source.write_at(1, 2);
+    Ptr<signed char> snapshot = c2tc_reinterpret_cast<unsigned char, signed char>(&_Const source);
+    {
+        StrongPtr<signed char> root = snapshot.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 2, 0, 0);
+        if (sum(guard.slice()) != 3) return 13;
+    }
+    source.delete();
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) return check();
+    if (argc == 7 || argc == 8 || argc == 11) {
+        AnyPtr memory = refcount_malloc(1);
+        Ptr<unsigned char> source = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+        Ptr<signed char> view = c2tc_reinterpret_cast<unsigned char, signed char>(&_Const source);
+        StrongPtr<signed char> root = view.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(
+            &_Const root, argc == 8 ? 0 : 1, argc != 11, 0);
+        source.delete();
+        return 99;
+    }
+    if (argc == 9 || argc == 10) {
+        Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(1));
+        Ptr<unsigned int> source = Ptr<unsigned int>::from_stack_single(&_Const owner);
+        Ptr<signed char> view = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const source);
+        StrongPtr<signed char> root = view.upgrade();
+        if (argc == 9) {
+            RefMut<unsigned int> existing = owner.deref()->borrow_mut();
+            ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 0, 0, 0);
+        } else {
+            RefImmut<unsigned int> existing = owner.deref()->borrow_immut();
+            ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 0, 1, 0);
+        }
+        return 99;
+    }
+
+    Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
+    Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
+    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
+    if (argc == 2 || argc == 3 || argc == 5) {
+        StrongPtr<signed char> root = nested.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(
+            &_Const root, argc == 5 ? 4 : 3, argc == 3, 0);
+        if (argc == 2) tail.write(1);
+        if (argc == 3) {
+            signed char value = tail.read();
+            return (int)value;
+        }
+    } else if (argc == 4) {
+        Ptr<Vec<signed char>> vec = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const base, record(), 8);
+        Ptr<signed char> field = c2tc_vec_decay<signed char>(&_Const vec);
+        StrongPtr<signed char> root = field.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 3, 0, 0);
+    } else {
+        StrongPtr<signed char> root = tail.upgrade();
+        ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 2, 0, 0);
+    }
+    return 99;
+}

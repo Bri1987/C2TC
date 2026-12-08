@@ -1,0 +1,9 @@
+#include "dirent/shim.th"
+
+_Safe int main(void) {
+    _Unsafe {
+        Value<DIR *> empty = {0};
+        CDir fake = { .owner = empty };
+    }
+    return 0;
+}

@@ -1,0 +1,87 @@
+#include "libc2tc.th"
+
+static int reads, writes;
+_Safe unsigned convert_read(unsigned value) {
+    if (value == 99) c2tc_fail("unexpected conversion of an untouched slot");
+    _Unsafe ++reads;
+    return ~value;
+}
+_Safe unsigned convert_write(unsigned value) { _Unsafe ++writes; return ~value; }
+_Safe double widen(unsigned value) { return (double)value; }
+_Safe unsigned narrow(double value) { _Unsafe return (unsigned)value; }
+
+_Safe int check(void) {
+    unsigned raw[3] = {1, 99, 3};
+    Ptr<unsigned> source = Ptr<unsigned>::alloc_array(c2tc_fixed_array<unsigned, 3>(&_Const raw));
+    Ptr<unsigned> view = c2tc_value_view_cast<unsigned, unsigned>(&_Const source, convert_read, convert_write);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned, unsigned char>(&_Const view);
+    Ptr<unsigned> words = c2tc_reinterpret_cast<unsigned char, unsigned>(&_Const bytes);
+    if (words.read() != ~1u) return 1;
+    _Unsafe if (reads != 1 || writes != 0) return 2;
+    unsigned pattern = 0x01020304;
+    _Unsafe {
+        OriginalAlloc alloc = c2tc_original_alloc_from_storage<unsigned>(view.storage(), nullptr);
+        reads = writes = 0;
+        alloc.write_bytes(sizeof(unsigned), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&pattern, sizeof pattern));
+        if (reads != 0 || writes != 1) return 3;
+        if (source.read_at(1) != ~pattern || source.read_at(2) != 3) return 4;
+        unsigned char byte = 17;
+        reads = writes = 0;
+        alloc.write_bytes(sizeof(unsigned) + 1, Slice<unsigned char>::new(&_Const byte, 1));
+        if (reads != 1 || writes != 1) return 5;
+        ((unsigned char *)&pattern)[1] = byte;
+        if (source.read_at(1) != ~pattern) return 6;
+    }
+    Ptr<unsigned> twice = c2tc_value_view_cast<unsigned, unsigned>(&_Const view, convert_read, convert_write);
+    _Unsafe {
+        OriginalAlloc alloc = c2tc_original_alloc_from_storage<unsigned>(twice.storage(), nullptr);
+        reads = writes = 0;
+        alloc.write_bytes(0, Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&pattern, sizeof pattern));
+        if (reads != 0 || writes != 2 || source.read() != pattern) return 7;
+    }
+    {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        BorrowMut<unsigned char> guard = root.borrow_mut();
+        *guard.deref() = 0;
+    }
+    if (bytes.read() != 0) return 8;
+    bytes.delete();
+    return 0;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) { int result = check(); return result; }
+    Ptr<unsigned> source = Ptr<unsigned>::alloc(1);
+    Ptr<unsigned> view = c2tc_value_view_cast<unsigned, unsigned>(&_Const source, convert_read, convert_write);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned, unsigned char>(&_Const view);
+    if (argc == 2) {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        BorrowRef<unsigned char> guard = root.borrow();
+        source.write(4);
+    } else if (argc == 3) {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        BorrowMut<unsigned char> guard = root.borrow_mut();
+        unsigned illegal = source.read();
+    } else if (argc == 4) {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        source.delete();
+    } else if (argc == 5) {
+        source.delete();
+        unsigned char illegal = bytes.read();
+    } else if (argc == 6) {
+        unsigned char illegal = bytes.read_at(sizeof(unsigned));
+    } else if (argc == 7) {
+        Ptr<double> wide = c2tc_value_view_cast<unsigned, double>(&_Const source, widen, narrow);
+        Ptr<unsigned char> incompatible = c2tc_reinterpret_cast<double, unsigned char>(&_Const wide);
+    } else if (argc == 8) {
+        C2TCByteRepr<Ptr<unsigned>> repr =
+            c2tc_byte_repr_ops<C2TCPointerByteRepr<unsigned, C2TCScalarByteRepr<unsigned>>>();
+        C2TCObjectBytes object = C2TCObjectBytes::zeroed(sizeof(void *));
+        c2tc_byte_repr_to<Ptr<unsigned>>(&_Const repr, &_Const source, object.view_mut());
+        _Unsafe {
+            OriginalAlloc alloc = c2tc_original_alloc_from_storage<unsigned>(view.storage(), nullptr);
+            alloc.write_object(0, object.view().sub(0, sizeof(unsigned)));
+        }
+    }
+    return 99;
+}

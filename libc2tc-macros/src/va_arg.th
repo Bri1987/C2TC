@@ -1,0 +1,22 @@
+#ifndef C2TC_MACROS_VA_ARG_H
+#define C2TC_MACROS_VA_ARG_H
+
+// 实际 Clone 方法使用 const This *_Borrow，原生规则拒绝直接或嵌套 _Borrow 字段，
+// 对应源 Any 的 'static。声明放头文件，定义放一个 .tc。
+#define C2TC_DECLARE_VA_ARG(...) \
+    _Safe __VA_ARGS__ __VA_ARGS__::c2tc_va_clone(const This *_Borrow this); \
+    _Safe VaArg __VA_ARGS__::to_va_arg(This this); \
+    _Safe __VA_ARGS__ __VA_ARGS__::get_va_arg(const VaArg *_Borrow __c2tc_value);
+#define C2TC_DEFINE_VA_ARG(...) C2TC_DEFINE_VA_ARG_ATTR(, __VA_ARGS__)
+#define C2TC_DEFINE_VA_ARG_ATTR(attributes, ...) \
+    attributes _Safe __VA_ARGS__ __VA_ARGS__::c2tc_va_clone(const This *_Borrow this) { \
+        __VA_ARGS__ __c2tc_result = c2tc_clone<__VA_ARGS__>(this); return __c2tc_result; \
+    } \
+    attributes _Safe VaArg __VA_ARGS__::to_va_arg(This this) { \
+        VaArg __c2tc_result = c2tc_va_from_record<__VA_ARGS__>(this); return __c2tc_result; \
+    } \
+    attributes _Safe __VA_ARGS__ __VA_ARGS__::get_va_arg(const VaArg *_Borrow __c2tc_value) { \
+        __VA_ARGS__ __c2tc_result = c2tc_va_record_get<__VA_ARGS__>(__c2tc_value); return __c2tc_result; \
+    }
+
+#endif

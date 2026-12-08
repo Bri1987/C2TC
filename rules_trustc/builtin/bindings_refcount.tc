@@ -1,0 +1,19 @@
+#include "common/bindings.th"
+#include "builtin/builtin.th"
+
+#if defined(__linux__)
+// glibc 的 bswap_* 宏调用系统内联函数；只内联 Safe 边界，不增加运行时包装。
+C2TC_EXPR_RULE(f4, (unsigned short), (unsigned short a0),
+    return ({ _Unsafe unsigned short __c2tc_native_result = __builtin_bswap16(a0); __c2tc_native_result; }))
+C2TC_EXPR_RULE(f5, (unsigned int), (unsigned int a0),
+    return ({ _Unsafe unsigned int __c2tc_native_result = __builtin_bswap32(a0); __c2tc_native_result; }))
+C2TC_EXPR_RULE(f6, (unsigned long long), (unsigned long long a0),
+    return ({ _Unsafe unsigned long long __c2tc_native_result = __builtin_bswap64(a0); __c2tc_native_result; }))
+#endif
+C2TC_TEMPLATE_RULE(f12, refcount___builtin_mul_overflow, (long, long, long))
+C2TC_TEMPLATE_RULE(f13, refcount___builtin_mul_overflow, (long long, long long, long long))
+C2TC_RULE(f14, refcount___builtin_memcpy)
+C2TC_RULE(f15, refcount___builtin_add_overflow)
+C2TC_TEMPLATE_RULE(f16, refcount___builtin_mul_overflow, (size_t, size_t, size_t))
+C2TC_TEMPLATE_RULE(f17, refcount___builtin_mul_overflow, (int, int, size_t))
+C2TC_RULE(f18, refcount___builtin_nanf)

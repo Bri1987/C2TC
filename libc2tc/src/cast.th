@@ -1,0 +1,30 @@
+#ifndef C2TC_CAST_H
+#define C2TC_CAST_H
+
+#include <tc_type_traits.th>
+#include <limits.h>
+
+// C 浮点转整数：仅允许截断后可表示的输入，不继承 Rust as 的 NaN/饱和策略。
+// TrustC 禁止 Safe 区直接转换；只在通过范围检查后执行转换。
+_Safe To c2tc_float_to_int<To, From>(From value) {
+    _Static_assert(is_integral<To>() && !is_same<To, _Bool>(),
+                   "float cast requires a non-bool integer");
+    _Static_assert(is_floating_point<From>(), "float cast requires a floating type");
+    _Static_assert((To)((To)1 << (sizeof(To) * CHAR_BIT -
+        ((To)-1 < (To)0 ? 2 : 1))) > 0,
+        "float cast requires integer value bits to fill its storage");
+    _Bool signed_target = (To)-1 < (To)0;
+    long double upper = (long double)((To)1 << (sizeof(To) * CHAR_BIT - 2));
+    upper *= signed_target ? 2.0L : 4.0L;
+    long double minimum = signed_target ? -upper : 0.0L;
+    long double lower = minimum - 1.0L;
+    // 宽整数的 minimum-1 可能舍入回 minimum，此时须允许 minimum 本身。
+    _Bool valid = value < upper &&
+        (lower == minimum ? value >= minimum : value > lower);
+    _Unsafe {
+        if (!valid) __builtin_trap();
+        return (To)value;
+    }
+}
+
+#endif

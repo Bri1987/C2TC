@@ -1,0 +1,84 @@
+#include "cstdlib/cstdlib.th"
+#include "entry.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "reinterpret.th"
+#include "void.th"
+/* L02 from SECURITY_REPORT.md: record is freed but its payload is leaked.
+ * Preserve the heap record and pointer field in the original business code. */
+#include <stdlib.h>
+
+_Owned struct kclab_journal_record_probe {
+  _Public : Ptr<char> payload;
+  __attribute__((always_inline)) ~kclab_journal_record_probe(kclab_journal_record_probe this) {}
+};
+
+#ifndef __C2TC_REPR_DECLARE_kclab_journal_record_probe
+#define __C2TC_REPR_DECLARE_kclab_journal_record_probe
+C2TC_DECLARE_RECORD_BYTE_REPR(kclab_journal_record_probe)
+#endif
+
+#define __c2tc_field_kclab_journal_record_probe_payload(F)                                     \
+  F((Ptr<char>), payload, 0, 8, (Ptr<char>::null()),                                           \
+    (c2tc_clone<Ptr<char>>(&_Const this->payload)), Leaf,                                      \
+    (c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()))
+#define __c2tc_fields_kclab_journal_record_probe(F)                                            \
+  __c2tc_field_kclab_journal_record_probe_payload(F)
+C2TC_DEFINE_DEFAULT((kclab_journal_record_probe), __c2tc_fields_kclab_journal_record_probe)
+C2TC_DEFINE_CLONE((kclab_journal_record_probe), __c2tc_fields_kclab_journal_record_probe)
+C2TC_DEFINE_RECORD((kclab_journal_record_probe), 8, __c2tc_fields_kclab_journal_record_probe)
+C2TC_DEFINE_BYTE_REPR((kclab_journal_record_probe), 8, __c2tc_fields_kclab_journal_record_probe)
+C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER(kclab_journal_record_probe)
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kclab_journal_record_probe_185_payload,
+                        (kclab_journal_record_probe), (Ptr<char>), payload)
+_Safe int kclab_bug_journal_record_payload_leak(int fail) {
+  Ptr<kclab_journal_record_probe> record = c2tc_ptr_from_any_owned<kclab_journal_record_probe>(
+      refcount_malloc(((unsigned long)8)),
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_ByteRepr_kclab_journal_record_probe>()));
+  if ((record).is_null()) {
+    int __c2tc_return_0 = -1;
+    return __c2tc_return_0;
+  }
+  {
+    Ptr<char> __c2tc_rhs = c2tc_ptr_from_any_default_owned<char>(refcount_malloc(32));
+    C2TC_WITH_MUT((kclab_journal_record_probe), &_Const(record), __c2tc_record, {
+      Ptr<char> *_Borrow __c2tc_slot = &_Mut __c2tc_record->payload;
+      safe_swap<Ptr<char>>(__c2tc_slot, &_Mut __c2tc_rhs);
+      c2tc_discard<Ptr<char>>(__c2tc_rhs);
+    });
+  }
+  if (c2tc_ptr_is_null_owned<Ptr<char>>(
+          __c2tc_field_kclab_journal_record_probe_185_payload_read(&_Const(record)))) {
+    refcount_free((record).to_any_with_repr(C2TC_BORROW_BYTE_REPR(
+        c2tc_byte_repr_ops<__c2tc_ByteRepr_kclab_journal_record_probe>())));
+    int __c2tc_return_1 = -1;
+    return __c2tc_return_1;
+  }
+  if (fail) {
+    refcount_free((record).to_any_with_repr(C2TC_BORROW_BYTE_REPR(
+        c2tc_byte_repr_ops<__c2tc_ByteRepr_kclab_journal_record_probe>())));
+    int __c2tc_return_2 = -22;
+    return __c2tc_return_2;
+  }
+  c2tc_free_typed<char>(
+      __c2tc_field_kclab_journal_record_probe_185_payload_read(&_Const(record)));
+  refcount_free((record).to_any_with_repr(
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_ByteRepr_kclab_journal_record_probe>())));
+  int __c2tc_return_3 = 0;
+  return __c2tc_return_3;
+}
+
+static _Safe int __c2tc_main(int, Ptr<Ptr<char>>);
+_Unsafe int main(int argc, char **argv) {
+  C2TCArgv __c2tc_args = C2TCArgv::from_native(argv);
+  int __c2tc_status = __c2tc_main(argc, __c2tc_args.as_ptr());
+  return __c2tc_status;
+}
+static _Safe int __c2tc_main(int argc, Ptr<Ptr<char>> argv) {
+  (void)(void)0;
+  int fail = argc > 1;
+  int result = kclab_bug_journal_record_payload_leak(fail);
+  int __c2tc_return_4 = result == (fail ? -22 : 0) ? 0 : 1;
+  return __c2tc_return_4;
+}

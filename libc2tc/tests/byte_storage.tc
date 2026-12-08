@@ -1,0 +1,69 @@
+#include "libc2tc.th"
+
+_Safe FixedArray<unsigned char> zero_bytes(size_t length) {
+    return FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(length));
+}
+_Safe void fill_prefix(SliceMut<unsigned char> bytes) {
+    for (size_t i = 0; i < bytes.length(); ++i) *bytes.get_mut(i) = 7;
+}
+_Safe int main(int argc, char **argv) {
+    Value<int> owner = c2tc_value_new<int>(17);
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    {
+        FixedArray<unsigned char> source = zero_bytes(2 * sizeof(size_t));
+        source.object_bytes_mut().sub_mut(sizeof(size_t), 2 * sizeof(size_t)).pointer(pointer.to_any());
+        FixedArray<unsigned char> copy = source.clone();
+        Value<FixedArray<unsigned char>> storage = c2tc_value_new<FixedArray<unsigned char>>(copy);
+        Ptr<unsigned char> bytes = Ptr<unsigned char>::from_stack_array(&_Const storage);
+        C2TCByteRepr<unsigned char> native = c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned char>>();
+        Ptr<char> view = c2tc_reinterpret_cast_with_source<unsigned char, char>(&_Const bytes, &_Const native);
+        Ptr<char> slot = view.offset_by(sizeof(size_t));
+        AnyPtr erased = slot.to_any();
+        C2TCByteRepr<Ptr<int>> pointer_repr = c2tc_byte_repr_ops<C2TCPointerByteRepr<int, C2TCScalarByteRepr<int>>>();
+        Ptr<Ptr<int>> restored_slot = c2tc_ptr_from_any<Ptr<int>>(&_Const erased, &_Const pointer_repr);
+        { Ptr<int> value = restored_slot.read(); if (value.read() != 17) return 5; }
+        {
+            StrongPtr<unsigned char> root = bytes.upgrade();
+            ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, sizeof(size_t), 1, 0);
+            fill_prefix(guard.slice_mut());
+        }
+        {
+            PtrSliceBorrow<unsigned char> guard = PtrSliceBorrow<unsigned char>::new(&_Const bytes, sizeof(size_t), 1);
+            fill_prefix(guard.slice_mut());
+        }
+        if (argc == 2) {
+            Ptr<unsigned char> slot = bytes.offset_by(sizeof(size_t));
+            StrongPtr<unsigned char> root = slot.upgrade();
+            ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, 1, 1, 0);
+            fill_prefix(guard.slice_mut());
+        } else if (argc == 3) {
+            Ptr<unsigned char> slot = bytes.offset_by(sizeof(size_t));
+            PtrSliceBorrow<unsigned char> guard = PtrSliceBorrow<unsigned char>::new(&_Const slot, 1, 1);
+            fill_prefix(guard.slice_mut());
+        } else if (argc == 4) {
+            RefMut<FixedArray<unsigned char>> guard = storage.deref()->borrow_mut();
+            SliceMut<unsigned char> raw = c2tc_fixed_slice_mut<unsigned char>(guard.deref());
+            *raw.get_mut(sizeof(size_t)) = 7;
+        }
+        {
+            RefImmut<FixedArray<unsigned char>> guard = storage.deref()->borrow_immut();
+            AnyPtr saved = guard.deref()->object_bytes().sub(sizeof(size_t), 2 * sizeof(size_t)).pointer();
+            Ptr<int> restored = c2tc_ptr_from_any_default<int>(&_Const saved);
+            if (restored.read() != 17) return 1;
+        }
+        // The clone owns an independent list; invalidation must not affect source.
+        {
+            StrongPtr<unsigned char> root = bytes.upgrade();
+            ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, 2 * sizeof(size_t), 1, 0);
+            fill_prefix(guard.slice_mut());
+        }
+        AnyPtr original = source.object_bytes().sub(sizeof(size_t), 2 * sizeof(size_t)).pointer();
+        AnyPtr expected = pointer.to_any();
+        if (!original.eq(&_Const expected)) return 2;
+    }
+    // The live pointer and its identity entry each hold one weak handle.
+    if (owner.weak_ref_count() != 2 || owner.strong_ref_count() != 1) return 3;
+    FixedArray<unsigned char> empty = zero_bytes(0);
+    if (!empty.object_bytes().is_empty()) return 4;
+    return 0;
+}

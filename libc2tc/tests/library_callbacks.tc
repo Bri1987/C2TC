@@ -1,0 +1,47 @@
+#include "cstr.th"
+#include "reinterpret.th"
+
+struct Counts { int calls; int sum; };
+_Safe void read_chars<T>(Slice<T> chars, struct Counts *_Borrow counts) {
+    ++counts->calls;
+    for (size_t i = 0; i < chars.length(); ++i) counts->sum += (unsigned char)*chars.get(i);
+}
+_Safe Ptr<int32_t> return_owned(Slice<signed char> chars, int *_Borrow calls) {
+    ++*calls;
+    Ptr<int32_t> result = Ptr<int32_t>::alloc((int32_t)chars.length()); return result;
+}
+_Owned struct WriteContext {
+_Public:
+    Ptr<signed char> text;
+    ~WriteContext(WriteContext this) {}
+};
+_Safe void write_during_callback(Slice<signed char> chars, WriteContext *_Borrow context) {
+    context->text.write('x');
+}
+
+_Unsafe int main(int argc, char **argv) {
+    int calls = 0;
+    struct Counts counts = {0, 0};
+
+    unsigned char abc[2] = {'a', 'b'};
+    Slice<unsigned char> input = Slice<unsigned char>::new((const unsigned char *_Borrow)&abc[0], 2);
+    Ptr<signed char> text = Ptr<signed char>::alloc_c_str(input);
+    if (argc > 1 && argv[1][0] == 's') {
+        WriteContext context = {text.clone()};
+        c2tc_ptr_with_c_str<signed char, void, WriteContext>(&_Const text, write_during_callback, &_Mut context);
+        return 90;
+    }
+    counts = (struct Counts){0, 0};
+    c2tc_ptr_with_c_str<signed char, void, struct Counts>(&_Const text, read_chars<signed char>, &_Mut counts);
+    Ptr<unsigned char> reinterpreted = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const text);
+    if (!reinterpreted.is_reinterpreted()) return 4;
+    c2tc_ptr_with_c_str<unsigned char, void, struct Counts>(&_Const reinterpreted, read_chars<unsigned char>, &_Mut counts);
+    if (counts.calls != 2 || counts.sum != 390) return 5;
+    Ptr<int32_t> result = c2tc_ptr_with_c_str<signed char, Ptr<int32_t>, int>(&_Const text, return_owned, &_Mut calls);
+    if (result.read() != 2 || calls != 1) return 6;
+    result.delete();
+    text.write('c');
+    text.delete();
+
+    return 0;
+}

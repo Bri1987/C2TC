@@ -1,0 +1,174 @@
+#include "libc2tc.th"
+
+int drop_sum = 0;
+
+struct Record {
+    long id;
+    char flag;
+};
+
+_Owned struct Tracked {
+_Public:
+    int weight;
+
+    ~Tracked(Tracked this) {
+        _Unsafe {
+            drop_sum += this.weight;
+        }
+    }
+};
+
+_Safe int check_stack_pointer(void) {
+    struct Record initial = { .id = 7, .flag = 'a' };
+    Value<struct Record> owner =
+        Value<struct Record>::new(RefCell<struct Record>::new(initial));
+    {
+        Ptr<struct Record> ptr = Ptr<struct Record>::from_stack_single(&_Const owner);
+        Ptr<struct Record> alias = ptr.clone();
+        if (owner.weak_ref_count() != 2 || ptr.is_null()) {
+            return 1;
+        }
+        struct Record replacement = { .id = 9, .flag = 'b' };
+        alias.write(replacement);
+        struct Record actual = ptr.read();
+        if (actual.id != 9 || actual.flag != 'b') {
+            return 2;
+        }
+    }
+    if (owner.weak_ref_count() != 0) {
+        return 3;
+    }
+    return 0;
+}
+
+_Safe int check_heap_pointer(void) {
+    Ptr<long> ptr = Ptr<long>::alloc(41);
+    Ptr<long> alias = ptr.clone();
+    if (ptr.is_null() || alias.read() != 41) {
+        return 4;
+    }
+    ptr.write(42);
+    if (alias.read() != 42) {
+        return 5;
+    }
+    alias.delete();
+
+    Ptr<long> null_ptr = Ptr<long>::null();
+    if (!null_ptr.is_null()) {
+        return 6;
+    }
+    null_ptr.delete();
+    return 0;
+}
+
+_Safe int check_owned_payload(void) {
+    Tracked first = { .weight = 3 };
+    Ptr<Tracked> ptr = Ptr<Tracked>::alloc(first);
+    Tracked second = { .weight = 5 };
+    ptr.write(second);
+    _Unsafe {
+        if (drop_sum != 3) {
+            return 7;
+        }
+    }
+    {
+        StrongPtr<Tracked> owner = ptr.upgrade();
+        BorrowRef<Tracked> guard = owner.borrow();
+        if (guard.deref()->weight != 5) {
+            return 8;
+        }
+    }
+    ptr.delete();
+    _Unsafe {
+        if (drop_sum != 8) {
+            return 9;
+        }
+    }
+    return 0;
+}
+
+_Safe int check_boxed_pointer(void) {
+    Ptr<long> first = Ptr<long>::alloc(6);
+    Ptr<long> first_slot_value = first.clone();
+    Value<Ptr<long>> slot = Value<Ptr<long>>::new(
+        RefCell<Ptr<long>>::new(first_slot_value));
+    Ptr<long> second = Ptr<long>::alloc(8);
+    {
+        Ptr<long> second_slot_value = second.clone();
+        RefMut<Ptr<long>> guard = slot.deref()->borrow_mut();
+        safe_swap<Ptr<long>>(guard.deref(), &_Mut second_slot_value);
+    }
+
+    {
+        StrongPtr<long> first_owner = first.upgrade();
+        BorrowRef<long> guard = first_owner.borrow();
+        if (*guard.deref() != 6) {
+            return 10;
+        }
+    }
+    {
+        RefImmut<Ptr<long>> guard = slot.deref()->borrow_immut();
+        long actual = guard.deref()->read();
+        if (actual != 8) {
+            return 11;
+        }
+    }
+    first.delete();
+    second.delete();
+    return 0;
+}
+
+static unsigned self_drops = 0;
+static unsigned live_during_drop = 0;
+
+_Owned struct SelfObserver {
+_Public:
+    AnyPtr self;
+    ~SelfObserver(SelfObserver this) {
+        _Unsafe ++self_drops;
+        const AnyPtrState *_Borrow _Nullable state = this.self.borrow_state();
+        if (state != nullptr && state->is_alive()) _Unsafe ++live_during_drop;
+    }
+};
+
+_Safe StrongPtr<SelfObserver> last_strong_with_self_weak(void) {
+    SelfObserver initial = { .self = c2tc_any_null() };
+    Value<SelfObserver> value = c2tc_value_new<SelfObserver>(initial);
+    Ptr<SelfObserver> pointer = Ptr<SelfObserver>::from_stack_single(&_Const value);
+    {
+        RefMut<SelfObserver> guard = value.deref()->borrow_mut();
+        AnyPtr reference = pointer.to_any();
+        safe_swap<AnyPtr>(&_Mut guard.deref()->self, &_Mut reference);
+    }
+    StrongPtr<SelfObserver> retained = pointer.upgrade();
+    return retained;
+}
+
+_Safe int check_self_observer(void) {
+    for (unsigned i = 0; i < 16; ++i) {
+        {
+            StrongPtr<SelfObserver> retained = last_strong_with_self_weak();
+            _Unsafe if (self_drops != i) return 12;
+        }
+        _Unsafe if (self_drops != i + 1 || live_during_drop != 0) return 13;
+    }
+    return 0;
+}
+
+_Safe int main(void) {
+    int result = check_stack_pointer();
+    if (result != 0) {
+        return result;
+    }
+    result = check_heap_pointer();
+    if (result != 0) {
+        return result;
+    }
+    result = check_owned_payload();
+    if (result != 0) {
+        return result;
+    }
+    result = check_boxed_pointer();
+    if (result != 0) return result;
+    return check_self_observer();
+}

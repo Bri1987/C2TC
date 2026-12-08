@@ -1,0 +1,25 @@
+#include "select_basic.th"
+
+_Safe int select_basic(void);
+_Safe int main(int argc, char **argv) {
+    if (argc == 2) {
+        Value<fd_set> owner = Value<fd_set>::new(RefCell<fd_set>::new((fd_set){0}));
+        Ptr<fd_set> ptr = Ptr<fd_set>::from_stack_single(&_Const owner);
+        StrongPtr<fd_set> reader_root = ptr.upgrade();
+        BorrowRef<fd_set> reader = reader_root.borrow();
+        StrongPtr<fd_set> writer_root = ptr.upgrade();
+        BorrowMut<fd_set> writer = writer_root.borrow_mut();
+        FD_SET(3, writer.deref());
+        return 1;
+    }
+    if (argc == 3) {
+        _Unsafe return (int)c2tc_byte_repr_size<fd_set>(nullptr);
+    }
+    if (argc == 4) { fd_set set = {0}; Ptr<fd_set> ptr = Ptr<fd_set>::alloc(set); refcount_FD_SET(FD_SETSIZE, ptr); return 1; }
+    if (argc == 5) { fd_set set = {0}; Ptr<fd_set> ptr = Ptr<fd_set>::alloc(set);
+        return refcount_select(FD_SETSIZE + 1, ptr, Ptr<fd_set>::null(), Ptr<fd_set>::null(), Ptr<Timeval>::null()); }
+    if (argc == 6) { fd_set set = {0}; Ptr<fd_set> ptr = Ptr<fd_set>::alloc(set); refcount_FD_CLR(-1, ptr); return 1; }
+    if (argc == 7) { fd_set set = {0}; Ptr<fd_set> ptr = Ptr<fd_set>::alloc(set); int result = refcount_FD_ISSET(FD_SETSIZE, ptr); return result; }
+    if (argc == 8) { refcount_FD_ZERO(Ptr<fd_set>::null()); return 1; }
+    int result = select_basic(); return result;
+}

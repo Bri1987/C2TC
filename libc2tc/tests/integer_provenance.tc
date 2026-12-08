@@ -1,0 +1,93 @@
+#include "libc2tc.th"
+#include "rc_test_counts.th"
+#include <pthread.h>
+
+static size_t thread_input, thread_output;
+static _Bool restore_foreign;
+static int thread_status;
+
+// Only integers cross the thread boundary; each thread owns its own Rc values.
+_Unsafe static void *thread_body(void *unused) {
+    if (restore_foreign) {
+        Ptr<int> invalid = Ptr<int>::from_int(thread_input);
+        thread_status = invalid.read();
+        return nullptr;
+    }
+    Value<int> owner = c2tc_value_new<int>(29);
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    thread_output = pointer.to_int();
+    Ptr<int> restored = Ptr<int>::from_int(thread_output);
+    thread_status = restored.read() == 29 ? 0 : 1;
+    return nullptr;
+}
+
+_Safe int main(int argc, char **argv) {
+    Value<int> owner = c2tc_value_new<int>(17);
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    unsigned before = owner.weak_ref_count();
+    size_t address = pointer.to_int();
+    for (int i = 0; i < 2000; ++i)
+        if (pointer.to_int() != address) return 1;
+    if (owner.strong_ref_count() != 1 || owner.weak_ref_count() != before + 1) return 2;
+    {
+        RefMut<int> guard = owner.deref()->borrow_mut();
+        if (pointer.to_int() != address) return 3;
+        Ptr<int> restored = Ptr<int>::from_int(address);
+        if (argc == 2) { int invalid = restored.read(); return invalid; }
+        if (!restored.eq(&_Const pointer)) return 4;
+    }
+    {
+        RefImmut<int> guard = owner.deref()->borrow_immut();
+        Ptr<int> restored = Ptr<int>::from_int(address);
+        if (argc == 3) restored.write(99);
+    }
+
+    // Expiration does not keep the referent alive, and the next operation
+    // releases the registry's weak handle. New storage never reuses its number.
+    ValueWeak<int> observed = ValueWeak<int>::empty();
+    size_t previous = 0;
+    for (int i = 0; i < 128; ++i) {
+        {
+            Value<int> temporary = c2tc_value_new<int>(i);
+            ValueWeak<int> next = ValueWeak<int>::new(&_Const temporary);
+            safe_swap<ValueWeak<int>>(&_Mut observed, &_Mut next);
+            Ptr<int> local = Ptr<int>::from_stack_single(&_Const temporary);
+            size_t current = local.to_int();
+            if (current <= previous) return 5;
+            previous = current;
+        }
+        if (observed.strong_ref_count() != 0) return 6;
+        if (pointer.to_int() != address) return 7;
+        _Unsafe if (c2tc_test_weak_count<RefCell<int>>(observed.identity()) != 1) return 8;
+    }
+
+    // An integer round trip must retain slot conversions even without ByteRepr.
+    Value<unsigned char> byte = c2tc_value_new<unsigned char>(65);
+    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(
+        Ptr<unsigned char>::from_stack_single(&_Const byte));
+    Ptr<Ptr<unsigned char>> source = c2tc_ptr_with_source_size<Ptr<unsigned char>>(
+        Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot), sizeof(void *));
+    size_t plain_slot = source.to_int();
+    AnyPtr erased = c2tc_ptr_to_any_with_slots<Ptr<unsigned char>>(&_Const source,
+        c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>, c2tc_ptr_from_any_default_owned<unsigned char>, nullptr);
+    AnyPtr recovered = AnyPtr::from_int(erased.to_int());
+    if (erased.to_int() != plain_slot) return 13;
+    Ptr<Ptr<char>> view = c2tc_ptr_from_any_with_slots<Ptr<char>>(&_Const recovered,
+        c2tc_ptr_from_any_default_owned<char>, c2tc_ptr_to_any_default_owned<Ptr<char>>, nullptr);
+    Ptr<char> value = view.read();
+    if (value.read() != 65) return 9;
+    view.write(Ptr<char>::null());
+    Ptr<unsigned char> actual = source.read();
+    if (!actual.is_null()) return 10;
+
+    _Unsafe {
+        thread_input = address;
+        restore_foreign = argc == 4;
+        pthread_t thread;
+        if (pthread_create(&thread, nullptr, thread_body, nullptr) != 0 ||
+            pthread_join(thread, nullptr) != 0) return 11;
+        if (thread_status != 0 || thread_output == address) return 12;
+        if (argc == 5) { Ptr<int> invalid = Ptr<int>::from_int(thread_output); int result = invalid.read(); return result; }
+    }
+    return 0;
+}

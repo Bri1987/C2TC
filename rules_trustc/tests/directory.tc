@@ -1,0 +1,135 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "dirent/dirent.th"
+#include "compat.th"
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+
+_Safe int directory_defaults(void);
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+// 打开一个临时空目录的原生句柄，供关闭/借用负向用例复用。
+_Safe static Ptr<CDir> empty_directory(void) {
+    Ptr<CDir> result = Ptr<CDir>::null();
+    _Unsafe {
+        char path[] = "/tmp/cpp2trustc-emptydir-XXXXXX";
+        if (mkdtemp(path) != NULL) {
+            DIR *raw = opendir(path); rmdir(path);
+            if (raw != NULL) { CDir value = CDir::adopt(raw); result = Ptr<CDir>::alloc(value); }
+        }
+    }
+    return result;
+}
+_Unsafe static int create_file(const char *path) {
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600); if (fd < 0) return -1; return close(fd);
+}
+_Unsafe static int check_directory(const char *root) {
+    char alpha[256], binary[256], late[256], invalid[256];
+    snprintf(alpha, sizeof(alpha), "%s/alpha", root); snprintf(binary, sizeof(binary), "%s/n\377", root);
+    snprintf(late, sizeof(late), "%s/late", root);
+    snprintf(invalid, sizeof(invalid), "%s/\377", root);
+    if (create_file(alpha) || create_file(binary)) return 3;
+    struct stat alpha_stat; if (stat(alpha, &alpha_stat) != 0) return 4;
+    uint64_t native_ino[4]; int64_t native_off[4];
+    uint16_t native_reclen[4]; unsigned char native_type[4]; size_t count = 0;
+    DIR *reference = opendir(root); if (reference == NULL) return 25;
+    struct dirent *item;
+    while ((item = readdir(reference)) != NULL) {
+        if (count == 4) { closedir(reference); return 26; }
+        native_ino[count] = item->d_ino; native_off[count] = item->d_off;
+        native_reclen[count] = item->d_reclen; native_type[count] = item->d_type; ++count;
+    }
+    if (closedir(reference) != 0 || count != 4) return 27;
+    Ptr<int> error = cpp2rust_errno(); error.write(77); Ptr<char> path = text(root);
+    Ptr<CDir> directory = refcount_opendir(path.clone()); if (directory.is_null() || error.read() != 77) return 5;
+    // 每条记录在下一次原生读取/关闭之前检查，不要求独立快照或关闭后仍存活。
+    Ptr<CDir> alias = directory.clone();
+    unsigned alpha_seen = 0, binary_seen = 0, dots = 0;
+    for (size_t i = 0; i < count; ++i) {
+        Ptr<Dirent> item = refcount_readdir(alias.clone()); if (item.is_null()) return 11;
+        Ptr<uint64_t> ino = c2tc_field_ptr<Dirent, uint64_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_ino));
+        Ptr<int64_t> off = c2tc_field_ptr<Dirent, int64_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_off));
+        Ptr<uint16_t> reclen = c2tc_field_ptr<Dirent, uint16_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_reclen));
+        Ptr<unsigned char> type = c2tc_field_ptr<Dirent, unsigned char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_type));
+        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name));
+        if (ino.read() != native_ino[i] || off.read() != native_off[i] || reclen.read() != native_reclen[i] || type.read() != native_type[i]) return 16;
+        if (name.read() == '.') ++dots;
+        else if (name.read() == 'a') {
+            if (ino.read() != (uint64_t)alpha_stat.st_ino || name.read_at(4) != 'a' || name.read_at(5) != 0) return 17;
+            ++alpha_seen;
+        } else if (name.read() == 'n') {
+            if ((unsigned char)name.read_at(1) != 255 || name.read_at(2) != 0) return 18;
+            ++binary_seen;
+        } else return 19;
+        if (name.read() != '.' && type.read() != DT_REG && type.read() != DT_UNKNOWN) return 20;
+        // 同一原生记录的别名共享写入；不 free 属于目录流的返回缓冲区。
+        Ptr<Dirent> same = item.clone();
+        Ptr<char> same_name = c2tc_array_field_ptr<Dirent, char>(&_Const same, Dirent::record(), offsetof(struct dirent, d_name));
+        char saved = name.read(); name.write('Z'); if (same_name.read() != 'Z') return 22; name.write(saved);
+    }
+    if (alpha_seen != 1 || binary_seen != 1 || dots != 2) return 21;
+    Ptr<Dirent> end = refcount_readdir(alias.clone()), again = refcount_readdir(directory.clone());
+    if (!end.is_null() || !again.is_null() || error.read() != 77) return 12;
+    if (create_file(late) || mkdir(invalid, 0700)) return 7;
+    Ptr<char> invalid_path = text(invalid); Ptr<CDir> opened = refcount_opendir(invalid_path.clone());
+    if (opened.is_null() || refcount_closedir(opened) != 0) return 8;
+    DIR *native = opendir(invalid); if (native == NULL || closedir(native) != 0) return 9;
+    if (refcount_closedir(directory) != 0) return 14;
+    if (unlink(alpha) || unlink(binary) || unlink(late) || rmdir(invalid)) return 15;
+    Ptr<char> missing_path = text("/dev/null/cpp2trustc-directory");
+    Ptr<CDir> missing = refcount_opendir(missing_path.clone()); if (!missing.is_null() || error.read() != ENOTDIR) return 23;
+    DIR *raw = opendir(root); if (raw == NULL || readdir(raw) == NULL || closedir(raw) != 0) return 24;
+    path.delete(); invalid_path.delete(); missing_path.delete(); return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 2) { Ptr<CDir> missing = refcount_opendir(Ptr<char>::null()); bool empty = missing.is_null(); return empty; }
+    if (argc == 3) { Ptr<Dirent> missing = refcount_readdir(Ptr<CDir>::null()); bool empty = missing.is_null(); return empty; }
+    if (argc == 4) { Ptr<CDir> dir = empty_directory(); refcount_closedir(dir.clone()); Ptr<Dirent> item = refcount_readdir(dir); bool empty = item.is_null(); return empty; }
+    if (argc == 5) { Ptr<CDir> dir = empty_directory(); refcount_closedir(dir.clone()); return refcount_closedir(dir); }
+    if (argc == 6) { Ptr<CDir> dir = empty_directory(); StrongPtr<CDir> held_root = dir.upgrade(); BorrowMut<CDir> held = held_root.borrow_mut(); Ptr<Dirent> item = refcount_readdir(dir); _Bool empty = item.is_null(); if (!empty) item.delete(); return empty ? 0 : 1; }
+    // 活跃的原生借用禁止关闭其根，避免释放借用仍在使用的目录。
+    if (argc == 7) { Ptr<CDir> dir = empty_directory(); StrongPtr<CDir> held_root = dir.upgrade(); BorrowRef<CDir> held = held_root.borrow(); int result = refcount_closedir(dir); return result; }
+    if (argc >= 8 && argc <= 10) {
+        Ptr<char> path = Ptr<char>::null(); _Unsafe path = text(".");
+        Ptr<CDir> dir = refcount_opendir(path.clone()); path.delete();
+        Ptr<Dirent> item = refcount_readdir(dir.clone());
+        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name));
+        if (argc == 8) refcount_closedir(dir.clone());
+        if (argc == 10) {
+            Ptr<uint16_t> reclen = c2tc_field_ptr<Dirent, uint16_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_reclen));
+            reclen.write(UINT16_MAX);
+        }
+        int result = argc == 8 ? name.read() : name.read_at(100); return result;
+    }
+    if (argc == 11 || argc == 12) {
+        Ptr<char> path = Ptr<char>::null(); _Unsafe path = text(".");
+        Ptr<CDir> first = refcount_opendir(path.clone()), second = refcount_opendir(path.clone()); path.delete();
+        Ptr<Dirent> item = refcount_readdir(first.clone());
+        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name));
+        char saved = name.read();
+        {
+            StrongPtr<CDir> a = first.upgrade(), b = second.upgrade();
+            BorrowMut<CDir> x = a.borrow_mut(), y = b.borrow_mut();
+            safe_swap<CDir>(x.deref(), y.deref());
+        }
+        refcount_closedir(first);
+        if (name.read() != saved) return 82;
+        refcount_closedir(second);
+        if (argc == 11) { int value = name.read(); return value; }
+        return 0;
+    }
+    _Unsafe {
+        int result = directory_defaults(); char root[] = "/tmp/cpp2trustc-directory-XXXXXX";
+        if (mkdtemp(root) == NULL) return 80; if (!result) result = check_directory(root); rmdir(root); return result;
+    }
+}

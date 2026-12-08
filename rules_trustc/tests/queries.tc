@@ -1,0 +1,207 @@
+#include "ifaddrs/ifaddrs.th"
+#include "netdb/netdb.th"
+#include "queries_shim.h"
+#include "compat.th"
+#include <arpa/inet.h>
+#include <string.h>
+#include <errno.h>
+
+_Safe int queries_defaults(void);
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (!raw[i]) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<Ptr<Ifaddrs>> interface_slot(void) { Ptr<Ifaddrs> empty = Ptr<Ifaddrs>::null(); Ptr<Ptr<Ifaddrs>> result = Ptr<Ptr<Ifaddrs>>::alloc(empty); return result; }
+_Safe static Ptr<Ptr<Addrinfo>> address_slot(void) { Ptr<Addrinfo> empty = Ptr<Addrinfo>::null(); Ptr<Ptr<Addrinfo>> result = Ptr<Ptr<Addrinfo>>::alloc(empty); return result; }
+_Safe static Ptr<Addrinfo> hints(int family, int type, int protocol) {
+    Addrinfo value = {.ai_flags = AI_CANONNAME, .ai_family = family, .ai_socktype = type, .ai_protocol = protocol, .ai_addrlen = 0,
+        .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(), .ai_next = Ptr<Addrinfo>::null()};
+    Ptr<Addrinfo> result = Ptr<Addrinfo>::alloc(value); return result;
+}
+_Unsafe static struct sockaddr_storage native_address(const Ptr<Sockaddr> *_Borrow address) {
+    struct sockaddr_storage raw = {0};
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(address, &_Const c2tc_sockaddr_repr);
+    StrongPtr<unsigned char> root = bytes.upgrade();
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, 0, false, true);
+    size_t length = guard.length(); if (length > sizeof(raw)) length = sizeof(raw);
+    memcpy(&raw, (const void *)guard.read_data(), length); return raw;
+}
+_Unsafe static int check_interfaces(void) {
+    c2tc_test_interfaces(1); Ptr<Ptr<Ifaddrs>> out = interface_slot(); Ptr<int> error = cpp2rust_errno(); error.write(83);
+    if (refcount_getifaddrs(out.clone()) != 0 || c2tc_test_interface_frees() != 1 || error.read() != 83) return 3;
+    Ptr<Ifaddrs> head = out.read(), current = head.clone(); size_t count = 0;
+    while (!current.is_null()) {
+        Ptr<Ifaddrs> next = Ptr<Ifaddrs>::null();
+        {
+            StrongPtr<Ifaddrs> held_root = current.upgrade();
+            BorrowRef<Ifaddrs> held = held_root.borrow(); const Ifaddrs *_Borrow row = held.deref();
+            if (count == 0) {
+                if (row->ifa_flags != 0x80040001U || (unsigned char)row->ifa_name.read_at(2) != 0xff || row->ifa_name.read_at(3) != 0) return 4;
+                struct sockaddr_storage address = native_address(&_Const row->ifa_addr), mask = native_address(&_Const row->ifa_netmask);
+                const struct sockaddr_in *a = (const struct sockaddr_in *)&address, *m = (const struct sockaddr_in *)&mask;
+                if (a->sin_family != AF_INET || ntohl(a->sin_addr.s_addr) != 0xc0000201 || ntohl(m->sin_addr.s_addr) != 0xffffff00U) return 5;
+            } else if (count == 1) {
+                struct sockaddr_storage address = native_address(&_Const row->ifa_addr); const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&address;
+                if (a->sin6_family != AF_INET6 || a->sin6_addr.s6_addr[15] != 7 || a->sin6_scope_id != 7 || a->sin6_flowinfo != htonl(9)) return 6;
+            } else if (count == 2) {
+                if (row->ifa_addr.is_null() || !row->ifa_netmask.is_null() || row->ifa_name.is_null() || row->ifa_name.read() != 0) return 7;
+                struct sockaddr_storage address = native_address(&_Const row->ifa_addr);
+                const struct sockaddr *a = (const struct sockaddr *)&address;
+                if (a->sa_family != AF_UNIX || a->sa_data[13] != 0x5a) return 7;
+            }
+            else return 8;
+            Ptr<Ifaddrs> link = row->ifa_next.clone(); safe_swap<Ptr<Ifaddrs>>(&_Mut next, &_Mut link);
+        }
+        safe_swap<Ptr<Ifaddrs>>(&_Mut current, &_Mut next); ++count;
+    }
+    if (count != 3) return 9; refcount_freeifaddrs(head); refcount_freeifaddrs(Ptr<Ifaddrs>::null());
+    c2tc_test_interfaces(2); if (refcount_getifaddrs(Ptr<Ptr<Ifaddrs>>::null()) != -1 || error.read() != EACCES || c2tc_test_interface_frees()) return 10;
+    c2tc_test_interfaces(3); if (refcount_getifaddrs(out.clone()) != 0 || c2tc_test_interface_frees() != 1) return 11;
+    { Ptr<Ifaddrs> empty = out.read(); if (!empty.is_null()) return 12; }
+    c2tc_test_interfaces(1); struct ifaddrs *raw = NULL;
+    if (getifaddrs(&raw) != 0 || (unsigned char)raw->ifa_name[2] != 255 || raw->ifa_flags != 0x80040001U) return 13; freeifaddrs(raw);
+    c2tc_test_interfaces(0); if (refcount_getifaddrs(out.clone()) != 0) return 14;
+    Ptr<Ifaddrs> real = out.read(); if (real.is_null()) return 15; refcount_freeifaddrs(real);
+    out.delete(); return 0;
+}
+_Unsafe static size_t check_hosts(const Ptr<Addrinfo> *_Borrow head, int flags, int type, int protocol) {
+    Ptr<Addrinfo> current = head->clone(); size_t count = 0;
+    while (!current.is_null()) {
+        Ptr<Addrinfo> next = Ptr<Addrinfo>::null();
+        {
+            StrongPtr<Addrinfo> held_root = current.upgrade();
+            BorrowRef<Addrinfo> held = held_root.borrow(); const Addrinfo *_Borrow row = held.deref();
+            if (row->ai_flags != flags || row->ai_socktype != type || row->ai_protocol != protocol) return 100;
+            if (count == 0 && (flags & AI_CANONNAME)) {
+                if (row->ai_canonname.read_at(0) != 'c' || (unsigned char)row->ai_canonname.read_at(5) != 255 || row->ai_canonname.read_at(11) != 0) return 101;
+            } else if (!row->ai_canonname.is_null()) return 102;
+            struct sockaddr_storage raw = native_address(&_Const row->ai_addr);
+            if (row->ai_family == AF_INET) {
+                const struct sockaddr_in *a = (const struct sockaddr_in *)&raw;
+                if (row->ai_addrlen != sizeof(*a) || a->sin_port != htons(321) || ntohl(a->sin_addr.s_addr) != 0xc0000203U) return 103;
+            } else if (row->ai_family == AF_INET6) {
+                const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&raw;
+                if (row->ai_addrlen != sizeof(*a) || a->sin6_port != htons(654) || a->sin6_scope_id != 77 || a->sin6_flowinfo != htonl(99) || a->sin6_addr.s6_addr[15] != 9) return 104;
+            } else if (row->ai_family != AF_UNIX || raw.ss_family != AF_UNIX) return 105;
+            if ((count == 0 && row->ai_family != AF_UNIX) || (count == 1 && row->ai_family != AF_INET6) || (count > 1 && row->ai_family != AF_INET)) return 106;
+            Ptr<Addrinfo> link = row->ai_next.clone(); safe_swap<Ptr<Addrinfo>>(&_Mut next, &_Mut link);
+        }
+        ++count; safe_swap<Ptr<Addrinfo>>(&_Mut current, &_Mut next);
+    }
+    return count;
+}
+// 真正的 libc 查询保持原生表存活，逐字段/逐字节对照另一份受检查询结果。
+_Unsafe static _Bool check_native_query(const char *node, const char *service) {
+    struct addrinfo options = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM, .ai_protocol = IPPROTO_TCP, .ai_flags = AI_CANONNAME};
+    struct addrinfo *raw = NULL; int expected = getaddrinfo(node, service, &options, &raw);
+    Ptr<char> name = text(node), port = text(service); Ptr<Addrinfo> filter = hints(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    Ptr<Ptr<Addrinfo>> out = address_slot(); int actual = refcount_getaddrinfo(name.clone(), port.clone(), filter.clone(), out.clone());
+    _Bool ok = actual == expected;
+    if (expected == 0 && actual == 0) {
+        struct addrinfo *at = raw; Ptr<Addrinfo> current = out.read(), head = current.clone();
+        while (at != NULL && !current.is_null()) {
+            Ptr<Addrinfo> next = Ptr<Addrinfo>::null();
+            { StrongPtr<Addrinfo> held_root = current.upgrade(); BorrowRef<Addrinfo> held = held_root.borrow(); const Addrinfo *_Borrow row = held.deref();
+              if (row->ai_flags != at->ai_flags || row->ai_family != at->ai_family || row->ai_socktype != at->ai_socktype || row->ai_protocol != at->ai_protocol || row->ai_addrlen != at->ai_addrlen) ok = false;
+              Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const row->ai_addr, &_Const c2tc_sockaddr_repr);
+              for (size_t i = 0; i < at->ai_addrlen; ++i) if (bytes.read_at((ptrdiff_t)i) != ((const unsigned char *)at->ai_addr)[i]) ok = false;
+              if (at->ai_canonname == NULL) { if (!row->ai_canonname.is_null()) ok = false; }
+              else { size_t length = strlen(at->ai_canonname); for (size_t i = 0; i <= length; ++i) if ((unsigned char)row->ai_canonname.read_at((ptrdiff_t)i) != (unsigned char)at->ai_canonname[i]) ok = false; }
+              Ptr<Addrinfo> link = row->ai_next.clone(); safe_swap<Ptr<Addrinfo>>(&_Mut next, &_Mut link); }
+            at = at->ai_next; safe_swap<Ptr<Addrinfo>>(&_Mut current, &_Mut next);
+        }
+        if (at != NULL || !current.is_null()) ok = false;
+        refcount_freeaddrinfo(head); freeaddrinfo(raw);
+    }
+    out.delete(); filter.delete(); name.delete(); port.delete(); return ok;
+}
+_Unsafe static int check_queries(void) {
+    Ptr<int> error = cpp2rust_errno(); error.write(89); Ptr<Ptr<Addrinfo>> out = address_slot();
+    Ptr<char> node = text("c2tc.test"), service = text("+00080");
+    const int families[4] = {AF_UNSPEC, AF_INET, AF_INET6, 999};
+    // 受控原生返回不按 hints 过滤，用来核对传参和结果复制，而非重测解析算法。
+    for (size_t i = 0; i < 4; ++i) {
+        Ptr<Addrinfo> options = hints(families[i], 43, 44); c2tc_test_dns_reset();
+        if (refcount_getaddrinfo(node.clone(), service.clone(), options.clone(), out.clone()) != 0 || error.read() != 89 || c2tc_test_dns_calls() != 1 || c2tc_test_dns_frees() != 1 || !c2tc_test_dns_hints()) return 20;
+        Ptr<Addrinfo> head = out.read(); if (check_hosts(&_Const head, AI_CANONNAME, 43, 44) != 4) return 21;
+        refcount_freeaddrinfo(head); options.delete();
+    }
+    const char *ports[8] = {"", "http", "65536", "-1", " 80", "+", "00065535", "+00080"};
+    for (size_t i = 0; i < 8; ++i) if (!check_native_query("127.0.0.1", ports[i])) return 22;
+    if (!check_native_query("localhost", "80")) return 23;
+    Ptr<Addrinfo> sentinel = hints(0, 0, 0); out.write(sentinel.clone());
+    if (refcount_getaddrinfo(Ptr<char>::null(), Ptr<char>::null(), Ptr<Addrinfo>::null(), out.clone()) != EAI_NONAME) return 24;
+    { Ptr<Addrinfo> retained = out.read(); if (!retained.eq(&_Const sentinel)) return 25; }
+    const char *bad[2] = {"fail.c2tc.test", "system.c2tc.test"};
+    for (size_t i = 0; i < 2; ++i) {
+        error.write(89); Ptr<char> name = text(bad[i]);
+        int code = refcount_getaddrinfo(name.clone(), Ptr<char>::null(), Ptr<Addrinfo>::null(), Ptr<Ptr<Addrinfo>>::null());
+        if (code != (i == 0 ? EAI_AGAIN : EAI_SYSTEM) || error.read() != (i == 0 ? ENETUNREACH : ENETDOWN)) return 26;
+        name.delete();
+    }
+    Ptr<char> byte_name = text("c2tc-\377.test");
+    if (refcount_getaddrinfo(byte_name.clone(), service.clone(), Ptr<Addrinfo>::null(), out.clone()) != 0) return 27;
+    { Ptr<Addrinfo> head = out.read(); if (check_hosts(&_Const head, 0, SOCK_DGRAM, IPPROTO_UDP) != 4) return 28; refcount_freeaddrinfo(head); }
+    Ptr<Addrinfo> options = hints(AF_INET6, 43, 44);
+    Ptr<Ptr<Addrinfo>> embedded = c2tc_field_ptr<Addrinfo, Ptr<Addrinfo>>(&_Const options, Addrinfo::record(), offsetof(struct addrinfo, ai_next));
+    if (refcount_getaddrinfo(node.clone(), service.clone(), options.clone(), embedded.clone()) != 0) return 29;
+    { Ptr<Addrinfo> head = embedded.read(); if (check_hosts(&_Const head, AI_CANONNAME, 43, 44) != 4) return 30; refcount_freeaddrinfo(head); }
+    refcount_freeaddrinfo(Ptr<Addrinfo>::null()); out.delete(); options.delete(); sentinel.delete();
+    node.delete(); service.delete(); byte_name.delete(); return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        c2tc_test_interfaces(1);
+        if (argc == 2) return refcount_getifaddrs(Ptr<Ptr<Ifaddrs>>::null());
+        if (argc >= 3 && argc <= 7) {
+            Ptr<Ptr<Ifaddrs>> out = interface_slot();
+            if (argc == 3) { StrongPtr<Ptr<Ifaddrs>> held_root = out.upgrade(); BorrowRef<Ptr<Ifaddrs>> held = held_root.borrow(); int code = refcount_getifaddrs(out); bool empty = held.deref()->is_null(); return code + empty; }
+            refcount_getifaddrs(out.clone()); Ptr<Ifaddrs> head = out.read(); Ptr<char> name = Ptr<char>::null(); Ptr<Sockaddr> address = Ptr<Sockaddr>::null();
+            { StrongPtr<Ifaddrs> held_root = head.upgrade(); BorrowRef<Ifaddrs> held = held_root.borrow(); Ptr<char> n = held.deref()->ifa_name.clone(); Ptr<Sockaddr> a = held.deref()->ifa_addr.clone(); safe_swap<Ptr<char>>(&_Mut name, &_Mut n); safe_swap<Ptr<Sockaddr>>(&_Mut address, &_Mut a); }
+            if (argc == 7) { StrongPtr<Ifaddrs> held_root = head.upgrade(); BorrowRef<Ifaddrs> held = held_root.borrow(); refcount_freeifaddrs(head); uint32_t flags = held.deref()->ifa_flags; return flags; }
+            refcount_freeifaddrs(head.clone());
+            if (argc == 4) { int byte = name.read(); return byte; }
+            if (argc == 5) { struct sockaddr_storage raw = native_address(&_Const address); return raw.ss_family; }
+            refcount_freeifaddrs(head); return 0;
+        }
+        Ptr<char> node = text("c2tc.test");
+        if (argc == 8) return refcount_getaddrinfo(node, Ptr<char>::null(), Ptr<Addrinfo>::null(), Ptr<Ptr<Addrinfo>>::null());
+        if (argc == 9) { Ptr<char> service = text("80"); service.delete(); return refcount_getaddrinfo(node, service, Ptr<Addrinfo>::null(), Ptr<Ptr<Addrinfo>>::null()); }
+        if (argc == 10) { Ptr<Addrinfo> value = hints(0, 0, 0); StrongPtr<Addrinfo> held_root = value.upgrade(); BorrowMut<Addrinfo> held = held_root.borrow_mut(); int code = refcount_getaddrinfo(node, Ptr<char>::null(), value, Ptr<Ptr<Addrinfo>>::null()); int family = held.deref()->ai_family; return code + family; }
+        if (argc == 13 || argc >= 17) {
+            Ptr<char> name = text(argc == 13 ? "short.c2tc.test" : argc == 18 ? "null.c2tc.test" : "tiny.c2tc.test");
+            Ptr<Ptr<Addrinfo>> out = address_slot();
+            if (refcount_getaddrinfo(name, Ptr<char>::null(), Ptr<Addrinfo>::null(), out.clone())) return 120;
+            Ptr<Addrinfo> head = out.read();
+            {
+                StrongPtr<Addrinfo> root = head.upgrade(); BorrowRef<Addrinfo> held = root.borrow();
+                if (held.deref()->ai_addrlen != (argc == 13 ? 4 : argc == 18 ? 16 : 1)) return 121;
+                if (argc == 18) { if (!held.deref()->ai_addr.is_null()) return 122; }
+                else {
+                    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const held.deref()->ai_addr, &_Const c2tc_sockaddr_repr);
+                    if (argc == 19) { int byte = bytes.read_at(1); return byte; }
+                    if (bytes.read() != AF_INET) return 123;
+                }
+            }
+            refcount_freeaddrinfo(head); out.delete(); return 0;
+        }
+        if (argc == 11 || argc == 12 || argc == 14) {
+            Ptr<Ptr<Addrinfo>> out = address_slot();
+            if (argc == 12) { StrongPtr<Ptr<Addrinfo>> held_root = out.upgrade(); BorrowRef<Ptr<Addrinfo>> held = held_root.borrow(); int code = refcount_getaddrinfo(node, Ptr<char>::null(), Ptr<Addrinfo>::null(), out); bool empty = held.deref()->is_null(); return code + empty; }
+            refcount_getaddrinfo(node, Ptr<char>::null(), Ptr<Addrinfo>::null(), out.clone()); Ptr<Addrinfo> head = out.read(); Ptr<Sockaddr> address = Ptr<Sockaddr>::null();
+            { StrongPtr<Addrinfo> held_root = head.upgrade(); BorrowRef<Addrinfo> held = held_root.borrow(); Ptr<Sockaddr> copy = held.deref()->ai_addr.clone(); safe_swap<Ptr<Sockaddr>>(&_Mut address, &_Mut copy); }
+            refcount_freeaddrinfo(head.clone()); if (argc == 14) { refcount_freeaddrinfo(head); return 0; }
+            struct sockaddr_storage raw = native_address(&_Const address); return raw.ss_family;
+        }
+        if (argc == 15 || argc == 16) {
+            Ptr<Ptr<Addrinfo>> out = address_slot(); Ptr<Addrinfo> filter = hints(AF_UNSPEC, 43, 44);
+            refcount_getaddrinfo(node, Ptr<char>::null(), filter, out.clone()); Ptr<Addrinfo> head = out.read(); Ptr<char> name = Ptr<char>::null();
+            { StrongPtr<Addrinfo> held_root = head.upgrade(); BorrowRef<Addrinfo> held = held_root.borrow(); Ptr<char> copy = held.deref()->ai_canonname.clone(); safe_swap<Ptr<char>>(&_Mut name, &_Mut copy); }
+            if (argc == 16) { StrongPtr<char> held_root = name.upgrade(); BorrowRef<char> held = held_root.borrow(); refcount_freeaddrinfo(head); int byte = *held.deref(); return byte; }
+            refcount_freeaddrinfo(head); int byte = name.read(); return byte;
+        }
+        node.delete(); int result = queries_defaults(); if (!result) result = check_interfaces(); if (!result) result = check_queries(); return result;
+    }
+}

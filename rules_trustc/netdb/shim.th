@@ -1,0 +1,33 @@
+#ifndef C2TC_RULE_SHIM_NETDB_H
+#define C2TC_RULE_SHIM_NETDB_H
+
+#include "socket/shim.th"
+#include <netdb.h>
+#include "libc2tc_macros.th"
+
+// 内联字段，链表和名称等仍为普通 Ptr。
+_Owned struct Addrinfo {
+_Public:
+    int ai_flags;
+    int ai_family;
+    int ai_socktype;
+    int ai_protocol;
+    socklen_t ai_addrlen;
+    Ptr<Sockaddr> ai_addr;
+    Ptr<char> ai_canonname;
+    Ptr<Addrinfo> ai_next;
+
+    ~Addrinfo(Addrinfo this) {
+    }
+};
+
+_Safe Addrinfo Addrinfo::clone(const This * _Borrow this);
+
+// 对应 Record/ByteRepr 派生；方法与原生 _Impl 只在本模块定义一次。
+C2TC_DECLARE_NATIVE_RECORD(Addrinfo)
+_Safe C2TCByteRepr<Addrinfo> c2tc_netdb_byte_repr(void);
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Addrinfo, c2tc_netdb_byte_repr())
+
+#endif

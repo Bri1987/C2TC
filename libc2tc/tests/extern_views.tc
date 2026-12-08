@@ -1,0 +1,109 @@
+#include "extern.th"
+#include "cstr.th"
+#include <stdlib.h>
+#include <string.h>
+
+// A copy of a native string owns its storage after the native buffer is freed.
+_Safe int check_native_c_str_copy(void) {
+    Ptr<char> copy = Ptr<char>::null();
+    _Unsafe {
+        char *text = strdup("hello");
+        if (text == nullptr) return 10;
+        copy = c2tc_copy_native_c_str<char>(text);
+        free(text);
+    }
+    int status = 0;
+    if (copy.c_str_len() != 5 || copy.read_at(0) != 'h' || copy.read_at(5) != '\0')
+        status = 12;
+    copy.delete();
+    return status;
+}
+
+_Safe int check_boundary_offset(const void *begin, const void *next, const void *end) {
+    size_t bytes = 2 * sizeof(int);
+    if (c2tc_boundary_offset(nullptr, begin, bytes, sizeof(int)) != -1) return 13;
+    if (c2tc_boundary_offset(next, begin, bytes, sizeof(int)) != 1) return 14;
+    if (c2tc_boundary_offset(end, begin, bytes, sizeof(int)) != 2) return 15;
+    return 0;
+}
+
+#ifdef BOUNDARY_ARG_ESCAPE
+_Safe C2TCBoundaryArgument<int> prepare_argument(const Ptr<int> *_Borrow pointer) {
+    C2TCBoundaryBorrows group = C2TCBoundaryBorrows::new();
+    c2tc_boundary_require<int>(&_Mut group, pointer, false);
+    group.begin();
+    C2TCBoundaryArgument<int> argument =
+        C2TCBoundaryArgument<int>::new(&_Const group, pointer, false);
+    return argument;
+}
+#endif
+
+_Safe int check_boundary_loan(int argc) {
+    Ptr<int> pointer = Ptr<int>::alloc(12);
+    C2TCBoundaryBorrows group = C2TCBoundaryBorrows::new();
+    c2tc_boundary_require<int>(&_Mut group, &_Const pointer, false);
+    if (argc > 2) group.begin();
+    if (argc == 4) group.begin();
+    if (argc == 5) c2tc_boundary_require<int>(&_Mut group, &_Const pointer, true);
+    C2TCBoundaryArgument<int> argument =
+        C2TCBoundaryArgument<int>::new(&_Const group, &_Const pointer, argc == 3);
+    return 0;
+}
+
+#ifdef BOUNDARY_ARG_RAW
+_Safe int *boundary_address(const C2TCBoundaryArgument<int> *_Borrow argument) {
+    return argument->address();
+}
+#endif
+
+_Safe int same_int(int value) { return value; }
+
+// 缓存视图用自己的借用，守卫结束时写回原值。
+_Safe int check_cached_boundary_argument(_Bool started) {
+    Value<int> owner = c2tc_value_new<int>(12);
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    Ptr<int> cached = c2tc_value_view_cast<int, int>(&_Const pointer, same_int, same_int);
+    if (!cached.uses_cached_view()) return 17;
+    C2TCBoundaryBorrows group = C2TCBoundaryBorrows::new();
+    c2tc_boundary_require<int>(&_Mut group, &_Const cached, true);
+    if (started) group.begin();
+    {
+        C2TCBoundaryArgument<int> argument =
+            C2TCBoundaryArgument<int>::new(&_Const group, &_Const cached, true);
+        _Unsafe *argument.address() = 13;
+    }
+    int value = pointer.read();
+    return value == 13 ? 0 : 16;
+}
+
+_Safe int check_native_span(_Bool past_end) {
+    unsigned char bytes[2] = { 10, 20 };
+    Value<int> owner = c2tc_value_new<int>(0);
+    Ptr<int> root = Ptr<int>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> span = Ptr<unsigned char>::null();
+    _Unsafe {
+        Ptr<unsigned char> borrowed = c2tc_native_span<int>(
+            &_Const root, (struct C2TCNativeSpan){ bytes, sizeof(bytes) });
+        safe_swap<Ptr<unsigned char>>(&_Mut span, &_Mut borrowed);
+    }
+    if (past_end) { unsigned char result = span.read_at(2); return (int)result; }
+    if (span.length() != 2 || span.read_at(1) != 20 || span.source_range().length != 2) return 18;
+    span.write_at(1, 30);
+    return bytes[0] == 10 && bytes[1] == 30 ? 0 : 19;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 7) return check_native_span(true);
+    if (argc == 6) return check_cached_boundary_argument(false);
+    if (argc > 1) return check_boundary_loan(argc);
+    int cached_status = check_cached_boundary_argument(true);
+    if (cached_status != 0) return cached_status;
+    int status = check_native_c_str_copy();
+    if (status != 0) return status;
+    status = check_native_span(false);
+    if (status != 0) return status;
+    _Unsafe {
+        int values[2] = { 0, 0 };
+        return check_boundary_offset(values, values + 1, values + 2);
+    }
+}

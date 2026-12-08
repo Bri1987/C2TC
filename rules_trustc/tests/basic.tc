@@ -1,0 +1,17 @@
+#include "rc.th"
+
+_Safe static _Bool evaluate_once(int *_Borrow count) {
+    ++*count;
+    return *count == 1;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 2) { c2tc_assert(0); return 1; }
+    if (argc == 3) { _Unsafe c2tc_assert(0); return 2; }
+    c2tc_assert(1);
+    _Unsafe c2tc_assert(1);
+    int evaluations = 0;
+    c2tc_assert(evaluate_once(&_Mut evaluations));
+    if (evaluations != 1) return 5;
+    return 0;
+}

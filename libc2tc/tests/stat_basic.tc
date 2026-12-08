@@ -1,0 +1,40 @@
+#include "stat_basic.th"
+_Static_assert(__builtin_types_compatible_p(Stat, struct stat), "Stat is the native C record");
+
+_Safe int stat_basic(void) {
+    Stat empty = (Stat){0};
+    if (empty.st_size != 0 ||
+        empty.st_mode != 0)
+        return 14;
+    struct stat raw;
+    _Unsafe {
+        if (c2tc_stat_test_fill(&raw) != 0) return 15;
+    }
+    struct C2TCStatExpected expected;
+    _Unsafe c2tc_stat_test_extract(&raw, &expected);
+    if (expected.st_size != 3 || expected.st_ino == 0) return 16;
+    Stat item = raw;
+    if (stat_check_other(&_Const item, &_Const expected) != 0) return 17;
+    Stat copy = item;
+    {
+        item.st_size = 9;
+    }
+    if (copy.st_size != 3 ||
+        item.st_size != 9)
+        return 18;
+    Value<Stat> owner = Value<Stat>::new(RefCell<Stat>::new(copy));
+    Ptr<Stat> ptr = Ptr<Stat>::from_stack_single(&_Const owner);
+    {
+        StrongPtr<Stat> guard_root = ptr.upgrade();
+        BorrowMut<Stat> guard = guard_root.borrow_mut();
+        guard.deref()->st_size = 12;
+    }
+    {
+        StrongPtr<Stat> guard_root = ptr.upgrade();
+        BorrowRef<Stat> guard = guard_root.borrow();
+        if (guard.deref()->st_size != 12)
+            return 19;
+    }
+    if (copy.st_size != 3) return 20;
+    return 0;
+}

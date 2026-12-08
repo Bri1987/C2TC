@@ -1,0 +1,22 @@
+#include "rc.th"
+
+#ifdef OWNED_ELEMENT
+_Owned struct Element { _Public: int value; ~Element(Element this) {} };
+_Safe void invalid(Element (*_Borrow dst)[1], const Element (*_Borrow src)[1]) {
+    c2tc_array_assign(dst, src);
+}
+#else
+struct Plain { int values[2]; unsigned char tag; };
+_Safe int main(void) {
+    int source[2][3] = {{1, 2, 3}, {4, 5, 6}}, target[2][3] = {{0}};
+    c2tc_array_assign(&_Mut target, &_Const source);
+    if (target[0][0] != 1 || target[1][2] != 6) return 1;
+    target[0][0] = 20;
+    if (source[0][0] != 1) return 2;
+    struct Plain records[2] = {{{7, 8}, 9}, {{10, 11}, 12}}, copied[2] = {0};
+    c2tc_array_assign(&_Mut copied, &_Const records);
+    if (copied[0].values[1] != 8 || copied[1].tag != 12) return 3;
+    copied[0].values[1] = 30;
+    return records[0].values[1] != 8;
+}
+#endif

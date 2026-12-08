@@ -1,0 +1,42 @@
+#include "cstdlib/cstdlib.th"
+#include "cstring/cstring.th"
+#include "entry.th"
+#include "rc.th"
+#include "void.th"
+/* L01 from SECURITY_REPORT.md: error-path allocation leak.
+ * Keep the business function unchanged; main selects and verifies its result. */
+#include <stdlib.h>
+#include <string.h>
+
+_Safe int kclab_bug_leak_on_error(int fail) {
+  Ptr<char> journal = c2tc_ptr_from_any_default_owned<char>(refcount_malloc(256));
+  if ((journal).is_null()) {
+    int __c2tc_return_0 = -1;
+    return __c2tc_return_0;
+  }
+  c2tc_discard<AnyPtr>(refcount_memset((journal).to_any(), 0, 256));
+  if (fail) {
+    /* Intentional leak: the error path does not release journal. */
+    int __c2tc_return_1 = -2;
+    return __c2tc_return_1;
+  }
+  int result = (journal).read_at((ptrdiff_t)(0));
+  c2tc_free_typed<char>((journal).clone());
+  int __c2tc_return_2 = result;
+  return __c2tc_return_2;
+}
+
+static _Safe int __c2tc_main(int, Ptr<Ptr<char>>);
+_Unsafe int main(int argc, char **argv) {
+  C2TCArgv __c2tc_args = C2TCArgv::from_native(argv);
+  int __c2tc_status = __c2tc_main(argc, __c2tc_args.as_ptr());
+  return __c2tc_status;
+}
+static _Safe int __c2tc_main(int argc, Ptr<Ptr<char>> argv) {
+  (void)(void)0;
+  int fail = argc > 1;
+  int result = kclab_bug_leak_on_error(fail);
+  /* Exit zero means the expected business result, not absence of a leak. */
+  int __c2tc_return_3 = result == (fail ? -2 : 0) ? 0 : 1;
+  return __c2tc_return_3;
+}

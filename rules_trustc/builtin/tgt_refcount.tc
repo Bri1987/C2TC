@@ -1,0 +1,19 @@
+#include "builtin.th"
+
+// 委托统一字节复制并交还原目标句柄。
+_Safe AnyPtr refcount___builtin_memcpy(AnyPtr a0, AnyPtr a1, size_t a2) {
+    a0.memcpy(&_Const a1, a2);
+    return a0;
+}
+
+// 由原生 builtin 构造带指定载荷的 NaN。
+_Safe float refcount___builtin_nanf(Ptr<char> tag) {
+    Vec<char> bytes = tag.to_c_bytes();
+    bytes.push(0);
+    float result;
+    _Unsafe {
+        const char *native = (const char *)bytes.get(0);
+        result = __builtin_nanf(native);
+    }
+    return result;
+}

@@ -1,0 +1,52 @@
+#include "cstr.th"
+#include "cstring/cstring.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "void.th"
+/* S01 from c-kernel-cache-lab/src/bug_harness.c (lines 22-47).
+ * The C program has undefined behavior and must not be run without a checker. */
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+struct kclab_probe_record_meta {
+  uint16_t key_len;
+  uint16_t value_len;
+};
+
+/*
+ * Return the record payload length in bytes: key bytes plus value bytes.
+ * The caller uses this as a copy length; it does not include metadata/header bytes.
+ */
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kclab_probe_record_meta_216_key_len,
+                        (struct kclab_probe_record_meta), (unsigned short), key_len)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kclab_probe_record_meta_216_value_len,
+                        (struct kclab_probe_record_meta), (unsigned short), value_len)
+_Safe static size_t kclab_probe_payload_bytes_0(Ptr<struct kclab_probe_record_meta> meta) {
+  unsigned long __c2tc_return_0 =
+      (size_t)__c2tc_field_kclab_probe_record_meta_216_key_len_read(&_Const(meta)) +
+      (size_t)__c2tc_field_kclab_probe_record_meta_216_value_len_read(&_Const(meta));
+  return __c2tc_return_0;
+}
+
+_Safe int kclab_bug_spatial_stack_overflow(void) {
+  Value<FixedArray<char>> small =
+      c2tc_value_new<FixedArray<char>>(c2tc_fixed_array<char, 8>(&_Const(char[8]){((char)0)}));
+  const Value<struct kclab_probe_record_meta> meta =
+      c2tc_value_new<struct kclab_probe_record_meta>(((struct kclab_probe_record_meta){
+          .key_len = (uint16_t)((
+              unsigned long)(refcount_strlen(c2tc_from_literal(&_Const "ino")))),
+          .value_len = (uint16_t)(((unsigned long)8) + 5u),
+      }));
+  size_t bytes = kclab_probe_payload_bytes_0(
+      Ptr<struct kclab_probe_record_meta>::from_stack_single(&_Const(meta)));
+
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any_default_owned<Ptr<char>>(Ptr<char>::from_stack_array(&_Const(small))),
+      c2tc_ptr_to_any_default_owned<Ptr<char>>(c2tc_from_literal(&_Const "0123456789abcdef")), bytes));
+
+  int __c2tc_return_1 = C2TC_READ_VALUE_ELEM(small, get((size_t)(0)));
+  return __c2tc_return_1;
+}
+
+_Safe int main(void) { return kclab_bug_spatial_stack_overflow(); }

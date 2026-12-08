@@ -1,0 +1,63 @@
+#ifndef C2TC_RULE_CMATH_H
+#define C2TC_RULE_CMATH_H
+
+#include <math.h>
+#include "rc.th"
+
+// Keep the native floating-point semantics, including signed zero and NaNs.
+static inline _Safe double refcount_fabs(double value) {
+    return _Unsafe(__builtin_fabs(value));
+}
+
+static inline _Safe float refcount_fabsf(float value) {
+    return _Unsafe(__builtin_fabsf(value));
+}
+
+static inline _Safe long double refcount_fabsl(long double value) {
+    return _Unsafe(__builtin_fabsl(value));
+}
+
+_Safe int refcount_isnan<T>(T value) {
+    return __builtin_isnan(value);
+}
+
+_Safe int refcount_isinf<T>(T value) {
+    return __builtin_isinf(value);
+}
+
+_Safe int refcount_isinf_sign<T>(T value) {
+    return __builtin_isinf_sign(value);
+}
+
+_Safe int refcount_isfinite<T>(T value) {
+    return __builtin_isfinite(value);
+}
+
+_Safe int refcount_signbit<T>(T value) {
+    return __builtin_signbit(value);
+}
+
+_Safe int refcount_isnormal<T>(T value) {
+    return __builtin_isnormal(value);
+}
+
+_Safe int refcount_fpclassify<T>(int nan, int inf, int normal, int subnormal,
+                                 int zero, T value) {
+    return _Unsafe((int)__builtin_fpclassify(nan, inf, normal, subnormal, zero, value));
+}
+
+static inline _Safe double c2tc_math_fraction<T>(double value, Ptr<T> output) {
+    T written = 0;
+    double fraction = 0.0;
+    _Unsafe {
+        if constexpr (is_same<T, int>()) fraction = frexp(value, &written);
+        else {
+            _Static_assert(is_same<T, double>(), "expected a fraction output type");
+            fraction = modf(value, &written);
+        }
+    }
+    output.write(written);
+    return fraction;
+}
+
+#endif

@@ -1,0 +1,8 @@
+#ifndef C2TC_STRING_LITERAL_FIXTURE_H
+#define C2TC_STRING_LITERAL_FIXTURE_H
+#include "libc2tc.th"
+_Safe Ptr<unsigned char> c2tc_test_literal_other(void);
+_Safe Ptr<uint16_t> c2tc_test_utf16_other(void);
+_Safe Ptr<unsigned char> c2tc_test_expired_u8(void *main_control);
+_Safe Ptr<uint16_t> c2tc_test_expired_u16(void);
+#endif

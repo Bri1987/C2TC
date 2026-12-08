@@ -1,0 +1,130 @@
+#ifndef C2TC_MACROS_FIELD_H
+#define C2TC_MACROS_FIELD_H
+#include "rc.th"
+#include "byte_repr.th"
+
+// 局部 Value 的标量投影共用一次根借用，在表达式返回前释放。
+#define C2TC_DETAIL_READ_VALUE(owner, value) \
+    ({ \
+        __typeof__((owner).deref()->borrow_immut()) __c2tc_field_guard = (owner).deref()->borrow_immut(); \
+        __typeof__(value) __c2tc_field_value = (value); \
+        c2tc_discard<__typeof__(__c2tc_field_guard)>(__c2tc_field_guard); \
+        __c2tc_field_value; \
+    })
+#define C2TC_READ_VALUE_FIELD(owner, field) \
+    C2TC_DETAIL_READ_VALUE(owner, __c2tc_field_guard.deref()->field)
+#define C2TC_READ_VALUE_ELEM(owner, element) \
+    C2TC_DETAIL_READ_VALUE(owner, *(__c2tc_field_guard.deref()->element))
+// 立即读标量时，字段中的 Ptr 只在父对象的共享借用内使用。
+#define C2TC_READ_VALUE_FIELD_PTR(owner, field) \
+    C2TC_DETAIL_READ_VALUE(owner, (__c2tc_field_guard.deref()->field).read())
+
+// 共用字段写入的借用边界；普通赋值和拥有型替换保留各自的类型操作。
+#define C2TC_DETAIL_WRITE_VALUE_FIELD(owner, ...) do { \
+    __typeof__((owner).deref()->borrow_mut()) __c2tc_field_guard = (owner).deref()->borrow_mut(); \
+    __VA_ARGS__ \
+    c2tc_discard<__typeof__(__c2tc_field_guard)>(__c2tc_field_guard); \
+} while (0)
+// next 已求值；原生函数指针按其具体签名直接赋值。
+#define C2TC_WRITE_VALUE_FIELD(owner, field, next) \
+    C2TC_DETAIL_WRITE_VALUE_FIELD(owner, __c2tc_field_guard.deref()->field = (next);)
+// 先取得右值，再借用字段；交换后在借用内析构旧拥有型负载。
+#define C2TC_REPLACE_VALUE_FIELD(owner, field, next) do { \
+    __auto_type __c2tc_field_next = (next); \
+    C2TC_DETAIL_WRITE_VALUE_FIELD(owner, \
+        safe_swap<__typeof__(__c2tc_field_next)>(&_Mut __c2tc_field_guard.deref()->field, &_Mut __c2tc_field_next); \
+        c2tc_discard<__typeof__(__c2tc_field_next)>(__c2tc_field_next); \
+    ); \
+} while (0)
+
+// 接管临时 Value：右侧先求值，对象只取一次，写入结束后释放句柄。
+#define C2TC_WRITE_VALUE_FIELD_OWNED(owner, field, ...) do { \
+    __auto_type __c2tc_field_rhs = (__VA_ARGS__); \
+    __typeof__(owner) __c2tc_field_owner = (owner); \
+    C2TC_WRITE_VALUE_FIELD(__c2tc_field_owner, field, __c2tc_field_rhs); \
+    c2tc_discard<__typeof__(__c2tc_field_owner)>(__c2tc_field_owner); \
+} while (0)
+
+// 只为实际使用的字段生成；base 是可析构的位置别名，未取得访问 guard。
+// TrustC 以具名 _Borrow getter 适配闭包，沿用现有 FieldPlace 的借用与写回。
+#define C2TC_DEFINE_FIELD_PLACE(id, record, field_type, field) \
+    static _Safe const __typeof__(((R *)nullptr)->field) *_Borrow id##_get<R>(const R *_Borrow base) { \
+        return &_Const base->field; \
+    } \
+    static _Safe __typeof__(((R *)nullptr)->field) *_Borrow id##_get_mut<R>(R *_Borrow base) { \
+        return &_Mut base->field; \
+    } \
+    static _Safe C2TC_UNPAREN field_type id##_read_callback<R>(const R *_Borrow base, int *_Borrow context) { \
+        C2TC_UNPAREN field_type value = c2tc_clone<C2TC_UNPAREN field_type>(id##_get<R>(base)); \
+        return value; \
+    } \
+    typedef id##_type<B> = FieldPlace<B, C2TC_UNPAREN record, C2TC_UNPAREN field_type>; \
+    static _Safe id##_type<B> id<B>(B base) { \
+        id##_type<B> place = { \
+            .base = base, .get = id##_get<C2TC_UNPAREN record>, .get_mut = id##_get_mut<C2TC_UNPAREN record> }; \
+        return place; \
+    } \
+    C2TC_FORCE_INLINE_GENERATED static _Safe C2TC_UNPAREN field_type id##_read<B>(const B *_Borrow base) { \
+        int context = 0; \
+        C2TC_UNPAREN field_type value = c2tc_field_with<C2TC_UNPAREN record, B, C2TC_UNPAREN field_type, int>(base, id##_read_callback<C2TC_UNPAREN record>, &_Mut context); \
+        return value; \
+    } \
+    static _Safe C2TC_UNPAREN field_type id##_read_value<B>(B base) { \
+        C2TC_UNPAREN field_type value = id##_read<B>(&_Const base); \
+        return value; \
+    } \
+    static _Safe _Bool id##_is_null_callback<R>(const R *_Borrow base, _TC_UNUSED int *_Borrow context) { \
+        return id##_get<R>(base)->is_null(); \
+    } \
+    C2TC_FORCE_INLINE_GENERATED static _Safe _Bool id##_is_null<B>(const B *_Borrow base) { \
+        int context = 0; \
+        _Bool value = c2tc_field_with<C2TC_UNPAREN record, B, _Bool, int>(base, id##_is_null_callback<C2TC_UNPAREN record>, &_Mut context); \
+        return value; \
+    } \
+    static _Safe _Bool id##_is_null_value<B>(B base) { \
+        _Bool value = id##_is_null<B>(&_Const base); \
+        return value; \
+    }
+
+// 函数指针字段直接按值复制；c2tc_clone<fnptr> 的泛型实例化会丢失
+// _Owned 形参的类型同一性；回调只写原生结果位置，不经泛型返回函数指针。
+#define C2TC_DEFINE_FIELD_PLACE_FNPTR(id, record, field_type, field) \
+    static _Safe const C2TC_UNPAREN field_type *_Borrow id##_get(const C2TC_UNPAREN record *_Borrow base) { \
+        return &_Const base->field; \
+    } \
+    static _Safe C2TC_UNPAREN field_type *_Borrow id##_get_mut(C2TC_UNPAREN record *_Borrow base) { \
+        return &_Mut base->field; \
+    } \
+    typedef id##_type<B> = FieldPlace<B, C2TC_UNPAREN record, C2TC_UNPAREN field_type>; \
+    static _Safe void id##_write_ptr(Ptr<C2TC_UNPAREN record> base, C2TC_UNPAREN field_type value) { \
+        StrongPtr<C2TC_UNPAREN record> root = base.upgrade(); \
+        BorrowMut<C2TC_UNPAREN record> guard = root.borrow_mut(); \
+        C2TC_UNPAREN field_type *_Borrow target = id##_get_mut(guard.deref()); \
+        *target = value; \
+    } \
+    static _Safe id##_type<B> id<B>(B base) { \
+        id##_type<B> place = { \
+            .base = base, .get = id##_get, .get_mut = id##_get_mut }; \
+        return place; \
+    } \
+    static _Safe void id##_read_callback(const C2TC_UNPAREN record *_Borrow base, C2TC_UNPAREN field_type *_Borrow result) { \
+        *result = *id##_get(base); \
+    } \
+    C2TC_FORCE_INLINE_GENERATED static _Safe __typeof__(C2TC_UNPAREN field_type) id##_read<B>(const B *_Borrow base) { \
+        C2TC_UNPAREN field_type result = nullptr; \
+        if constexpr (is_same<B, Value<C2TC_UNPAREN record>>()) { \
+            RefImmut<C2TC_UNPAREN record> guard = base->deref()->borrow_immut(); \
+            id##_read_callback(guard.deref(), &_Mut result); \
+        } else if constexpr (is_same<B, Ptr<C2TC_UNPAREN record>>()) { \
+            c2tc_ptr_with<C2TC_UNPAREN record, void, C2TC_UNPAREN field_type>(base, id##_read_callback, &_Mut result); \
+        } else { \
+            c2tc_place_with<B, C2TC_UNPAREN record, void, C2TC_UNPAREN field_type>(base, id##_read_callback, &_Mut result); \
+        } \
+        return result; \
+    } \
+    static _Safe __typeof__(C2TC_UNPAREN field_type) id##_read_value<B>(B base) { \
+        C2TC_UNPAREN field_type value = id##_read<B>(&_Const base); \
+        return value; \
+    }
+
+#endif

@@ -1,0 +1,40 @@
+#include "pwd_basic.th"
+
+_Safe int pwd_basic(void);
+_Safe int pwd_dangling(void);
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 2) return pwd_dangling();
+    if (argc == 3 || argc == 4) {
+        {
+            unsigned char bytes[sizeof(struct passwd)] = {0};
+            __typeof(c2tc_passwd_byte_repr()) repr = c2tc_passwd_byte_repr();
+            if (argc == 3) {
+                Passwd value = (Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()};
+                c2tc_byte_repr_to<Passwd>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+            } else {
+                Passwd value = c2tc_byte_repr_from<Passwd>(&_Const repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+            }
+        }
+        return 9;
+    }
+    if (argc == 5) {
+        Ptr<Passwd> root = Ptr<Passwd>::alloc((Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()});
+        size_t offset = offsetof(struct passwd, pw_name);
+        Ptr<Ptr<signed char>> name = c2tc_field_ptr<Passwd, Ptr<signed char>>(&_Const root, Passwd::record(), offset);
+        root.delete(); Ptr<signed char> value = name.read(); _Bool missing = value.is_null(); return missing;
+    }
+    int result = pwd_basic(); if (result) return result;
+    Value<Passwd> owner = Value<Passwd>::new(RefCell<Passwd>::new((Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()}));
+    Ptr<Passwd> root = Ptr<Passwd>::from_stack_single(&_Const owner);
+    size_t offset = offsetof(struct passwd, pw_uid);
+    Ptr<uint32_t> uid = c2tc_field_ptr<Passwd, uint32_t>(&_Const root, Passwd::record(), offset);
+    uid.write(UINT32_MAX); Passwd clone = root.read();
+    if (clone.pw_uid != UINT32_MAX || !clone.pw_name.is_null()) return 10;
+    __typeof(c2tc_passwd_byte_repr()) repr = c2tc_passwd_byte_repr();
+    if (repr.byte_size != sizeof(struct passwd)) return 11;
+    return 0;
+
+    }
+}

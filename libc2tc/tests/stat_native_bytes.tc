@@ -1,0 +1,23 @@
+#include "stat/shim.th"
+#include <string.h>
+
+_Safe int main(void) {
+    _Unsafe {
+        struct stat original = {0};
+        original.st_atim.tv_nsec = 123456789;
+        original.st_mtim.tv_nsec = 987654321;
+        original.st_ctim.tv_nsec = 42;
+        unsigned char input[sizeof(original)], output[sizeof(original)] = {0};
+        memcpy(input, &original, sizeof(original));
+        C2TCByteRepr<Stat> repr = c2tc_stat_byte_repr();
+        Stat value = c2tc_byte_repr_from<Stat>(&_Const repr,
+            Slice<unsigned char>::new((const unsigned char *_Borrow)&input[0], sizeof(input)));
+        c2tc_byte_repr_to<Stat>(&_Const repr, &_Const value,
+            SliceMut<unsigned char>::new((unsigned char *_Borrow)&output[0], sizeof(output)));
+        struct stat decoded; memcpy(&decoded, output, sizeof(decoded));
+        if (decoded.st_atim.tv_nsec != original.st_atim.tv_nsec ||
+            decoded.st_mtim.tv_nsec != original.st_mtim.tv_nsec ||
+            decoded.st_ctim.tv_nsec != original.st_ctim.tv_nsec) return 31;
+    }
+    return 0;
+}

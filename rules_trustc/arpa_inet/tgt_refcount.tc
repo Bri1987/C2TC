@@ -1,0 +1,44 @@
+#include "arpa_inet.th"
+#include "common/native.th"
+#include <string.h>
+
+// 使用原生 inet_pton 解析；目标只在成功时写入。
+_Safe int refcount_inet_pton(int a0, Ptr<char> a1, AnyPtr a2) {
+    if (a0 != AF_INET && a0 != AF_INET6) { c2tc_rule_set_errno(EAFNOSUPPORT); return -1; }
+    Vec<unsigned char> text = c2tc_rule_c_string(a1);
+    unsigned char parsed[16] = {0};
+    const unsigned char *_Borrow data = text.get(0);
+    int result = _Unsafe(inet_pton(a0, (const char *)(const unsigned char *)data, parsed));
+    if (result != 1) return 0;
+    size_t count = a0 == AF_INET ? 4 : 16;
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a2);
+    StrongPtr<unsigned char> guard_root = bytes.upgrade();
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const guard_root, count, true, 0);
+    _Unsafe {
+        unsigned char *data = (unsigned char *)guard.write_data(); memcpy(data, parsed, count);
+    }
+    return 1;
+}
+
+// 先复制地址并结束源借用，再调用原生 inet_ntop。
+// 临时文本承接容量检查；成功后才访问受检输出，保留重叠地址和原指针身份。
+_Safe Ptr<char> refcount_inet_ntop(int a0, AnyPtr a1, Ptr<char> a2, socklen_t a3) {
+    if (a0 != AF_INET && a0 != AF_INET6) { c2tc_rule_set_errno(EAFNOSUPPORT); return Ptr<char>::null(); }
+    size_t count = a0 == AF_INET ? 4 : 16; unsigned char address[16] = {0};
+    {
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a1);
+        StrongPtr<unsigned char> guard_root = bytes.upgrade();
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const guard_root, count, false, 0);
+        _Unsafe { const unsigned char *data = (const unsigned char *)guard.read_data(); memcpy(address, data, count); }
+    }
+    char text[INET6_ADDRSTRLEN];
+    socklen_t capacity = a3 < sizeof(text) ? a3 : (socklen_t)sizeof(text);
+    if (_Unsafe(inet_ntop(a0, address, text, capacity) == NULL)) {
+        c2tc_rule_capture_errno(); return Ptr<char>::null();
+    }
+    _Unsafe Slice<unsigned char> output = c2tc_rule_c_string_view(&_Const text[0]);
+    a2.write_c_bytes(output);
+    Ptr<char> end = a2.offset_by((ptrdiff_t)output.length());
+    end.write(0);
+    return a2;
+}

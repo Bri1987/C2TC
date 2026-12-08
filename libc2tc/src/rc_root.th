@@ -1,0 +1,54 @@
+#ifndef C2TC_RC_ROOT_H
+#define C2TC_RC_ROOT_H
+
+#include <rc/rc.th>
+#include <cell/cell.th>
+#include <stdio.h>
+#include <limits.h>
+
+// All pointer and ownership checks report through the same native boundary.
+static _Safe _Noreturn void c2tc_fail(const char *message) {
+    _Unsafe {
+        fprintf(stderr, "libc2tc: %s\n", message);
+        abort();
+    }
+}
+
+// Shared rule shims also use the pointer-specific spelling.
+static _Safe _Noreturn void c2tc_ptr_fail(const char *message) {
+    c2tc_fail(message);
+}
+static _Safe _Noreturn void rc_type_mismatch(void) {
+    c2tc_fail("Cannot recover the expected value from this storage.");
+}
+
+static _Safe Handle c2tc_empty_root_handle<Handle>(void) {
+    Handle handle = { .ptr = nullptr };
+    return handle;
+}
+
+static _Safe void c2tc_check_count(unsigned count) {
+    if (count == UINT_MAX) _Unsafe abort();
+}
+
+_Safe static void c2tc_drop_guarded_owner<T>(Rc<T> *_Borrow slot) {
+    if (slot->ptr == nullptr) return;
+    Weak<T> fence = c2tc_empty_root_handle<Weak<T>>();
+    if (slot->strong_ref_count() == 1) {
+        // Keep the control block until the upstream payload destructor returns.
+        c2tc_check_count(slot->weak_ref_count());
+        Weak<T> anchor = Weak<T>::new(&_Const *slot);
+        safe_swap<Weak<T>>(&_Mut fence, &_Mut anchor);
+    }
+    Rc<T> released = c2tc_empty_root_handle<Rc<T>>();
+    safe_swap<Rc<T>>(slot, &_Mut released);
+}
+
+// Transfer the handle's reference count into erased storage.
+_Safe static void *c2tc_handle_into_raw<Handle>(Handle handle) {
+    void *identity = __builtin_bit_cast(void *, handle.ptr);
+    forget<Handle>(handle);
+    return identity;
+}
+
+#endif

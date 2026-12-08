@@ -1,0 +1,123 @@
+# C2TC
+
+将 C 源码转译为 TrustC，基于cpp2rust设计实现。
+
+## 核心组件
+
+| 组件 | 用途 |
+| --- | --- |
+| [`converter2`](c2trustc/converter2/) | 用 Clang 解析 C 源码，分析指针和对象的访问方式，按规则改写 C 库调用，输出 TrustC 的 `.tc` 和 `.th` 文件。 |
+| [`libc2tc`](libc2tc/) | 生成的代码用运行库的 `Ptr<T>` 表示受检指针，用 `AnyPtr` 表示受检的 `void *`。运行库管理对象生命周期，并在读写时检查访问边界。 |
+| [`libc2tc-macros`](libc2tc-macros/) | 提供转译时的代码生成工具和编译时展开的 TrustC 宏，用于结构体的字段访问、默认初始化和字节表示。 |
+| [`rules_trustc`](rules_trustc/) | 提供 C 类型和库函数的转译规则，主要用于适配refcount模型。 |
+
+## Linux 构建
+
+构建需要 LLVM/Clang 22 开发包、支持 `std::format` 的 C++20 标准库、CMake 3.20+、Ninja 和 GNU Make。生成转译规则和运行测试需要 Python 3.9+。运行库与宏测试还需要 `rg`。
+
+编译 `libc2tc` 和转译生成的 TrustC 代码时，使用上游 TrustC 的 `clang` 和 `libtc`。目前使用的trustc工具链依赖于commit  `c0a08cba5368`。[TrustC 源码](https://gitee.com/trustc/llvm-project/tree/c0a08cba536889662ecfa461b0e830b477ff494a)
+
+```sh
+LLVM=/usr/lib/llvm-22
+TC="$PWD/../llvm-project"
+
+# 首次构建 TrustC，已有工具链时跳过
+cmake -S "$TC/llvm" -B "$TC/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DLLVM_ENABLE_PROJECTS=clang -DLLVM_TARGETS_TO_BUILD=X86 -DENABLE_TC=ON -DENABLE_CSTAR=OFF \
+  -DCLANG_BUILD_MEMSAFE=OFF -DCLANG_BUILD_CONCURRENT_RV=OFF
+cmake --build "$TC/build" --target clang clang-resource-headers
+
+# 构建本项目
+cmake -S . -B build-trustc -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER="$LLVM/bin/clang" -DCMAKE_CXX_COMPILER="$LLVM/bin/clang++" \
+  -DLLVM_DIR="$LLVM/lib/cmake/llvm" -DClang_DIR="$LLVM/lib/cmake/clang" \
+  -DTRUSTC_CLANG="$TC/build/bin/clang" -DLIBTC="$TC/libtc"
+cmake --build build-trustc --target c2trustc libc2tc
+```
+
+生成的程序链接本地静态库 `build-trustc/libc2tc/libc2tc.a`。
+
+使用已有工具链时，将 `TRUSTC_CLANG` 和 `LIBTC` 改成实际路径。如需指定 Python 解释器，可传入 `-DPython3_EXECUTABLE=/path/to/python3`。
+
+## 转译
+
+```sh
+./build-trustc/c2trustc/c2trustc --file tests/scalar.c --pretty --o build-trustc/scalar.tc
+./build-trustc/c2trustc/c2trustc --dir build-input --pretty --out-dir build-trustc/translated
+```
+
+`--file` 可配合 `--cflags=-Iinclude` 等编译参数使用；`--cflags` 可重复传入。`--dir` 从 `compile_commands.json` 读取配置，配合 `--out-dir` 分别生成 `.tc` 和 `.th`，保留相对路径。同一头文件在不同源文件中生成的内容有冲突时会报错。其他选项见 `--help`。
+
+有一个限制是本工具以 C 编译单元（.c）为输入，不单独翻译 .h。头文件的声明会随包含它的 .c 一起进入对应的 .th。  
+这是因为我们生成的是受检运行时代码，需要一个明确的翻译单元和实现边界，只有声明、没有实现的头文件无法构成可运行单元。
+
+`--file` 和 `--dir` 转译会为能追溯到原始 C 源码的常见指针访问标注行号。用 TrustC clang 加 `-g` 编译后，可以在 GDB 回溯里查看这些位置。
+
+## 测试
+
+```sh
+cmake --build build-trustc --target check-converter-smoke
+python3 tests/cjson/run_official.py --build-dir build-trustc
+```
+
+运行库、宏和规则的测试目标分别是 `check-library`、`check-macros` 和 `check-rules`。
+
+当前报错若标[C2TC-UNSUPPORTED]，则说明是工具异常或不支持的 C 语法/库函数，若无标记，则说明是转译后运行时发现了未定义行为。
+
+## 整体说明
+
+### 1. 编译通过不等于程序安全
+
+c2trustc 的转译模型来自 cpp2rust：它把 C 的所有权、借用、指针来源和生命周期映射到 TrustC 的受检运行时。很多在原生 C 里“编译能过、运行时 UB”的行为，在生成代码里会保留为运行时检查，比如空指针访问、悬垂指针、越界、重复释放、借用冲突、类型/布局不匹配。
+
+因此转译成功只说明代码生成正确，不说明程序没有未定义行为。具体 UAF 等问题还是需要在运行时/测试中暴露。
+
+#### T01 示例
+
+以 `tests/trustc-classic-cases/T01_use_after_free/` 为例。C 代码中，`kclab_journal_commit_audit_ticket` 执行了 `free(retired)`，但 `ticket.completion_snapshot` 仍指向同一块内存；随后 `kclab_reclaim_audit_completion` 读取 `*ticket->completion_snapshot`。这是 use-after-free。
+
+原生 C 编译不报错；生成的 `.tc` 也能编译。只有运行时受检访问才会发现：
+
+```text
+libc2tc: The pointer refers to an object whose lifetime has ended.
+```
+
+当前错误在读取 `completion_snapshot` 时就触发，而不是等到最终的 `*ticket->completion_snapshot`；它仍然正确捕获了这次 use-after-free。
+
+后续可以用 gdb 查看具体报错位置：`gdb -q -ex run -ex bt --args <t01 可执行文件>`（需 `-g` 编译；当前定位到生成的 `.tc`或者源码`.c` 行）。
+
+### 2. 为什么 rc.th 看起来比 cpp2rust 的 rc.rs 复杂很多
+
+主要原因是 Rust 标准库免费提供的类型擦除、借用投影、动态分派和 `Any` 式类型恢复，TrustC 没有完整对应物，`rc.th` 必须手写这些等价层，所以会很复杂，也不好读，在库内的 `_Unsafe` 标识也比 Rust 多，但不代表转译代码更不安全，也不影响运行时报错判断。
+
+几个具体例子：
+
+| Rust 能力 | `rc.th` 里的替代 |
+| --- | --- |
+| `Rc<dyn Trait>` / `Weak<dyn Trait>` | `RcSlot`、`ErasedRc`、`ErasedWeak` + ops 表 |
+| `Any` / `TypeId` / `downcast` | type token + release 函数 |
+| `Ref::map` / `RefMut::map` | `C2TCNativeBorrow`、`BorrowRef` / `BorrowMut`、`C2TCBorrowAnchor` |
+| `dyn Trait` vtable / fat pointer | `C2TCSliceRootOps`、`OriginalAllocOps`、`C2TCValueViewOps` |
+| Rust enum / `Rc<dyn>` 原生布局 | `PtrSlot`、tag、`ErasedPtrKind` |
+
+### 3. 为什么生成出来的代码看起来也比 cpp2rust 更复杂
+
+本工具和 cpp2rust 都做了包装，但 Rust 有闭包、迭代器和成熟的 trait 等漂亮的语法糖，cpp2rust 可以把很多访问逻辑写成小的闭包和适配器；TrustC 没有等价的闭包和一些成熟的包装，生成器只能把它们展开成宏和一些显式 context。主要是 field 的处理上确实有点丑，或许后续会重构设计看看行不行。
+
+几个具体例子：
+
+| 场景 | Rust / cpp2rust 常见写法 | 当前替代 |
+| --- | --- | --- |
+| 字段投影 | 闭包读取字段 + `Ref::map` | `__c2tc_fields_*` + `C2TC_DEFINE_FIELD_PLACE` |
+| 借用字段/记录 | `Ref::map` / `RefMut::map` 或 `with` 闭包 | `C2TC_WITH_MUT` / `C2TC_WITH_READ` |
+| 访问 guard | 闭包 + `with` | `C2TC_PTR_ACCESS_WITH_GUARD` |
+| 默认/克隆 | `#[derive(Default, Clone)]` / `impl` | `C2TC_DEFINE_DEFAULT` / `C2TC_DEFINE_CLONE` |
+| 字节表示 | `trait ByteRepr` / `impl` | `C2TC_DEFINE_BYTE_REPR` |
+
+### 4. 当前局限
+
+工具局限：不支持并发/原子、内联汇编和 `setjmp`/`longjmp`；`volatile` 仅支持部分标量/字段的 live storage；复杂 goto/switch、用户宏展开、VLA 跨作用域、部分属性/位域、函数/擦除指针算术、缺少 boundary contract 的 native 调用也不在支持范围。
+
+另外本工具基于 cpp2rust 改造，虽然 cpp2rust 已经中稿今年的 PLDI，但工具不足似乎还不少，官方也在持续填补功能缺口，故本工具可能也会继承一些 cpp2rust 的问题，但会持续跟进修复。
+
+方法局限：因为目的是生成完全 safe 的代码，将问题推到运行时展现，一方面性能肯定有损失，另一方面因为这要求所有代码都在所谓的 refcount 模型下，所以库函数需要适配，没有实现的库函数无法直接走 `_Unsafe`，必须手写适配代码。

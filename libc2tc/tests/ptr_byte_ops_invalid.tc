@@ -1,0 +1,18 @@
+#include "libc2tc.th"
+
+_Safe int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    char scenario;
+    _Unsafe scenario = argv[1][0];
+    Ptr<unsigned char> value = Ptr<unsigned char>::alloc(3);
+    if (scenario == 'm') {
+        value.memset(4, 2);
+    } else if (scenario == 'c') {
+        value.memcpy(&_Const value, 2);
+    } else if (scenario == 'q') {
+        int comparison = value.memcmp(&_Const value, 2);
+        return comparison;
+    }
+    value.delete();
+    return 0;
+}

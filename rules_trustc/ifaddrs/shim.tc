@@ -1,0 +1,21 @@
+#include "ifaddrs/shim.th"
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_IFADDRS_FIELDS(F, C) \
+    F(C, Pointer, (Ifaddrs), ifa_next, offsetof(struct ifaddrs, ifa_next), 0) \
+    F(C, Pointer, (char), ifa_name, offsetof(struct ifaddrs, ifa_name), 0) \
+    F(C, Value, (uint32_t), ifa_flags, offsetof(struct ifaddrs, ifa_flags), 0) \
+    F(C, Pointer, (Sockaddr), ifa_addr, offsetof(struct ifaddrs, ifa_addr), 0) \
+    F(C, Pointer, (Sockaddr), ifa_netmask, offsetof(struct ifaddrs, ifa_netmask), 0)
+
+// 默认指针为空，不分配额外字段控制块。
+C2TC_DEFINE_NATIVE_DEFAULT(Ifaddrs, C2TC_IFADDRS_FIELDS)
+
+// 对应 derive(Clone)；内联标量复制，内部 Ptr 仍指向同一目标。
+C2TC_DEFINE_NATIVE_CLONE(Ifaddrs, C2TC_IFADDRS_FIELDS)
+
+// 对应 Record 派生的源布局；头文件不重复生成原生方法表。
+C2TC_DEFINE_NATIVE_RECORD(Ifaddrs, sizeof(struct ifaddrs), C2TC_IFADDRS_FIELDS)
+
+// 对应 derive(ByteRepr)；Ptr 的默认表示未实现，不能编码控制块或构造伪造指针。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Ifaddrs, sizeof(struct ifaddrs), c2tc_ifaddrs, C2TC_IFADDRS_FIELDS)

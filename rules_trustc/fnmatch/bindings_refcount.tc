@@ -1,0 +1,5 @@
+#include "common/bindings.th"
+#include <fnmatch.h>
+
+// unsafe 模型使用原生 C 声明。
+C2TC_RULE(f1, fnmatch)

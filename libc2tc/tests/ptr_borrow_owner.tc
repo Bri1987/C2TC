@@ -1,0 +1,100 @@
+#include "rc.th"
+int payload_drops = 0;
+_Owned struct BorrowOwnerPayload {
+_Public:
+    int value;
+    ~BorrowOwnerPayload(BorrowOwnerPayload this) { ++payload_drops; }
+};
+_Safe StrongPtr<BorrowOwnerPayload> retained_read_root(void) {
+    BorrowOwnerPayload value = { .value = 7 };
+    Value<BorrowOwnerPayload> owner = Value<BorrowOwnerPayload>::new(RefCell<BorrowOwnerPayload>::new(value));
+    Ptr<BorrowOwnerPayload> pointer = Ptr<BorrowOwnerPayload>::from_stack_single(&_Const owner);
+    StrongPtr<BorrowOwnerPayload> root = pointer.upgrade();
+    if (owner.strong_ref_count() != 2) _Unsafe c2tc_ptr_fail("read guard owner count");
+    return root;
+}
+_Safe StrongPtr<BorrowOwnerPayload> retained_write_root(void) {
+    BorrowOwnerPayload value = { .value = 9 };
+    Value<BorrowOwnerPayload> owner = Value<BorrowOwnerPayload>::new(RefCell<BorrowOwnerPayload>::new(value));
+    Ptr<BorrowOwnerPayload> pointer = Ptr<BorrowOwnerPayload>::from_stack_single(&_Const owner);
+    StrongPtr<BorrowOwnerPayload> root = pointer.upgrade();
+    if (owner.strong_ref_count() != 2) _Unsafe c2tc_ptr_fail("write guard owner count");
+    return root;
+}
+_Safe int check_counts<U, T>(const Value<U> *_Borrow owner, const Ptr<T> *_Borrow pointer) {
+    if (owner->strong_ref_count() != 1 || owner->deref()->borrow_count.get() != 0) return 1;
+    {
+        StrongPtr<T> first_root = pointer->upgrade();
+        BorrowRef<T> first = first_root.borrow();
+        if (owner->strong_ref_count() != 2 || owner->deref()->borrow_count.get() != 1) return 2;
+        {
+            StrongPtr<T> second_root = pointer->upgrade();
+            BorrowRef<T> second = second_root.borrow();
+            if (owner->strong_ref_count() != 3 || owner->deref()->borrow_count.get() != 2) return 3;
+        }
+        if (owner->strong_ref_count() != 2 || owner->deref()->borrow_count.get() != 1) return 4;
+    }
+    if (owner->strong_ref_count() != 1 || owner->deref()->borrow_count.get() != 0) return 5;
+    {
+        StrongPtr<T> guard_root = pointer->upgrade();
+        BorrowMut<T> guard = guard_root.borrow_mut();
+        *guard.deref() += 1;
+        if (owner->strong_ref_count() != 2 || owner->deref()->borrow_count.get() != -1) return 6;
+    }
+    if (owner->strong_ref_count() != 1 || owner->deref()->borrow_count.get() != 0) return 7;
+    {
+        StrongPtr<T> strong = pointer->upgrade();
+        {
+            BorrowRef<T> guard = strong.borrow();
+            if (owner->strong_ref_count() != 2) return 8;
+        }
+        if (owner->strong_ref_count() != 2) return 9;
+    }
+    if (owner->strong_ref_count() != 1) return 10;
+    {
+        StrongPtr<T> strong = pointer->upgrade();
+        {
+            BorrowMut<T> guard = strong.borrow_mut();
+            if (owner->strong_ref_count() != 2 ||
+                owner->deref()->borrow_count.get() != -1) return 11;
+        }
+        if (owner->strong_ref_count() != 2 ||
+            owner->deref()->borrow_count.get() != 0) return 12;
+    }
+    return owner->strong_ref_count() == 1 ? 0 : 13;
+}
+_Safe int main(void) {
+    Value<int> single = Value<int>::new(RefCell<int>::new(7));
+    Ptr<int> p = Ptr<int>::from_stack_single(&_Const single);
+    int status = check_counts<int, int>(&_Const single, &_Const p);
+    if (status) return status;
+    Vec<int> values = Vec<int>::new(); values.push(2); values.push(3);
+    FixedArray<int> fixed = FixedArray<int>::from_vec(values);
+    Value<FixedArray<int>> array = Value<FixedArray<int>>::new(RefCell<FixedArray<int>>::new(fixed));
+    Ptr<int> a = Ptr<int>::from_stack_array(&_Const array);
+    Ptr<int> second = a.offset_by(1);
+    status = check_counts<FixedArray<int>, int>(&_Const array, &_Const second);
+    if (status) return 20 + status;
+    Vec<int> elements = Vec<int>::new(); elements.push(4);
+    Value<Vec<int>> vec = Value<Vec<int>>::new(RefCell<Vec<int>>::new(elements));
+    Ptr<int> v = Ptr<int>::null();
+    {
+        Ptr<Vec<int>> container = Ptr<Vec<int>>::from_stack_single(&_Const vec);
+        v = c2tc_vec_decay<int>(&_Const container);
+    }
+    status = check_counts<Vec<int>, int>(&_Const vec, &_Const v);
+    if (status) return 40 + status;
+    {
+        StrongPtr<BorrowOwnerPayload> guard_root = retained_read_root();
+        BorrowRef<BorrowOwnerPayload> guard = guard_root.borrow();
+        if (payload_drops != 0 || guard.deref()->value != 7) return 61;
+    }
+    if (payload_drops != 1) return 62;
+    {
+        StrongPtr<BorrowOwnerPayload> guard_root = retained_write_root();
+        BorrowMut<BorrowOwnerPayload> guard = guard_root.borrow_mut();
+        guard.deref()->value = 11;
+        if (payload_drops != 1) return 63;
+    }
+    return payload_drops == 2 ? 0 : 64;
+}

@@ -1,0 +1,49 @@
+#include "cast.th"
+#include <math.h>
+#include <stdint.h>
+
+enum CastSigned : int { CastMinimum = INT_MIN, CastMaximum = INT_MAX };
+enum CastUnsigned : unsigned int { CastZero, CastUnsignedMaximum = UINT_MAX };
+enum CastTiny : unsigned char { CastTinyMaximum = UCHAR_MAX };
+enum CastWide : long long { CastWideMinimum = LLONG_MIN, CastWideMaximum = LLONG_MAX };
+enum CastUnsignedWide : unsigned long long { CastUnsignedWideMaximum = ULLONG_MAX };
+
+// 有效输入遵循 C 截断；非法输入仅运行目标，必须在原生转换前中止。
+_Safe int main(int argc, char **argv) {
+    double nan_value = 0.0, infinity = 0.0;
+    _Unsafe { nan_value = NAN; infinity = INFINITY; }
+    if (argc > 1) {
+        switch (argc) {
+        case 2: (void)c2tc_float_to_int<int, double>(nan_value); break;
+        case 3: (void)c2tc_float_to_int<int, double>(infinity); break;
+        case 4: (void)c2tc_float_to_int<int, double>(-infinity); break;
+        case 5: (void)c2tc_float_to_int<signed char, double>(128.0); break;
+        case 6: (void)c2tc_float_to_int<signed char, double>(-129.0); break;
+        case 7: (void)c2tc_float_to_int<unsigned char, double>(-1.0); break;
+        case 8: (void)c2tc_float_to_int<unsigned char, double>(256.0); break;
+        case 9: (void)c2tc_float_to_int<unsigned long long, double>(0x1p64); break;
+        case 10: (void)c2tc_float_to_int<__int128, long double>(0x1p127L); break;
+        case 11: (void)c2tc_float_to_int<unsigned __int128, long double>(0x1p128L); break;
+        case 12: (void)c2tc_float_to_int<enum CastTiny, double>(256.0); break;
+        }
+        return 99;
+    }
+    if (c2tc_float_to_int<int, double>(-2.75) != -2) return 1;
+    if (c2tc_float_to_int<signed char, double>(-128.9) != -128) return 2;
+    if (c2tc_float_to_int<unsigned char, double>(-0.99) != 0) return 3;
+    if (c2tc_float_to_int<unsigned char, double>(255.99) != 255) return 4;
+    if (c2tc_float_to_int<short, float>(123.75f) != 123) return 5;
+    if (c2tc_float_to_int<int, long double>(123.75L) != 123) return 6;
+    if (c2tc_float_to_int<long long, long double>(-0x1p63L) != LLONG_MIN) return 7;
+    if (c2tc_float_to_int<__int128, long double>(-0x1p127L) !=
+        -((__int128)1 << 126) * 2) return 8;
+    if (c2tc_float_to_int<unsigned __int128, long double>(0x1p127L) !=
+        ((unsigned __int128)1 << 127)) return 9;
+    if (c2tc_float_to_int<enum CastSigned, double>(-2.8) != (enum CastSigned)-2) return 10;
+    if (c2tc_float_to_int<enum CastUnsigned, double>(-0.99) != CastZero) return 11;
+    if (c2tc_float_to_int<enum CastTiny, double>(255.99) != CastTinyMaximum) return 12;
+    if (c2tc_float_to_int<enum CastWide, long double>(-0x1p63L) != CastWideMinimum) return 13;
+    if (c2tc_float_to_int<enum CastUnsignedWide, long double>(0x1p63L) !=
+        (enum CastUnsignedWide)(1ULL << 63)) return 14;
+    return 0;
+}

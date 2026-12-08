@@ -1,0 +1,136 @@
+#include "libc2tc.th"
+#include "heap_owner.th"
+
+_Owned struct ProbeMetadata {
+_Public:
+    C2TCMetadataHeader header;
+    int value;
+    ~ProbeMetadata(ProbeMetadata this) {}
+};
+
+_Unsafe int check_handles(void) {
+    Value<int> owner = c2tc_value_new<int>(7);
+    struct C2TCSliceRoot root = { owner.identity(), c2tc_typed_cell_ops<int>() };
+    {
+        C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
+        {
+            C2TCSliceWeak copy = C2TCSliceWeak::retain(weak.source_root());
+            if (owner.weak_ref_count() != 2 || !copy.is_alive()) return 20;
+        }
+        C2TCSliceStrong upgraded = C2TCSliceStrong::lock_source_root(weak.source_root());
+        C2TCSliceStrong copy = upgraded.clone();
+        if (owner.strong_ref_count() != 3 || copy.identity() != owner.identity()) return 21;
+    }
+    if (owner.strong_ref_count() != 1 || owner.weak_ref_count() != 0) return 22;
+    ProbeMetadata probe = { .header = C2TCMetadataHeader::empty(), .value = 7 };
+    ErasedRc meta = c2tc_new_metadata<ProbeMetadata>(probe);
+    void *identity = meta.identity();
+    RcSlot<int> holder = RcSlot<int>::from_owner(meta, 0, 37);
+    {
+        RcSlot<int> copy = holder.clone();
+        const ProbeMetadata *_Borrow borrowed = rc_slot_borrow_as<ProbeMetadata, int>(&_Const copy);
+        if (borrowed->value != 7 || copy.coordinate() != 37 ||
+            c2tc_rc_strong_count<ProbeMetadata>(identity) != 2) return 23;
+    }
+    unsigned strong_count = c2tc_rc_strong_count<ProbeMetadata>(holder.raw_control());
+    return strong_count == 1 ? 0 : 24;
+}
+
+_Owned struct MoveOnly {
+_Public:
+    int value;
+    ~MoveOnly(MoveOnly this) {}
+};
+
+_Safe int check_array(void) {
+    // Construction must not instantiate Clone for a move-only element.
+    Vec<MoveOnly> moved = Vec<MoveOnly>::new();
+    MoveOnly item = { .value = 3 };
+    moved.push(item);
+    FixedArray<MoveOnly> no_copy = FixedArray<MoveOnly>::from_vec(moved);
+    if (no_copy.length() != 1) return 30;
+
+    Vec<int> elements = Vec<int>::new();
+    elements.push(3);
+    FixedArray<int> array = FixedArray<int>::from_vec(elements);
+    Value<FixedArray<int>> owner = Value<FixedArray<int>>::new(
+        RefCell<FixedArray<int>>::new(array));
+    FixedArray<int> snapshot = c2tc_value_read<FixedArray<int>>(&_Const owner);
+    FixedArray<int> copied = snapshot.clone();
+    *copied.get_mut(0) = 9;
+    FixedArray<int> original = c2tc_value_read<FixedArray<int>>(&_Const owner);
+    int result = *original.get(0) == 3 ? 0 : 31;
+    return result;
+}
+
+_Safe C2TCHeapOwner<unsigned char> make_heap_owner(void) {
+    Vec<unsigned char> bytes = Vec<unsigned char>::new();
+    bytes.push(7);
+    Value<FixedArray<unsigned char>> storage =
+        Value<FixedArray<unsigned char>>::new(
+            RefCell<FixedArray<unsigned char>>::new(
+                FixedArray<unsigned char>::from_vec(bytes)));
+    return C2TCHeapOwner<unsigned char>::new(storage, 1);
+}
+
+_Safe int main(int argc, char **argv) {
+    Value<int> value = Value<int>::new(RefCell<int>::new(1));
+    if (argc == 2) {
+        RefImmut<int> guard = value.deref()->borrow_immut();
+        c2tc_value_write<int>(&_Const value, 2);
+        return 90;
+    }
+    if (argc == 3) {
+        RefMut<int> guard = value.deref()->borrow_mut();
+        int invalid = c2tc_value_read<int>(&_Const value);
+        return invalid + 90;
+    }
+    if (argc == 4) _Unsafe {
+        Value<int> owner = c2tc_value_new<int>(7);
+        struct C2TCSliceRoot root = { owner.identity(), c2tc_typed_cell_ops<int>() };
+        C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
+        c2tc_rc_release_strong<RefCell<int>>(owner.into_raw());
+        C2TCSliceStrong invalid = C2TCSliceStrong::lock_source_root(weak.source_root());
+        return 90;
+    }
+    if (argc == 5) {
+        C2TCHeapOwner<unsigned char> pending = make_heap_owner();
+        return 90;
+    }
+    if (argc == 6) _Unsafe {
+        ProbeMetadata probe = { .header = C2TCMetadataHeader::empty(), .value = 7 };
+        ErasedRc owner = c2tc_new_metadata<ProbeMetadata>(probe);
+        RcSlot<int> slot = RcSlot<int>::from_owner(owner, 0, 0);
+        const long *_Borrow mismatch = rc_slot_borrow_as<long, int>(&_Const slot);
+        return (int)*mismatch;
+    }
+
+    if (argc == 7) _Unsafe {
+        ProbeMetadata probe = { .header = C2TCMetadataHeader::empty(), .value = 7 };
+        ErasedRc owner = c2tc_new_metadata<ProbeMetadata>(probe);
+        RcSlot<int> slot = RcSlot<int>::from_owner(owner, 0, 0);
+        c2tc_value_view_ops(slot.metadata_ref());
+        return 91;
+    }
+
+    c2tc_value_write<int>(&_Const value, 5);
+    int actual = c2tc_value_read<int>(&_Const value);
+    if (actual != 5) return 10;
+    _Unsafe {
+        int result = check_handles();
+        if (result != 0) return result;
+    }
+    int result = check_array();
+    if (result != 0) return result;
+    {
+        C2TCHeapOwner<unsigned char> owner = make_heap_owner();
+        C2TCHeapOwner<unsigned char> moved = owner;
+        uintptr_t control = moved.control_id();
+        Value<FixedArray<unsigned char>> taken = moved.take();
+        void *identity = taken.identity();
+        if (moved.control_id() != control || control != __builtin_bit_cast(uintptr_t, identity)) return 40;
+        RefImmut<FixedArray<unsigned char>> guard = taken.deref()->borrow_immut();
+        if (*guard.deref()->get(0) != 7) return 41;
+    }
+    return 0;
+}

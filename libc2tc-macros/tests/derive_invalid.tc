@@ -1,0 +1,15 @@
+#include "libc2tc.th"
+#include "libc2tc_macros.th"
+typedef struct Item { int value; } Item;
+#ifdef MISSING_SIZE
+C2TC_DEFINE_BYTE_REPR((Item), C2TC_NO_FIELDS)
+#elif defined(MISSING_OFFSET)
+#define BAD_FIELDS(F) F((int), value)
+C2TC_DEFINE_RECORD((Item), 4, BAD_FIELDS)
+#elif defined(UNION_INPUT)
+typedef union NativeUnion { int value; } NativeUnion;
+C2TC_DEFINE_BYTE_REPR((NativeUnion), 4, C2TC_NO_FIELDS)
+#elif defined(RECORD_UNION)
+typedef union NativeUnion { int value; } NativeUnion;
+C2TC_DEFINE_RECORD((NativeUnion), 4, C2TC_NO_FIELDS)
+#endif

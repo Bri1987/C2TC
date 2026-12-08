@@ -1,0 +1,246 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "cstring/cstring.th"
+#include "cstring_shim.h"
+#include <errno.h>
+#include <locale.h>
+#include <stdlib.h>
+#include <string.h>
+
+_Unsafe Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe Ptr<char> buffer(size_t size) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0; i < size; ++i) bytes.push(0);
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe _Bool at(const Ptr<char> *_Borrow found, const Ptr<char> *_Borrow base, size_t offset) {
+    Ptr<char> expected = base->offset_by((ptrdiff_t)offset);
+    _Bool same = found->eq(&_Const expected); return same;
+}
+_Safe int check_strings(void) {
+    _Unsafe {
+        Ptr<char> value = text("abacaba"); Ptr<char> empty = text("");
+        Ptr<char> set = text("bc"); Ptr<char> needle = text("aca");
+        Ptr<char> high = text("\x80\xff"); Ptr<char> lower = text("\x7f");
+        if (refcount_strlen(value.clone()) != 7 || refcount_strlen(empty.clone()) != 0) return 1;
+        Ptr<char> found = refcount_strchr(value.clone(), 'c');
+        if (!at(&_Const found, &_Const value, 3)) return 2;
+        Ptr<char> end = refcount_strchr(value.clone(), 0);
+        if (!at(&_Const end, &_Const value, 7)) return 3;
+        Ptr<char> last = refcount_strrchr(value.clone(), 'a');
+        if (!at(&_Const last, &_Const value, 6)) return 4;
+        Ptr<char> last_zero = refcount_strrchr(value.clone(), 0);
+        if (!at(&_Const last_zero, &_Const value, 7)) return 5;
+        Ptr<char> absent = refcount_strchr(value.clone(), 'z'); if (!absent.is_null()) return 6;
+        Ptr<char> high_byte = refcount_strchr(high.clone(), -1);
+        if (!at(&_Const high_byte, &_Const high, 1)) return 7;
+        if (refcount_strcmp(high.clone(), lower.clone()) <= 0 || refcount_strcmp(value.clone(), value.clone()) != 0) return 8;
+        if (refcount_strncmp(value.clone(), needle.clone(), 1) != 0 || refcount_strncmp(value.clone(), needle.clone(), 2) >= 0) return 9;
+        Ptr<char> null = Ptr<char>::null();
+        if (refcount_strncmp(null.clone(), null.clone(), 0) != 0) return 10;
+        Ptr<char> mixed = text("ABACABA");
+        if (refcount_strcasecmp(value.clone(), mixed.clone()) != 0 || refcount_strcasecmp(high.clone(), lower.clone()) <= 0) return 11;
+        if (refcount_strcspn(value.clone(), set.clone()) != 1 || refcount_strcspn(value.clone(), empty.clone()) != 7) return 12;
+        if (refcount_strspn(value.clone(), set.clone()) != 0 || refcount_strspn(value.clone(), empty.clone()) != 0) return 13;
+        Ptr<char> substring = refcount_strstr(value.clone(), needle.clone());
+        Ptr<char> same = refcount_strstr(value.clone(), empty.clone());
+        if (!at(&_Const substring, &_Const value, 2) || !same.eq(&_Const value)) return 14;
+        Ptr<char> too_long = text("abacabaa");
+        Ptr<char> no_substring = refcount_strstr(value.clone(), too_long.clone()); if (!no_substring.is_null()) return 15;
+        Ptr<char> in_set = refcount_strpbrk(value.clone(), set.clone());
+        Ptr<char> no_set = refcount_strpbrk(value.clone(), empty.clone());
+        if (!at(&_Const in_set, &_Const value, 1) || !no_set.is_null()) return 16;
+        Ptr<char> copy = refcount_strdup(value.clone());
+        if (copy.eq(&_Const value) || refcount_strcmp(copy.clone(), value.clone()) != 0) return 17;
+        copy.write('z'); if (value.read() != 'a') return 18;
+        AnyPtr allocation = copy.to_any(); refcount_free(allocation);
+        value.delete(); empty.delete(); set.delete(); needle.delete(); high.delete(); lower.delete(); mixed.delete(); too_long.delete();
+    }
+    return 0;
+}
+
+_Safe int check_memory(void) {
+    _Unsafe {
+        Ptr<char> source = text("abcdef"); Ptr<char> dest = buffer(7);
+        AnyPtr copied = refcount_memcpy(dest.to_any(), source.to_any(), 7);
+        AnyPtr original_dest = dest.to_any(); if (!copied.eq(&_Const original_dest)) return 20;
+        if (refcount_memcmp(dest.to_any(), source.to_any(), 7) != 0) return 21;
+        AnyPtr filled = refcount_memset(dest.to_any(), (unsigned char)0x1ff, 1);
+        if ((unsigned char)dest.read() != 0xff) return 22;
+        AnyPtr first = refcount_memchr(source.to_any(), 'b', 7);
+        AnyPtr last = refcount_memrchr(source.to_any(), 0, 7);
+        Ptr<char> first_ptr = c2tc_ptr_from_any_default<char>(&_Const first);
+        Ptr<char> last_ptr = c2tc_ptr_from_any_default<char>(&_Const last);
+        if (!at(&_Const first_ptr, &_Const source, 1) || !at(&_Const last_ptr, &_Const source, 6)) return 23;
+        AnyPtr missing = refcount_memchr(source.to_any(), 'z', 7);
+        AnyPtr missing_back = refcount_memrchr(source.to_any(), 'z', 7);
+        if (!missing.is_null() || !missing_back.is_null()) return 24;
+        Ptr<unsigned char> forward_miss = c2tc_ptr_from_any_default<unsigned char>(&_Const missing);
+        Ptr<unsigned char> backward_miss = c2tc_ptr_from_any_default<unsigned char>(&_Const missing_back);
+        if (!forward_miss.is_null() || !backward_miss.is_null()) return 25;
+        Ptr<char> tail = source.offset_by(1);
+        AnyPtr moved = refcount_memmove(tail.to_any(), source.to_any(), 5);
+        Ptr<char> expected = text("aabcde");
+        if (refcount_strcmp(source.clone(), expected.clone()) != 0) return 26;
+        AnyPtr zero = c2tc_any_null();
+        AnyPtr zero_copy = refcount_memcpy(zero.clone(), zero.clone(), 0);
+        AnyPtr zero_find = refcount_memchr(zero.clone(), 0, 0);
+        if (!zero_copy.is_null() || !zero_find.is_null() || refcount_memcmp(zero.clone(), zero.clone(), 0) != 0) return 27;
+        source.delete(); dest.delete(); expected.delete();
+    }
+    return 0;
+}
+
+_Safe int check_errors(void) {
+    Ptr<char> out = buffer(64);
+    Ptr<char> returned = refcount_strerror_r(C2TC_TEST_ERROR_STATIC, out.clone(), 256);
+    if (!returned.eq(&_Const out)) return 30;
+    _Unsafe {
+        Ptr<char> expected = text(c2tc_test_static_error);
+        if (refcount_strcmp(out.clone(), expected.clone()) != 0) return 31;
+        expected.delete();
+    }
+    Ptr<char> short_out = buffer(4);
+    Ptr<char> shortened = refcount_strerror_r(C2TC_TEST_ERROR_STATIC, short_out.clone(), 4);
+    if ((unsigned char)short_out.read_at(0) != 255 || short_out.read_at(2) != 'a' || short_out.read_at(3) != 0) return 32;
+    Ptr<int> word = Ptr<int>::alloc(0);
+    Ptr<char> view = c2tc_reinterpret_cast<int, char>(&_Const word);
+    Ptr<char> written = refcount_strerror_r(C2TC_TEST_ERROR_STATIC, view.clone(), 4);
+    Ptr<unsigned char> source_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const word);
+    if (source_bytes.read_at(0) != 255 || source_bytes.read_at(2) != 'a' || source_bytes.read_at(3) != 0) return 33;
+    Ptr<char> buffered = refcount_strerror_r(C2TC_TEST_ERROR_BUFFER, out.clone(), 64);
+    if (!buffered.eq(&_Const out)) return 34;
+    _Unsafe {
+        Ptr<char> expected = text(c2tc_test_buffer_error);
+        if (refcount_strcmp(out.clone(), expected.clone()) != 0) return 34;
+        expected.delete();
+    }
+    Ptr<char> null = Ptr<char>::null();
+    Ptr<char> zero = refcount_strerror_r(EINVAL, null, 0); if (!zero.is_null()) return 34;
+    word.delete(); out.delete(); short_out.delete();
+    return 0;
+}
+
+// 最后一份视图 Rc 移入比较参数；不能用外部 clone 掩盖参数提前析构。
+_Safe int check_compare_views(void) {
+    _Unsafe {
+        Ptr<int> word = Ptr<int>::alloc(0);
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const word);
+        bytes.write('A');
+        Ptr<char> expected = text("a");
+        int status = 0;
+        if (refcount_strcmp(c2tc_reinterpret_cast<int, char>(&_Const word), expected.clone()) >= 0) status = 35;
+        if (refcount_strncmp(c2tc_reinterpret_cast<int, char>(&_Const word), expected.clone(), 1) >= 0) status = 36;
+        if (refcount_strcasecmp(c2tc_reinterpret_cast<int, char>(&_Const word), expected.clone()) != 0) status = 37;
+        word.delete(); expected.delete();
+        return status;
+    }
+}
+
+// 对照当前原生 locale；不改变另一个模块的 setlocale 转译协议。
+_Unsafe static int check_casefold_locale(void) {
+    char raw[2] = {0, 0};
+    for (int i = 0; i <= 255; ++i) {
+        raw[0] = (char)i;
+        Ptr<char> value = text(raw), other = text("M");
+        int expected = strcasecmp(raw, "M");
+        int actual = refcount_strcasecmp(value.clone(), other.clone());
+        value.delete(); other.delete();
+        if ((actual < 0) != (expected < 0) || (actual > 0) != (expected > 0)) return 60;
+    }
+    return 0;
+}
+
+_Safe int check_casefold(void) {
+    _Unsafe {
+        char *saved = strdup(setlocale(LC_CTYPE, NULL));
+        if (saved == NULL || setlocale(LC_CTYPE, "C") == NULL) return 61;
+        int status = check_casefold_locale();
+        if (setlocale(LC_CTYPE, "C.UTF-8") != NULL && status == 0) status = check_casefold_locale();
+        if (setlocale(LC_CTYPE, saved) == NULL) status = 62;
+        free(saved);
+        if (status) return status;
+
+        // 单字符分配没有 NUL；首差异必须立即结束，不预读整个尾部。
+        Ptr<char> first = Ptr<char>::alloc('A'), second = Ptr<char>::alloc('B');
+        int different = refcount_strcasecmp(first.clone(), second.clone());
+        first.delete(); second.delete();
+        if (different >= 0) return 63;
+        Ptr<char> left = buffer(3), right = buffer(3);
+        left.write('A'); left.write_at(2, 'x');
+        right.write('a'); right.write_at(2, 'y');
+        int same = refcount_strcasecmp(left.clone(), left.clone());
+        int terminated = refcount_strcasecmp(left.clone(), right.clone());
+        left.delete(); right.delete();
+        if (same != 0 || terminated != 0) return 64;
+
+        // 可控原生接口映射复现旧 ASCII 限制；0xff 必须作为 255 传入。
+        Ptr<char> upper = text("\xc4"), lower = text("\xe4"), high = text("\xff");
+        c2tc_test_casefold_begin();
+        int folded = refcount_strcasecmp(upper.clone(), lower.clone());
+        int high_same = refcount_strcasecmp(high.clone(), high.clone());
+        unsigned int seen = c2tc_test_casefold_end();
+        upper.delete(); lower.delete(); high.delete();
+        if (folded != 0 || high_same != 0 || seen != 3) return 65;
+    }
+    return 0;
+}
+
+_Safe int check_raw(void) {
+    _Unsafe {
+        const char *src = "abacaba"; char dst[16] = {0};
+        if (memcpy(dst, src, 8) != dst || strlen(dst) != 7) return 40;
+        if (memset(dst + 1, 'x', 1) != dst + 1 || dst[1] != 'x') return 41;
+        if (memcmp(dst, src, 2) <= 0 || strncmp(src, "abacus", 4) != 0) return 42;
+        if (memmove(dst + 1, dst, 5) != dst + 1 || dst[2] != 'x') return 43;
+        if (strchr(src, 'c') != src + 3 || strrchr(src, 'a') != src + 6) return 44;
+        if (memchr(src, 0, 8) != src + 7 || memrchr(src, 'a', 7) != src + 6) return 45;
+        if (strcmp(src, "abacaba") != 0 || strcasecmp(src, "ABACABA") != 0) return 46;
+        if (strcspn(src, "bc") != 1 || strspn(src, "ab") != 3) return 47;
+        if (strstr(src, "aca") != src + 2 || strpbrk(src, "bc") != src + 1) return 48;
+        char *copy = strdup(src); if (copy == NULL || strcmp(copy, src) != 0) return 49; free(copy);
+        char storage[128];
+        char *expected = strerror_r(EINVAL, storage, sizeof(storage));
+        char *message = strerror_r(EINVAL, dst, sizeof(dst));
+        if (message == NULL || strcmp(message, expected) != 0) return 50;
+        dst[0] = 'Z';
+        message = strerror_r(C2TC_TEST_ERROR_STATIC, dst, sizeof(dst));
+        if (message != c2tc_test_static_error || dst[0] != 'Z') return 51;
+        message = strerror_r(C2TC_TEST_ERROR_STATIC, NULL, 0);
+        if (message != c2tc_test_static_error) return 52;
+        message = strerror_r(C2TC_TEST_ERROR_BUFFER, dst, sizeof(dst));
+        if (message != dst || strcmp(message, c2tc_test_buffer_error) != 0) return 53;
+    }
+    return 0;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 2) { Ptr<char> null = Ptr<char>::null(); size_t n = refcount_strlen(null); return (int)n; }
+    if (argc == 3) { _Unsafe { Ptr<char> stale = text("ok"); stale.delete(); size_t n = refcount_strlen(stale); return (int)n; } }
+    if (argc == 4) {
+        // 无 NUL：整段受检缓冲作为字符串视图，长度即缓冲长度。
+        Vec<char> bytes = Vec<char>::new(); bytes.push('x'); bytes.push('y');
+        FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+        Ptr<char> invalid = Ptr<char>::alloc_array(array); size_t n = refcount_strlen(invalid);
+        return n == 2 ? 0 : 1;
+    }
+    if (argc == 5) { _Unsafe { Ptr<char> source = text("x"); Ptr<char> leaked = refcount_strdup(source.clone()); source.delete(); return 0; } }
+    if (argc == 6) { Ptr<char> tiny = buffer(1); Ptr<char> result = refcount_strerror_r(EINVAL, tiny.clone(), 4); tiny.delete(); return 0; }
+    if (argc == 7) { _Unsafe { Ptr<char> source = text("x"); Ptr<char> copy = refcount_strdup(source.clone()); AnyPtr erased = copy.to_any(); refcount_free(erased.clone()); refcount_free(erased); source.delete(); return 0; } }
+    if (argc == 8) { Ptr<char> null = Ptr<char>::null(); int result = refcount_strcasecmp(null.clone(), null.clone()); return result; }
+    if (argc == 9) { _Unsafe { Ptr<char> stale = text("ok"); stale.delete(); int result = refcount_strcasecmp(stale.clone(), stale.clone()); return result; } }
+    if (argc == 10) { _Unsafe { Ptr<char> value = text("ok"); StrongPtr<char> held_root = value.upgrade(); BorrowMut<char> held = held_root.borrow_mut(); int result = refcount_strcasecmp(value.clone(), value.clone()); int output = result + *held.deref(); return output; } }
+    int status = check_strings(); if (status) return status;
+    status = check_memory(); if (status) return status;
+    status = check_errors(); if (status) return status;
+    status = check_compare_views(); if (status) return status;
+    status = check_casefold(); if (status) return status;
+    status = check_raw(); return status;
+}

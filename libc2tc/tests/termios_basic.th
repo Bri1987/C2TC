@@ -1,0 +1,8 @@
+#ifndef C2TC_TEST_TERMIOS_BASIC_H
+#define C2TC_TEST_TERMIOS_BASIC_H
+
+#include "termios/shim.th"
+
+_Safe int termios_check_other(const Termios * _Borrow item);
+
+#endif

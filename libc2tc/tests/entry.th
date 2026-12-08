@@ -1,0 +1,5 @@
+#ifndef C2TC_TEST_ENTRY_H
+#define C2TC_TEST_ENTRY_H
+#include "../src/entry.th"
+_Safe int entry_check(Ptr<Ptr<char>> args);
+#endif

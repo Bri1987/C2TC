@@ -1,0 +1,55 @@
+#include "va_args_fixture.th"
+#include "libc2tc_macros.th"
+typedef struct OtherRecord { int value; } OtherRecord;
+C2TC_DEFINE_VA_ARG(OtherRecord)
+_Safe int plus_one(int value) { return value + 1; }
+_Safe int main(int argc, const char *argv[]) {
+    if (argc == 2) { VaArg value = c2tc_va_from_float<double>(2.5); return c2tc_va_get_integer<int>(&_Const value); }
+    if (argc == 3) { VaArg value = c2tc_va_from_integer<unsigned int>(2); double result = c2tc_va_get_float<double>(&_Const value); return result > 0; }
+    if (argc == 4) { VaArg value = c2tc_va_from_integer<int>(2); Ptr<int> result = c2tc_va_get_ptr<int>(&_Const value); int answer = result.read(); return answer; }
+    if (argc == 5) {
+        VaArg value = c2tc_va_from_integer<int>(3);
+        _Unsafe F wrong = c2tc_va_get_raw<F>(&_Const value); return wrong == nullptr ? 0 : 1;
+    }
+    if (argc == 6) { VaArg value = va_args_make_record(3); OtherRecord wrong = c2tc_va_record_get<OtherRecord>(&_Const value); return wrong.value; }
+    if (argc == 7) { VaArg value = c2tc_va_from_integer<int>(2); VaPod wrong = c2tc_va_record_get<VaPod>(&_Const value); return wrong.value; }
+    if (argc == 8) {
+        Vec<VaArg> empty = Vec<VaArg>::new(); FixedArray<VaArg> array = FixedArray<VaArg>::from_vec(empty);
+        Value<FixedArray<VaArg>> root = Value<FixedArray<VaArg>>::new(RefCell<FixedArray<VaArg>>::new(array));
+        Ptr<VaArg> cursor = Ptr<VaArg>::from_stack_array(&_Const root); int result = va_args_read_next(&_Mut cursor); return result;
+    }
+    if (argc == 9) {
+        Ptr<VaArg> cursor = Ptr<VaArg>::null();
+        {
+            Vec<VaArg> values = Vec<VaArg>::new(); values.push(c2tc_va_from_integer<int>(7));
+            FixedArray<VaArg> array = FixedArray<VaArg>::from_vec(values);
+            Value<FixedArray<VaArg>> root = Value<FixedArray<VaArg>>::new(RefCell<FixedArray<VaArg>>::new(array));
+            Ptr<VaArg> live = Ptr<VaArg>::from_stack_array(&_Const root); safe_swap<Ptr<VaArg>>(&_Mut cursor, &_Mut live);
+        }
+        int result = va_args_read_next(&_Mut cursor); return result;
+    }
+    if (argc == 10) {
+        Vec<VaArg> values = Vec<VaArg>::new(); values.push(c2tc_va_from_integer<int>(7));
+        FixedArray<VaArg> array = FixedArray<VaArg>::from_vec(values);
+        Value<FixedArray<VaArg>> root = Value<FixedArray<VaArg>>::new(RefCell<FixedArray<VaArg>>::new(array));
+        Ptr<VaArg> cursor = Ptr<VaArg>::from_stack_array(&_Const root);
+        RefMut<FixedArray<VaArg>> held = root.deref()->borrow_mut(); int result = va_args_read_next(&_Mut cursor); return result;
+    }
+    if (argc == 11) {
+        Value<int> root = Value<int>::new(RefCell<int>::new(3)); Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const root);
+        VaArg value = c2tc_va_from_ptr<int>(pointer); _Unsafe int *raw = c2tc_va_get_raw<int *>(&_Const value); return raw == nullptr ? 0 : 1;
+    }
+    if (argc == 12) { VaArg value = c2tc_va_from_integer<int>(3); _Unsafe F fn = c2tc_va_get_raw<F>(&_Const value); return fn == nullptr ? 0 : 1; }
+    if (argc == 13) {
+        Ptr<int> heap = Ptr<int>::alloc(8); VaArg value = c2tc_va_from_ptr<int>(heap.clone()); heap.delete();
+        Ptr<int> recovered = c2tc_va_get_ptr<int>(&_Const value); int result = recovered.read(); return result;
+    }
+    if (argc == 14) {
+        Vec<VaArg> values = Vec<VaArg>::new(); values.push(c2tc_va_from_integer<int>(7));
+        FixedArray<VaArg> array = FixedArray<VaArg>::from_vec(values);
+        Value<FixedArray<VaArg>> root = Value<FixedArray<VaArg>>::new(RefCell<FixedArray<VaArg>>::new(array));
+        Ptr<VaArg> cursor = Ptr<VaArg>::from_stack_array(&_Const root);
+        int first = va_args_read_next(&_Mut cursor); int second = va_args_read_next(&_Mut cursor); return first + second;
+    }
+    return 0;
+}

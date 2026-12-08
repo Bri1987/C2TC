@@ -1,0 +1,14 @@
+#include "va_args_fixture.th"
+#include "libc2tc_macros.th"
+C2TC_DEFINE_VA_ARG(VaPod)
+_Safe int va_args_read_next(Ptr<VaArg> *_Borrow cursor) {
+    int result = c2tc_va_arg<int>(cursor, c2tc_va_get_integer<int>); return result;
+}
+_Safe VaPod va_args_read_record(const VaArg *_Borrow value) {
+    VaPod result = c2tc_va_record_get<VaPod>(value); return result;
+}
+_Safe VaArg va_args_make_record(int value) {
+    VaPod pod = {value}; VaArg result = pod.to_va_arg(); return result;
+}
+
+_Safe void va_args_drop_record(VaArg value) {}

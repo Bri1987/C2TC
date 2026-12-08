@@ -1,0 +1,6 @@
+#ifndef C2TC_RULE_POLL_H
+#define C2TC_RULE_POLL_H
+#include "poll/shim.th"
+#include <poll.h>
+_Safe int refcount_poll(Ptr<Pollfd> a0, nfds_t a1, int a2);
+#endif

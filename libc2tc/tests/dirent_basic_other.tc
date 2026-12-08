@@ -1,0 +1,31 @@
+#include "dirent_basic.th"
+#include <string.h>
+
+_Safe _Bool c2tc_test_name_is_makefile(
+    const Vec<unsigned char> * _Borrow name) {
+    unsigned char expected[8] = { 'M', 'a', 'k', 'e', 'f', 'i', 'l', 'e' };
+    if (name->length() != 8) return false;
+    for (size_t i = 0; i < 8; ++i)
+        if (*name->get(i) != expected[i]) return false;
+    return true;
+}
+
+_Safe int c2tc_test_dirent_other(const CDir * _Borrow dir) {
+    _Bool found = false;
+    _Unsafe {
+        rewinddir(dir->raw_dir());
+        for (;;) {
+            struct dirent *native = readdir(dir->raw_dir());
+            if (native == NULL) break;
+            Vec<unsigned char> name = Vec<unsigned char>::new();
+            size_t length = strlen(native->d_name);
+            for (size_t i = 0; i < length; ++i)
+                name.push((unsigned char)native->d_name[i]);
+            if (c2tc_test_name_is_makefile(&_Const name)) {
+                if (native->d_ino == 0) return 2;
+                found = true;
+            }
+        }
+    }
+    return found ? 0 : 3;
+}

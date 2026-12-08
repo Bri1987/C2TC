@@ -1,0 +1,87 @@
+#ifndef C2TC_CSTRING_H
+#define C2TC_CSTRING_H
+
+#ifdef C2TC4_RUNTIME_TH
+#include "cstr.th"
+#else
+
+#include "alloc.th"
+
+// 对应 rules/cstring/src.c 的 18 个 C 入口；refcount 保留受检访问，unsafe 直接使用 C API。
+_Safe AnyPtr refcount_memcpy(AnyPtr dst, AnyPtr src, size_t count);
+_Safe AnyPtr refcount_memmove(AnyPtr dst, AnyPtr src, size_t count);
+_Safe AnyPtr refcount_memset(AnyPtr dst, int value, size_t count);
+_Safe int refcount_memcmp(AnyPtr left, AnyPtr right, size_t count);
+_Safe Ptr<char> refcount_strchr(Ptr<char> text, int value);
+
+_Safe void refcount_memset_array<T, size_t N>(T (*_Borrow dst)[N], int value, size_t count) {
+    _Static_assert(C2TC_IS_CCHAR(T), "memset requires a character array");
+    if (count > N) c2tc_fail("Write is out of bounds for this character array.");
+    T byte = c2tc_cchar_from_byte<T>((unsigned char)value);
+    for (size_t i = 0; i < count; ++i) (*dst)[i] = byte;
+}
+
+// The converter only opens a writable borrow alongside borrows of distinct arrays.
+_Safe void c2tc_copy_array_bytes<T, size_t N, U, size_t M>(
+    T (*_Borrow dst)[N], const U (*_Borrow src)[M], size_t count) {
+    _Static_assert(C2TC_IS_CCHAR(T) && C2TC_IS_CCHAR(U), "copy requires character arrays");
+    if (count > M) c2tc_fail("Read is out of bounds for this character array.");
+    if (count > N) c2tc_fail("Write is out of bounds for this character array.");
+    for (size_t i = 0; i < count; ++i)
+        (*dst)[i] = c2tc_cchar_from_byte<T>(c2tc_cchar_to_byte<U>((*src)[i]));
+}
+
+_Safe int refcount_memcmp_array<T, size_t N, U, size_t M>(
+    const T (*_Borrow left)[N], const U (*_Borrow right)[M], size_t count) {
+    _Static_assert(C2TC_IS_CCHAR(T) && C2TC_IS_CCHAR(U), "memcmp requires character arrays");
+    if (count > N || count > M) c2tc_fail("Read is out of bounds for this character array.");
+    for (size_t i = 0; i < count; ++i) {
+        unsigned char a = c2tc_cchar_to_byte<T>((*left)[i]);
+        unsigned char b = c2tc_cchar_to_byte<U>((*right)[i]);
+        if (a != b) return (int)a - (int)b;
+    }
+    return 0;
+}
+
+// 调用方可内联受检长度查询。
+#ifndef C2TC_RUNTIME_V1
+__attribute__((always_inline))
+#endif
+inline _Safe size_t
+refcount_strlen_borrowed(const Ptr<char> *_Borrow text) {
+    size_t length = text->c_str_length();
+    return length;
+}
+#ifndef C2TC_RUNTIME_V1
+__attribute__((always_inline))
+#endif
+inline _Safe size_t refcount_strlen(Ptr<char> text) {
+    size_t length = refcount_strlen_borrowed(&_Const text);
+    return length;
+}
+_Safe size_t refcount_strlen_array<size_t N>(const char (*_Borrow text)[N]) {
+    size_t length = 0;
+    while (length < N && (*text)[length] != '\0') ++length;
+    return length;
+}
+_Safe int refcount_strcmp(Ptr<char> left, Ptr<char> right);
+_Safe int refcount_strcmp_borrowed(const Ptr<char> *_Borrow left, const Ptr<char> *_Borrow right);
+_Safe int refcount_strncmp(Ptr<char> left, Ptr<char> right, size_t count);
+_Safe AnyPtr refcount_memchr(AnyPtr text, int value, size_t count);
+_Safe Ptr<char> refcount_strrchr(Ptr<char> text, int value);
+_Safe size_t refcount_strcspn(Ptr<char> text, Ptr<char> set);
+_Safe size_t refcount_strspn(Ptr<char> text, Ptr<char> set);
+_Safe Ptr<char> refcount_strstr(Ptr<char> text, Ptr<char> needle);
+_Safe Ptr<char> refcount_strpbrk(Ptr<char> text, Ptr<char> set);
+_Safe AnyPtr refcount_memrchr(AnyPtr text, int value, size_t count);
+_Safe int refcount_strcasecmp(Ptr<char> left, Ptr<char> right);
+_Safe int refcount_strncasecmp(Ptr<char> left, Ptr<char> right, size_t count);
+
+_Safe Ptr<char> refcount_strerror_r(int error, Ptr<char> buffer, size_t count);
+_Safe Ptr<char> refcount_strcpy(Ptr<char> dst, Ptr<char> src);
+_Safe Ptr<char> refcount_strncpy(Ptr<char> dst, Ptr<char> src, size_t count);
+_Safe Ptr<char> refcount_strcat(Ptr<char> dst, Ptr<char> src);
+
+#endif
+
+#endif

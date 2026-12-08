@@ -1,0 +1,28 @@
+#ifndef C2TC_MACROS_CLONE_H
+#define C2TC_MACROS_CLONE_H
+#include "fields.th"
+
+// 对应 Rust 内建 Clone 派生；表达式复用 converter 的 c2tc_clone/柔性数组规则。
+// 先逐字段构造临时值，再按原顺序移动进记录，保持拥有型字段的析构责任。
+#define C2TC_FIELD_CLONE(type, name, offset, width, initial, copy, kind, repr) \
+    C2TC_UNPAREN type __c2tc_field_##name = C2TC_UNPAREN copy;
+#define C2TC_DEFINE_CLONE(type, fields) \
+    __attribute__((weak)) C2TC_FORCE_INLINE_GENERATED _Safe C2TC_UNPAREN type \
+    C2TC_UNPAREN type::clone(const This *_Borrow this) { \
+        fields(C2TC_FIELD_CLONE) \
+        C2TC_UNPAREN type value = { fields(C2TC_FIELD_INITIALIZER) }; \
+        return value; \
+    }
+
+// 对应系统记录 Clone 派生；按源序构造，嵌套记录复用 c2tc_clone 的借用复制。
+#define C2TC_NATIVE_COPY_Value(name) this->name
+#define C2TC_NATIVE_COPY_Pointer(name) this->name.clone()
+#define C2TC_NATIVE_COPY_Array C2TC_NATIVE_COPY_Pointer
+#define C2TC_NATIVE_COPY_Record(name) c2tc_clone<__typeof__(this->name)>(&_Const this->name)
+#define C2TC_NATIVE_FIELD_COPY(C, kind, T, name, start, width) .name = C2TC_NATIVE_COPY_##kind(name),
+#define C2TC_DEFINE_NATIVE_CLONE(T, fields) \
+    _Safe T T::clone(const This *_Borrow this) { \
+        T result = { fields(C2TC_NATIVE_FIELD_COPY, T) }; return result; \
+    }
+
+#endif

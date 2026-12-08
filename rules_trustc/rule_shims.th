@@ -1,0 +1,16 @@
+#ifndef C2TC_RULE_SHIMS_H
+#define C2TC_RULE_SHIMS_H
+
+#include "dirent/shim.th"
+#include "ifaddrs/shim.th"
+#include "ip/shim.th"
+#include "netdb/shim.th"
+#include "poll/shim.th"
+#include "pwd/shim.th"
+#include "socket/shim.th"
+#include "stat/shim.th"
+#include "stdio/shim.th"
+#include "termios/shim.th"
+#include "time/shim.th"
+
+#endif

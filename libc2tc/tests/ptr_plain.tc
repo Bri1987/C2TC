@@ -1,0 +1,180 @@
+#include "libc2tc.th"
+
+// 新版普通分支的补充探针；其余生命周期检查复用旧测试。
+_Safe Value<FixedArray<int>> make_array(void) {
+    Vec<int> values = Vec<int>::new();
+    values.push(3); values.push(5);
+    Value<FixedArray<int>> result = Value<FixedArray<int>>::new(
+        RefCell<FixedArray<int>>::new(FixedArray<int>::from_vec(values)));
+    return result;
+}
+
+_Safe Ptr<int> escaped_stack(void) {
+    Value<int> value = Value<int>::new(RefCell<int>::new(1));
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const value);
+    return pointer;
+}
+
+_Safe int add_read(const int *_Borrow value, int *_Borrow context) {
+    return *value + *context;
+}
+_Safe int add_write(int *_Borrow value, int *_Borrow context) {
+    *value += *context;
+    return *value;
+}
+
+_Safe int check_plain(void) {
+    Ptr<int> null = Ptr<int>::null();
+    Option<Value<int>> none = Option<Value<int>>::None();
+    Ptr<int> optional = Ptr<int>::from_optional_stack_single(&_Const none);
+    if (!null.eq(&_Const optional) || null.length() != 0) return 1;
+    if (!c2tc_ptr_is_null_owned<Ptr<int>>(null.clone())) return 13;
+    null.delete();
+
+    Value<FixedArray<int>> array = make_array();
+    Ptr<int> p = Ptr<int>::from_stack_array(&_Const array);
+    Ptr<int> end = p.offset_by(2);
+    Ptr<int> last = p.offset_by(1);
+    if (last.read() != 5 || end.get_offset() != 2 || p.length() != 2) return 2;
+    if (end.partial_cmp(&_Const p) != PtrGreater || end.difference(&_Const p) != 2) return 3;
+    if (c2tc_ptr_eq_owned<Ptr<int>>(p.clone(), end.clone()) ||
+        c2tc_ptr_partial_cmp_owned<Ptr<int>>(p.clone(), end.clone()) != -1) return 14;
+    Ptr<int> back = end.offset_by(-1);
+    if (!back.eq(&_Const last) || back.read_at(-1) != 3) return 4;
+    p.write_at(1, 8);
+    int delta = 2;
+    int read = c2tc_ptr_with_at<int, int, int>(&_Const p, 1, add_read, &_Mut delta);
+    int written = c2tc_ptr_with_mut_at<int, int, int>(&_Const p, 1, add_write, &_Mut delta);
+    if (read != 10 || written != 10 || last.read() != 10 || p.get_offset() != 0) return 5;
+
+    Ptr<FixedArray<int>> array_object = Ptr<FixedArray<int>>::from_stack_single(&_Const array);
+    Ptr<int> decayed = c2tc_array_decay<int>(&_Const array_object);
+    Ptr<FixedArray<int>> offset_object = array_object.offset_by(1);
+    Ptr<int> offset_decayed = c2tc_array_decay<int>(&_Const offset_object);
+    if (!decayed.eq(&_Const p) || !offset_decayed.eq(&_Const last) || offset_decayed.read() != 10) return 8;
+
+    Vec<int> stack_values = Vec<int>::new(); stack_values.push(4);
+    Value<Vec<int>> vector = Value<Vec<int>>::new(RefCell<Vec<int>>::new(stack_values));
+    Ptr<Vec<int>> vector_object = Ptr<Vec<int>>::from_stack_single(&_Const vector);
+    Ptr<int> stack_vec = c2tc_vec_decay<int>(&_Const vector_object);
+    Ptr<int> stack_vec_alias = stack_vec.clone();
+    stack_vec_alias.write_at(0, 6);
+    if (!stack_vec.eq(&_Const stack_vec_alias) || stack_vec.read() != 6) return 9;
+    if (c2tc_ptr_with_mut_at<int, int, int>(&_Const stack_vec, 0, add_write, &_Mut delta) != 8) return 15;
+    _Unsafe if (vector.strong_ref_count() != 1 || vector.deref()->borrow_count.get() != 0) return 16;
+
+    Vec<int> values = Vec<int>::new(); values.push(9);
+    Ptr<Vec<int>> heap_vector = Ptr<Vec<int>>::alloc(values);
+    Ptr<int> heap_vec = c2tc_vec_decay<int>(&_Const heap_vector);
+    Ptr<int> heap_vec_alias = heap_vec.clone();
+    if (heap_vec_alias.read() != 9) return 10;
+    heap_vec_alias.delete();
+
+    Vec<int> ints = Vec<int>::new(); ints.push(11);
+    Ptr<FixedArray<int>> heap_array_object = Ptr<FixedArray<int>>::alloc(FixedArray<int>::from_vec(ints));
+    Ptr<int> heap_array = c2tc_array_decay<int>(&_Const heap_array_object);
+    Ptr<int> heap_array_alias = heap_array.clone();
+    heap_array_alias.delete();
+
+    return 0;
+}
+
+_Safe int check_value_pointer_updates(void) {
+    Value<FixedArray<int>> array = make_array();
+    Ptr<int> start = Ptr<int>::from_stack_array(&_Const array);
+    Value<Ptr<int>> cursor = c2tc_value_new<Ptr<int>>(start.clone());
+    ValueWeak<Ptr<int>> weak = ValueWeak<Ptr<int>>::new(&_Const cursor);
+    Ptr<int> a = c2tc_value_postfix_inc<int>(&_Const cursor);
+    Ptr<int> b = c2tc_value_postfix_dec<int>(&_Const cursor);
+    Ptr<int> c = c2tc_value_prefix_inc<int>(&_Const cursor);
+    Ptr<int> d = c2tc_value_prefix_dec<int>(&_Const cursor);
+    if (a.difference(&_Const start) != 0 || b.difference(&_Const start) != 1 ||
+        c.difference(&_Const start) != 1 || d.difference(&_Const start) != 0) return 20;
+    Ptr<int> e = c2tc_value_postfix_inc_owned<int>(cursor.clone());
+    Ptr<int> f = c2tc_value_postfix_dec_owned<int>(cursor.clone());
+    Ptr<int> g = c2tc_value_prefix_inc_owned<int>(cursor.clone());
+    Ptr<int> h = c2tc_value_prefix_dec_owned<int>(cursor.clone());
+    if (e.difference(&_Const start) != 0 || f.difference(&_Const start) != 1 ||
+        g.difference(&_Const start) != 1 || h.difference(&_Const start) != 0) return 21;
+    c2tc_value_ptr_advance<int>(&_Const cursor, 1);
+    c2tc_value_ptr_advance_owned<int>(cursor.clone(), -1);
+    a.write(17);
+    if (d.read() != 17 || h.read() != 17) return 22;
+    c2tc_discard<Value<Ptr<int>>>(cursor);
+    Option<Value<Ptr<int>>> remaining = weak.upgrade();
+    int leaked = remaining.is_some();
+    c2tc_discard<Option<Value<Ptr<int>>>>(remaining);
+    return leaked;
+}
+
+_Safe int check_value_pointer_reads(void) {
+    Value<FixedArray<int>> array = make_array();
+    Ptr<int> start = Ptr<int>::from_stack_array(&_Const array);
+    Value<Ptr<int>> cursor = c2tc_value_new<Ptr<int>>(start.clone());
+    ValueWeak<Ptr<int>> weak = ValueWeak<Ptr<int>>::new(&_Const cursor);
+    RefImmut<Ptr<int>> shared = cursor.deref()->borrow_immut();
+    if (c2tc_value_ptr_read_at<int>(&_Const cursor, 1) != 5) return 23;
+    c2tc_discard<RefImmut<Ptr<int>>>(shared);
+    Ptr<Ptr<int>> slot = Ptr<Ptr<int>>::from_stack_single(&_Const cursor);
+    slot.write(start.offset_by(1));
+    if (c2tc_value_ptr_read_at<int>(&_Const cursor, -1) != 3 ||
+        c2tc_value_ptr_read_at_owned<int>(cursor.clone(), 0) != 5 ||
+        c2tc_ptr_read_at_owned<int>(start.clone(), 1) != 5) return 24;
+    slot.write(start.clone());
+    c2tc_discard<Value<Ptr<int>>>(cursor);
+    Option<Value<Ptr<int>>> remaining = weak.upgrade();
+    int leaked = remaining.is_some();
+    c2tc_discard<Option<Value<Ptr<int>>>>(remaining);
+    return leaked;
+}
+
+_Safe int check_value_array_writes(void) {
+    Value<FixedArray<int>> array = make_array();
+    c2tc_value_write_at<int>(&_Const array, 0, 12);
+    c2tc_value_write_at_owned<int>(array.clone(), 1, 14);
+    Ptr<int> p = Ptr<int>::from_stack_array(&_Const array);
+    if (p.read() != 12 || p.read_at(1) != 14) return 25;
+
+    Value<int> first = c2tc_value_new<int>(3);
+    ValueWeak<int> old = ValueWeak<int>::new(&_Const first);
+    Vec<Value<int>> values = Vec<Value<int>>::new();
+    values.push(first);
+    Value<FixedArray<Value<int>>> owned = c2tc_value_new<FixedArray<Value<int>>>(
+        FixedArray<Value<int>>::from_vec(values));
+    ValueWeak<FixedArray<Value<int>>> weak =
+        ValueWeak<FixedArray<Value<int>>>::new(&_Const owned);
+    c2tc_value_write_at<Value<int>>(&_Const owned, 0, c2tc_value_new<int>(7));
+    Option<Value<int>> remaining = old.upgrade();
+    if (remaining.is_some()) return 26;
+    c2tc_discard<Option<Value<int>>>(remaining);
+    c2tc_value_write_at_owned<Value<int>>(owned.clone(), 0, c2tc_value_new<int>(9));
+    {
+        RefImmut<FixedArray<Value<int>>> guard = owned.deref()->borrow_immut();
+        if (c2tc_value_read<int>(guard.deref()->get(0)) != 9) return 27;
+    }
+    c2tc_discard<Value<FixedArray<Value<int>>>>(owned);
+    Option<Value<FixedArray<Value<int>>>> live = weak.upgrade();
+    int leaked = live.is_some();
+    c2tc_discard<Option<Value<FixedArray<Value<int>>>>>(live);
+    return leaked;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) return check_plain() || check_value_pointer_updates() || check_value_pointer_reads() || check_value_array_writes();
+    if (argc == 2) { Ptr<int> p = Ptr<int>::null(); int value = p.read(); return value; }
+    if (argc == 3) { Ptr<int> p = escaped_stack(); int value = p.read(); return value; }
+    if (argc == 4) { Ptr<int> p = Ptr<int>::alloc(3); p.delete(); int value = p.read(); return value; }
+    if (argc == 5) { Value<FixedArray<int>> a = make_array(); Ptr<int> p = Ptr<int>::from_stack_array(&_Const a); int value = p.read_at(2); return value; }
+    if (argc == 6) { Ptr<int> p = Ptr<int>::alloc(3); p.delete(); p.delete(); return 99; }
+    if (argc == 7) { Ptr<int> p = Ptr<int>::alloc(3); StrongPtr<int> guard_root = p.upgrade(); BorrowRef<int> guard = guard_root.borrow(); p.write(4); return 99; }
+    if (argc == 8) { Vec<int> values = Vec<int>::new(); values.push(1); Value<Vec<int>> v = Value<Vec<int>>::new(RefCell<Vec<int>>::new(values)); Ptr<Vec<int>> p_container = Ptr<Vec<int>>::from_stack_single(&_Const v); Ptr<int> p = c2tc_vec_decay<int>(&_Const p_container); p.delete(); return 99; }
+    if (argc == 9) { Ptr<int> p = Ptr<int>::alloc(3); StrongPtr<int> guard_root = p.upgrade(); BorrowMut<int> guard = guard_root.borrow_mut(); p.delete(); return 99; }
+    if (argc == 10) { Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::null()); int value = c2tc_value_ptr_read_at<int>(&_Const p, 0); return value; }
+    if (argc == 11) { Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(escaped_stack()); int value = c2tc_value_ptr_read_at_owned<int>(p, 0); return value; }
+    if (argc == 12) { Value<FixedArray<int>> a = make_array(); Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::from_stack_array(&_Const a)); int value = c2tc_value_ptr_read_at<int>(&_Const p, 2); return value; }
+    if (argc == 13) { Value<FixedArray<int>> a = make_array(); Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::from_stack_array(&_Const a)); RefMut<FixedArray<int>> guard = a.deref()->borrow_mut(); int value = c2tc_value_ptr_read_at<int>(&_Const p, 0); return value; }
+    if (argc == 14) { Value<FixedArray<int>> a = make_array(); Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::from_stack_array(&_Const a)); RefMut<Ptr<int>> guard = p.deref()->borrow_mut(); int value = c2tc_value_ptr_read_at<int>(&_Const p, 0); return value; }
+    if (argc == 15) { Value<FixedArray<int>> a = make_array(); c2tc_value_write_at<int>(&_Const a, 2, 9); return 99; }
+    if (argc == 16) { Value<FixedArray<int>> a = make_array(); RefImmut<FixedArray<int>> guard = a.deref()->borrow_immut(); c2tc_value_write_at_owned<int>(a.clone(), 0, 9); return 99; }
+    return 99;
+}

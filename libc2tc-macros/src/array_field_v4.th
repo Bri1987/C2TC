@@ -1,0 +1,55 @@
+#ifndef C2TC4_MACROS_ARRAY_FIELD_TH
+#define C2TC4_MACROS_ARRAY_FIELD_TH
+
+// Include the v4 slice_view.th before expanding these declarations.
+#define C2TC4_DEFINE_FIELD_SLICE_READ(id, Root, field, Storage) \
+    typedef id##_read_guard = FieldSequenceReadGuard<Root, id##_element, Storage>; \
+    static _Safe const Storage *_Borrow _Nonnull id##_select(const Root *_Borrow root) { \
+        return &_Const root->field; \
+    } \
+    static _Safe id##_read_guard id##_borrow(const Ptr<Root> *_Borrow root) { \
+        id##_read_guard guard = id##_read_guard::borrow(root, id##_select); \
+        return guard; \
+    }
+
+#define C2TC4_DEFINE_FIELD_SLICE_WRITE(id, Root, field, Storage) \
+    typedef id##_write_guard = FieldSequenceWriteGuard<Root, id##_element, Storage>; \
+    static _Safe Storage *_Borrow _Nonnull id##_select_mut(Root *_Borrow root) { \
+        return &_Mut root->field; \
+    } \
+    static _Safe id##_write_guard id##_borrow_mut(const Ptr<Root> *_Borrow root) { \
+        id##_write_guard guard = id##_write_guard::borrow(root, id##_select_mut); \
+        return guard; \
+    }
+
+#define C2TC4_DEFINE_READ_ARRAY_FIELD(id, Root, field) \
+    typedef __typeof__(((Root *)nullptr)->field) id##_array; \
+    _Static_assert(is_array<id##_array>(), "field slice requires an inline array"); \
+    typedef __typeof__(((Root *)nullptr)->field[0]) id##_element; \
+    C2TC4_DEFINE_FIELD_SLICE_READ(id, Root, field, id##_array)
+
+#define C2TC4_DEFINE_ARRAY_FIELD(id, Root, field) \
+    C2TC4_DEFINE_READ_ARRAY_FIELD(id, Root, field) \
+    C2TC4_DEFINE_FIELD_SLICE_WRITE(id, Root, field, id##_array)
+
+// Vec and FixedArray both expose their element type through get_mut.
+#define C2TC4_DEFINE_READ_CONTAINER_FIELD(id, Root, field) \
+    typedef __typeof__(((Root *)nullptr)->field) id##_storage; \
+    typedef __typeof__(*(((Root *)nullptr)->field.get_mut(0))) id##_element; \
+    C2TC4_DEFINE_FIELD_SLICE_READ(id, Root, field, id##_storage)
+
+#define C2TC4_DEFINE_CONTAINER_FIELD(id, Root, field) \
+    enum { id##_offset = offsetof(Root, field) }; \
+    C2TC4_DEFINE_READ_CONTAINER_FIELD(id, Root, field) \
+    C2TC4_DEFINE_FIELD_SLICE_WRITE(id, Root, field, id##_storage)
+
+// Taking the view uses only the declared field layout. Access borrows the root.
+#define C2TC4_CONTAINER_FIELD_VIEW(id, Root, base) \
+    FieldSequenceSource<Root, id##_element, id##_storage>::from_field_at( \
+        (base), id##_select, id##_select_mut, id##_offset)
+
+// Use with c2tc_field_sequence_ptr from the v4 runtime headers.
+#define C2TC4_CONTAINER_FIELD_PTR(id, Root, base) \
+    c2tc_field_sequence_ptr<Root, id##_element, id##_storage>((base), id##_select, id##_select_mut)
+
+#endif

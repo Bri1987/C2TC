@@ -1,0 +1,460 @@
+#include "cstr.th"
+#include "cstring/cstring.th"
+#include "entry.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "reinterpret.th"
+#include "stdio/stdio.th"
+#include "void.th"
+// 目录项模块隔离对照, 不是完整项目头文件通过的证据.
+// kcache.h 为 dirent 提供的业务类型只有 kc_ino_t; 保留其原始定义,
+// 不引入与本次目录项调用无关的缓存/锁/日志声明. 业务 .c/.h 不修改.
+#include <stddef.h>
+#include <stdint.h>
+typedef uint64_t kc_ino_t;
+
+// 只补测试入口. original/ 中的业务源码与原项目逐字节一致.
+
+_Owned struct kc_dirent {
+  _Public : unsigned long long ino;
+  unsigned int flags;
+  FixedArray<char> name;
+  __attribute__((always_inline)) ~kc_dirent(kc_dirent this) {}
+};
+
+#define __c2tc_field_kc_dirent_ino(F)                                                          \
+  F((unsigned long long), ino, 0, 8, (((unsigned long long)0)), (this->ino), Leaf, ())
+#define __c2tc_field_kc_dirent_flags(F)                                                        \
+  F((unsigned int), flags, 8, 4, (((unsigned int)0)), (this->flags), Leaf, ())
+#define __c2tc_field_kc_dirent_name(F)                                                         \
+  F((FixedArray<char>), name, 12, 48,                                                          \
+    (c2tc_fixed_array<char, 48>(&_Const(char[48]){((char)0)})),                                \
+    (c2tc_clone<FixedArray<char>>(&_Const this->name)), Array, ())
+#define __c2tc_fields_kc_dirent(F)                                                             \
+  __c2tc_field_kc_dirent_ino(F) __c2tc_field_kc_dirent_flags(F) __c2tc_field_kc_dirent_name(F)
+#define __c2tc_fields_kc_dirent_search(F)                                                      \
+  __c2tc_field_kc_dirent_name(F) __c2tc_field_kc_dirent_flags(F) __c2tc_field_kc_dirent_ino(F)
+C2TC_DEFINE_DEFAULT((kc_dirent), __c2tc_fields_kc_dirent)
+C2TC_DEFINE_CLONE((kc_dirent), __c2tc_fields_kc_dirent)
+C2TC_DEFINE_RECORD((kc_dirent), 64, __c2tc_fields_kc_dirent_search)
+
+_Owned struct kc_dirent_view {
+  _Public : unsigned long long ino;
+  unsigned int flags;
+  Ptr<char> name;
+  __attribute__((always_inline)) ~kc_dirent_view(kc_dirent_view this) {}
+};
+
+#define __c2tc_field_kc_dirent_view_ino(F)                                                     \
+  F((unsigned long long), ino, 0, 8, (((unsigned long long)0)), (this->ino), Leaf, ())
+#define __c2tc_field_kc_dirent_view_flags(F)                                                   \
+  F((unsigned int), flags, 8, 4, (((unsigned int)0)), (this->flags), Leaf, ())
+#define __c2tc_field_kc_dirent_view_name(F)                                                    \
+  F((Ptr<char>), name, 16, 8, (Ptr<char>::null()),                                             \
+    (c2tc_clone<Ptr<char>>(&_Const this->name)), Leaf, ())
+#define __c2tc_fields_kc_dirent_view(F)                                                        \
+  __c2tc_field_kc_dirent_view_ino(F) __c2tc_field_kc_dirent_view_flags(F)                      \
+      __c2tc_field_kc_dirent_view_name(F)
+#define __c2tc_fields_kc_dirent_view_search(F)                                                 \
+  __c2tc_field_kc_dirent_view_name(F) __c2tc_field_kc_dirent_view_flags(F)                     \
+      __c2tc_field_kc_dirent_view_ino(F)
+C2TC_DEFINE_DEFAULT((kc_dirent_view), __c2tc_fields_kc_dirent_view)
+C2TC_DEFINE_CLONE((kc_dirent_view), __c2tc_fields_kc_dirent_view)
+
+_Safe int kc_dirent_init(Ptr<kc_dirent> entry, kc_ino_t ino, Ptr<char> name, unsigned flags);
+_Safe size_t kc_dirent_wire_size(Ptr<kc_dirent_view> view);
+_Safe int kc_dirent_pack(Ptr<kc_dirent_view> view, Ptr<unsigned char> out, size_t out_len);
+_Safe int kc_dirent_make_journal_key(kc_ino_t dir, Ptr<char> name, Ptr<char> out,
+                                     size_t out_len);
+_Safe int kc_dirent_replay_boundary_case(void);
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+struct kc_dirent_wire_header {
+  uint64_t ino;
+  uint16_t name_len;
+  uint16_t flags;
+};
+#ifndef __C2TC_REPR_DECLARE___c2tc_layout_kc_dirent_wire_header_3872
+#define __C2TC_REPR_DECLARE___c2tc_layout_kc_dirent_wire_header_3872
+typedef struct kc_dirent_wire_header __c2tc_layout_kc_dirent_wire_header_3872;
+C2TC_DECLARE_RECORD_BYTE_REPR(__c2tc_layout_kc_dirent_wire_header_3872)
+#endif
+
+#define __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_ino(F)                           \
+  F((unsigned long long), ino, 0, 8, (((unsigned long long)0)), (this->ino), Leaf,             \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long long>>()))
+#define __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_name_len(F)                      \
+  F((unsigned short), name_len, 8, 2, (((unsigned short)0)), (this->name_len), Leaf,           \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned short>>()))
+#define __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_flags(F)                         \
+  F((unsigned short), flags, 10, 2, (((unsigned short)0)), (this->flags), Leaf,                \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned short>>()))
+#define __c2tc_fields___c2tc_layout_kc_dirent_wire_header_3872(F)                              \
+  __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_ino(F)                                 \
+      __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_name_len(F)                        \
+          __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_flags(F)
+#define __c2tc_fields___c2tc_layout_kc_dirent_wire_header_3872_search(F)                       \
+  __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_flags(F)                               \
+      __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_name_len(F)                        \
+          __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_ino(F)
+C2TC_DEFINE_RECORD((__c2tc_layout_kc_dirent_wire_header_3872), 16,
+                   __c2tc_fields___c2tc_layout_kc_dirent_wire_header_3872_search)
+C2TC_DEFINE_BYTE_REPR((__c2tc_layout_kc_dirent_wire_header_3872), 16,
+                      __c2tc_fields___c2tc_layout_kc_dirent_wire_header_3872, true)
+C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER(__c2tc_layout_kc_dirent_wire_header_3872)
+
+_Safe static size_t dirent_name_len_0(Ptr<char> name) {
+  size_t n = 0;
+  while ((!((name).is_null())) &&
+         (name).read_at(c2tc_checked_offset<unsigned long, false>(n)) != '\0' && n < 48 * 4u) {
+    n++;
+  }
+  unsigned long __c2tc_return_0 = n;
+  return __c2tc_return_0;
+}
+
+_Safe int kc_dirent_init(Ptr<kc_dirent> entry, kc_ino_t ino, Ptr<char> name, unsigned flags) {
+  if ((entry).is_null() || (name).is_null()) {
+    int __c2tc_return_1 = -22;
+    return __c2tc_return_1;
+  }
+
+  size_t n = dirent_name_len_0((name).clone());
+  if (n >= ((unsigned long)48)) {
+    int __c2tc_return_2 = -63;
+    return __c2tc_return_2;
+  }
+
+  {
+    unsigned long long __c2tc_rhs = ino;
+    C2TC_WITH_MUT((kc_dirent), &_Const(entry), __c2tc_record, {
+      unsigned long long *_Borrow __c2tc_slot = &_Mut __c2tc_record->ino;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  {
+    unsigned int __c2tc_rhs = flags;
+    C2TC_WITH_MUT((kc_dirent), &_Const(entry), __c2tc_record, {
+      unsigned int *_Borrow __c2tc_slot = &_Mut __c2tc_record->flags;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  c2tc_discard<AnyPtr>(
+      refcount_memcpy(c2tc_ptr_to_any_default_owned<Ptr<char>>(c2tc_array_field_ptr<kc_dirent, char>(
+                                  &_Const(entry), kc_dirent::record(), 12)),
+                              (name).to_any(), n + 1));
+  int __c2tc_return_3 = 0;
+  return __c2tc_return_3;
+}
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_dirent_view_3334_name, (kc_dirent_view), (Ptr<char>),
+                        name)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_dirent_view_3334_flags, (kc_dirent_view),
+                        (unsigned int), flags)
+_Safe size_t kc_dirent_wire_size(Ptr<kc_dirent_view> view) {
+  if ((view).is_null() ||
+      c2tc_ptr_is_null_owned<Ptr<char>>(__c2tc_field_kc_dirent_view_3334_name_read(&_Const(view)))) {
+    unsigned long __c2tc_return_4 = 0;
+    return __c2tc_return_4;
+  }
+
+  size_t name_len =
+      dirent_name_len_0(__c2tc_field_kc_dirent_view_3334_name_read(&_Const(view)));
+  size_t xattr = (__c2tc_field_kc_dirent_view_3334_flags_read(&_Const(view)) & 1u) != 0
+                     ? ((unsigned long)4)
+                     : 0;
+  unsigned long __c2tc_return_5 = ((unsigned long)16) + name_len + xattr;
+  return __c2tc_return_5;
+}
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_dirent_view_3334_ino, (kc_dirent_view),
+                        (unsigned long long), ino)
+_Safe int kc_dirent_pack(Ptr<kc_dirent_view> view, Ptr<unsigned char> out, size_t out_len) {
+  if ((view).is_null() ||
+      c2tc_ptr_is_null_owned<Ptr<char>>(__c2tc_field_kc_dirent_view_3334_name_read(&_Const(view))) ||
+      (out).is_null()) {
+    int __c2tc_return_6 = -22;
+    return __c2tc_return_6;
+  }
+
+  size_t name_len =
+      dirent_name_len_0(__c2tc_field_kc_dirent_view_3334_name_read(&_Const(view)));
+  size_t need = kc_dirent_wire_size((view).clone());
+  if (out_len < need) {
+    int __c2tc_return_7 = -28;
+    return __c2tc_return_7;
+  }
+
+  Value<struct kc_dirent_wire_header> hdr =
+      c2tc_value_new<struct kc_dirent_wire_header>(((struct kc_dirent_wire_header){
+          .ino = __c2tc_field_kc_dirent_view_3334_ino_read(&_Const(view)),
+          .name_len = (uint16_t)name_len,
+          .flags = (uint16_t)__c2tc_field_kc_dirent_view_3334_flags_read(&_Const(view)),
+      }));
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      (out).to_any(),
+      c2tc_ptr_to_any_owned<struct kc_dirent_wire_header>(
+          Ptr<struct kc_dirent_wire_header>::from_stack_single(&_Const(hdr)),
+          C2TC_BORROW_BYTE_REPR(
+              c2tc_byte_repr_ops<__c2tc_ByteRepr___c2tc_layout_kc_dirent_wire_header_3872>())),
+      ((unsigned long)16)));
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>((out).offset_by((ptrdiff_t)(((unsigned long)16)))),
+      c2tc_ptr_to_any_default_owned<Ptr<char>>(__c2tc_field_kc_dirent_view_3334_name_read(&_Const(view))),
+      name_len + 1));
+  if ((__c2tc_field_kc_dirent_view_3334_flags_read(&_Const(view)) & 1u) != 0) {
+    Value<unsigned int> tag = c2tc_value_new<unsigned int>(0x58415454u);
+    c2tc_discard<AnyPtr>(refcount_memcpy(
+        c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
+            c2tc_ptr_offset_by_owned<unsigned char>((out).offset_by((ptrdiff_t)(((unsigned long)16))),
+                                           c2tc_checked_offset<unsigned long, false>(name_len)),
+            (ptrdiff_t)(1))),
+        c2tc_ptr_to_any_default_owned<Ptr<unsigned int>>(Ptr<unsigned int>::from_stack_single(&_Const(tag))),
+        ((unsigned long)4)));
+  }
+  int __c2tc_return_8 = 0;
+  return __c2tc_return_8;
+}
+
+_Safe int kc_dirent_make_journal_key(kc_ino_t dir, Ptr<char> name, Ptr<char> out,
+                                     size_t out_len) {
+  if ((name).is_null() || (out).is_null() || out_len == 0) {
+    int __c2tc_return_9 = -22;
+    return __c2tc_return_9;
+  }
+  int n = ({
+    int __c2tc_result = ((int)0);
+    C2TC_EXPR_SCOPE {
+      Ptr<char> __c2tc_format_arg_0 = (out).clone();
+      unsigned long __c2tc_format_arg_1 = out_len;
+      unsigned long long __c2tc_format_arg_3 = (unsigned long long)dir;
+      Ptr<char> __c2tc_format_arg_4 = (name).clone();
+      StrongPtr<char> __c2tc_format_arg_4_root = __c2tc_format_arg_4.upgrade();
+      ByteSliceBorrow<char> __c2tc_format_arg_4_guard =
+          ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_4_root, 0, 0, 1);
+      __c2tc_result =
+          c2tc_native_snprintf(__c2tc_format_arg_0, __c2tc_format_arg_1, "%llu:%s",
+                               __c2tc_format_arg_3, __c2tc_format_arg_4_guard.read_data());
+    }
+    __c2tc_result;
+  });
+  if (n < 0 || (size_t)n >= out_len) {
+    int __c2tc_return_10 = -28;
+    return __c2tc_return_10;
+  }
+  int __c2tc_return_11 = 0;
+  return __c2tc_return_11;
+}
+
+_Safe static void dirent_write_xattr_tail_1(Ptr<unsigned char> record, size_t header,
+                                            size_t name_len) {
+  Value<unsigned int> tag = c2tc_value_new<unsigned int>(0x58415454u);
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
+          c2tc_ptr_offset_by_owned<unsigned char>(
+              (record).offset_by(c2tc_checked_offset<unsigned long, false>(header)),
+              c2tc_checked_offset<unsigned long, false>(name_len)),
+          (ptrdiff_t)(1u))),
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned int>>(Ptr<unsigned int>::from_stack_single(&_Const(tag))),
+      ((unsigned long)4)));
+}
+
+_Safe int kc_dirent_replay_boundary_case(void) {
+  const Value<FixedArray<char>> name = c2tc_value_new<FixedArray<char>>(
+      c2tc_fixed_array<char, 17>(&_Const(char[17]){"abcdefghijklmnop"}));
+  Value<FixedArray<unsigned char>> packet = c2tc_value_new<FixedArray<unsigned char>>(
+      c2tc_fixed_array<unsigned char, 36>(&_Const(unsigned char[36]){((unsigned char)0)}));
+  Value<struct kc_dirent_wire_header> hdr =
+      c2tc_value_new<struct kc_dirent_wire_header>(((struct kc_dirent_wire_header){
+          .ino = 99,
+          .name_len = 16,
+          .flags = 1u,
+      }));
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(Ptr<unsigned char>::from_stack_array(&_Const(packet))),
+      c2tc_ptr_to_any_owned<struct kc_dirent_wire_header>(
+          Ptr<struct kc_dirent_wire_header>::from_stack_single(&_Const(hdr)),
+          C2TC_BORROW_BYTE_REPR(
+              c2tc_byte_repr_ops<__c2tc_ByteRepr___c2tc_layout_kc_dirent_wire_header_3872>())),
+      ((unsigned long)16)));
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(
+          c2tc_ptr_offset_by_owned<unsigned char>(Ptr<unsigned char>::from_stack_array(&_Const(packet)),
+                                         (ptrdiff_t)(((unsigned long)16)))),
+      c2tc_ptr_to_any_default_owned<Ptr<char>>(Ptr<char>::from_stack_array(&_Const(name))), ((unsigned long)17)));
+  dirent_write_xattr_tail_1(Ptr<unsigned char>::from_stack_array(&_Const(packet)),
+                            ((unsigned long)16), 16u);
+  int __c2tc_return_12 = (int)C2TC_READ_VALUE_ELEM(packet, get((size_t)(0)));
+  return __c2tc_return_12;
+}
+
+#include <stdlib.h>
+
+_Safe static int normal_cases_2(void) {
+  Value<kc_dirent> entry = c2tc_value_new<kc_dirent>(kc_dirent::default_value());
+  if (kc_dirent_init(
+          c2tc_ptr_with_source_size<kc_dirent>(Ptr<kc_dirent>::from_stack_single(&_Const(entry)), 64),
+          55, c2tc_from_literal(&_Const "shadow"), 1u) != 0) {
+    int __c2tc_return_13 = 1;
+    return __c2tc_return_13;
+  }
+  if (C2TC_READ_VALUE_FIELD(entry, ino) != 55 || C2TC_READ_VALUE_FIELD(entry, flags) != 1u ||
+      refcount_strcmp(
+          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          c2tc_from_literal(&_Const "shadow")) != 0) {
+    int __c2tc_return_14 = 2;
+    return __c2tc_return_14;
+  }
+  if (kc_dirent_init(Ptr<kc_dirent>::null(), 55, c2tc_from_literal(&_Const "name"), 0) != -22 ||
+      kc_dirent_init(
+          c2tc_ptr_with_source_size<kc_dirent>(Ptr<kc_dirent>::from_stack_single(&_Const(entry)), 64),
+          55, Ptr<char>::null(), 0) != -22) {
+    int __c2tc_return_15 = 3;
+    return __c2tc_return_15;
+  }
+  Value<FixedArray<char>> long_name = c2tc_value_new<FixedArray<char>>(
+      c2tc_fixed_array<char, 49>(&_Const(char[49]){((char)0)}));
+  c2tc_discard<AnyPtr>(refcount_memset(
+      c2tc_ptr_to_any_default_owned<Ptr<char>>(Ptr<char>::from_stack_array(&_Const(long_name))), 'x', 48));
+  {
+    char __c2tc_rhs = ((char)('\0'));
+    size_t __c2tc_index = (size_t)(48);
+    RefMut<FixedArray<char>> __c2tc_guard = (long_name).deref()->borrow_mut();
+    {
+      char *_Borrow __c2tc_slot = __c2tc_guard.deref()->get_mut(__c2tc_index);
+      *__c2tc_slot = __c2tc_rhs;
+    }
+    c2tc_discard<RefMut<FixedArray<char>>>(__c2tc_guard);
+  }
+  if (kc_dirent_init(
+          c2tc_ptr_with_source_size<kc_dirent>(Ptr<kc_dirent>::from_stack_single(&_Const(entry)), 64),
+          55, Ptr<char>::from_stack_array(&_Const(long_name)), 0) != -63) {
+    int __c2tc_return_16 = 4;
+    return __c2tc_return_16;
+  }
+
+  Value<kc_dirent_view> view = c2tc_value_new<kc_dirent_view>(((kc_dirent_view){
+      .ino = C2TC_READ_VALUE_FIELD(entry, ino),
+      .flags = C2TC_READ_VALUE_FIELD(entry, flags),
+      .name =
+          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+  }));
+  size_t need = kc_dirent_wire_size(c2tc_ptr_with_source_size<kc_dirent_view>(
+      Ptr<kc_dirent_view>::from_stack_single(&_Const(view)), 24));
+  if (need != ((unsigned long)16) + 6 + ((unsigned long)4)) {
+    int __c2tc_return_17 = 5;
+    return __c2tc_return_17;
+  }
+  if (kc_dirent_wire_size(Ptr<kc_dirent_view>::null()) != 0) {
+    int __c2tc_return_18 = 6;
+    return __c2tc_return_18;
+  }
+  Value<FixedArray<unsigned char>> packet = c2tc_value_new<FixedArray<unsigned char>>(
+      c2tc_fixed_array<unsigned char, 128>(&_Const(unsigned char[128]){0}));
+  if (kc_dirent_pack(c2tc_ptr_with_source_size<kc_dirent_view>(
+                         Ptr<kc_dirent_view>::from_stack_single(&_Const(view)), 24),
+                     Ptr<unsigned char>::from_stack_array(&_Const(packet)),
+                     ((unsigned long)128)) != 0) {
+    int __c2tc_return_19 = 7;
+    return __c2tc_return_19;
+  }
+  Value<struct kc_dirent_wire_header> decoded =
+      c2tc_value_new<struct kc_dirent_wire_header>(((struct kc_dirent_wire_header){0}));
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any_owned<struct kc_dirent_wire_header>(
+          Ptr<struct kc_dirent_wire_header>::from_stack_single(&_Const(decoded)),
+          C2TC_BORROW_BYTE_REPR(
+              c2tc_byte_repr_ops<__c2tc_ByteRepr___c2tc_layout_kc_dirent_wire_header_3872>())),
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(Ptr<unsigned char>::from_stack_array(&_Const(packet))),
+      ((unsigned long)16)));
+  if (C2TC_READ_VALUE_FIELD(decoded, ino) != 55 ||
+      C2TC_READ_VALUE_FIELD(decoded, name_len) != 6 ||
+      C2TC_READ_VALUE_FIELD(decoded, flags) != 1u) {
+    int __c2tc_return_20 = 8;
+    return __c2tc_return_20;
+  }
+  if (refcount_memcmp(c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
+                              Ptr<unsigned char>::from_stack_array(&_Const(packet)),
+                              (ptrdiff_t)(((unsigned long)16)))),
+                          c2tc_ptr_to_any_default_owned<Ptr<char>>(c2tc_from_literal(&_Const "shadow")),
+                          7) != 0) {
+    int __c2tc_return_21 = 9;
+    return __c2tc_return_21;
+  }
+  Value<unsigned int> tag = c2tc_value_new<unsigned int>(0);
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned int>>(Ptr<unsigned int>::from_stack_single(&_Const(tag))),
+      c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
+          c2tc_ptr_offset_by_owned<unsigned char>(Ptr<unsigned char>::from_stack_array(&_Const(packet)),
+                                         (ptrdiff_t)(((unsigned long)16))),
+          (ptrdiff_t)(7))),
+      ((unsigned long)4)));
+  if (c2tc_value_read<unsigned int>(&_Const(tag)) != 0x58415454u) {
+    int __c2tc_return_22 = 10;
+    return __c2tc_return_22;
+  }
+  if (kc_dirent_pack(c2tc_ptr_with_source_size<kc_dirent_view>(
+                         Ptr<kc_dirent_view>::from_stack_single(&_Const(view)), 24),
+                     Ptr<unsigned char>::from_stack_array(&_Const(packet)), need - 1) != -28 ||
+      kc_dirent_pack(Ptr<kc_dirent_view>::null(),
+                     Ptr<unsigned char>::from_stack_array(&_Const(packet)),
+                     ((unsigned long)128)) != -22 ||
+      kc_dirent_pack(c2tc_ptr_with_source_size<kc_dirent_view>(
+                         Ptr<kc_dirent_view>::from_stack_single(&_Const(view)), 24),
+                     Ptr<unsigned char>::null(), ((unsigned long)128)) != -22) {
+    int __c2tc_return_23 = 11;
+    return __c2tc_return_23;
+  }
+
+  Value<FixedArray<char>> key = c2tc_value_new<FixedArray<char>>(
+      c2tc_fixed_array<char, 64>(&_Const(char[64]){((char)0)}));
+  if (kc_dirent_make_journal_key(
+          55,
+          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          Ptr<char>::from_stack_array(&_Const(key)), ((unsigned long)64)) != 0 ||
+      refcount_strcmp(Ptr<char>::from_stack_array(&_Const(key)),
+                          c2tc_from_literal(&_Const "55:shadow")) != 0) {
+    int __c2tc_return_24 = 12;
+    return __c2tc_return_24;
+  }
+  Value<FixedArray<char>> short_key =
+      c2tc_value_new<FixedArray<char>>(c2tc_fixed_array<char, 4>(&_Const(char[4]){((char)0)}));
+  if (kc_dirent_make_journal_key(
+          55,
+          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          Ptr<char>::from_stack_array(&_Const(short_key)), ((unsigned long)4)) != -28 ||
+      refcount_strcmp(Ptr<char>::from_stack_array(&_Const(short_key)),
+                          c2tc_from_literal(&_Const "55:")) != 0) {
+    int __c2tc_return_25 = 13;
+    return __c2tc_return_25;
+  }
+  if (kc_dirent_make_journal_key(
+          55,
+          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          Ptr<char>::from_stack_array(&_Const(key)), 0) != -22) {
+    int __c2tc_return_26 = 14;
+    return __c2tc_return_26;
+  }
+  refcount_puts(c2tc_from_literal(&_Const "dirent normal cases passed"));
+  int __c2tc_return_27 = 0;
+  return __c2tc_return_27;
+}
+
+static _Safe int __c2tc_main(int, Ptr<Ptr<char>>);
+_Unsafe int main(int argc, char **argv) {
+  C2TCArgv __c2tc_args = C2TCArgv::from_native(argv);
+  int __c2tc_status = __c2tc_main(argc, __c2tc_args.as_ptr());
+  return __c2tc_status;
+}
+static _Safe int __c2tc_main(int argc, Ptr<Ptr<char>> argv) {
+  (void)(void)0;
+  if (argc > 1) {
+    int __c2tc_return_28 = kc_dirent_replay_boundary_case();
+    return __c2tc_return_28;
+  }
+  int __c2tc_return_29 = normal_cases_2();
+  return __c2tc_return_29;
+}

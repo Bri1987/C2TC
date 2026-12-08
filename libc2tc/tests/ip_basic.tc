@@ -1,0 +1,86 @@
+#include "ip_basic.th"
+#include <string.h>
+
+_Static_assert(__builtin_types_compatible_p(InAddr, struct in_addr), "InAddr uses the native C type");
+
+_Safe int check_ipv4(void) {
+    _Unsafe {
+
+    __typeof(c2tc_inaddr_repr) v4_repr = c2tc_inaddr_repr;
+    unsigned char bytes[4] = {1, 2, 3, 4};
+    InAddr value = c2tc_byte_repr_from<InAddr>(&_Const v4_repr, Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes)));
+    unsigned char encoded[4] = {0};
+    c2tc_byte_repr_to<InAddr>(&_Const v4_repr, &_Const value, SliceMut<unsigned char>::new(&_Mut encoded[0], sizeof(encoded)));
+    {
+        if (memcmp(bytes, encoded, 4) != 0) return 1;
+    }
+    InAddr copy = value;
+    Value<InAddr> owner = Value<InAddr>::new(
+        RefCell<InAddr>::new(value));
+    Ptr<InAddr> ptr = Ptr<InAddr>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> raw =
+        c2tc_reinterpret_cast_with_source<InAddr, unsigned char>(
+            &_Const ptr, &_Const v4_repr);
+    if (raw.length() != 4 || raw.read() != 1) return 2;
+    raw.write(9);
+    {
+        RefImmut<InAddr> guard = owner.deref()->borrow_immut();
+        unsigned char changed[4] = {0};
+        c2tc_byte_repr_to<InAddr>(&_Const v4_repr, guard.deref(), SliceMut<unsigned char>::new(&_Mut changed[0], sizeof(changed)));
+        if (changed[0] != 9) return 3;
+    }
+    unsigned char original[4] = {0};
+    c2tc_byte_repr_to<InAddr>(&_Const v4_repr, &_Const copy, SliceMut<unsigned char>::new(&_Mut original[0], sizeof(original)));
+    if (original[0] != 1) return 4;
+    return 0;
+
+    }
+}
+
+_Safe int check_ipv6(void) {
+    _Unsafe {
+
+    __typeof(c2tc_in6addr_repr) repr = c2tc_in6addr_repr;
+    unsigned char bytes[16]; for (size_t i = 0; i < 16; ++i) bytes[i] = (unsigned char)i;
+    In6Addr value = c2tc_byte_repr_from<In6Addr>(&_Const repr, Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes)));
+    In6Addr copy = value.clone();
+    Value<In6Addr> owner = Value<In6Addr>::new(RefCell<In6Addr>::new(value));
+    Value<In6Addr> copied = Value<In6Addr>::new(RefCell<In6Addr>::new(copy));
+    Ptr<In6Addr> whole = Ptr<In6Addr>::from_stack_single(&_Const owner);
+    Ptr<In6Addr> clone = Ptr<In6Addr>::from_stack_single(&_Const copied);
+    if (ip_check_other(whole.clone()) != 0) return 5;
+    Ptr<unsigned char> original = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const whole, &_Const c2tc_in6addr_repr);
+    Ptr<unsigned char> copy_bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const clone, &_Const c2tc_in6addr_repr);
+    original.write_at(15, 99);
+    if (copy_bytes.read_at(15) != 15 || original.read_at(15) != 99 || original.length() != 16) return 6;
+    unsigned char encoded[16] = {0};
+    {
+        RefImmut<In6Addr> held = copied.deref()->borrow_immut();
+        c2tc_byte_repr_to<In6Addr>(&_Const repr, held.deref(), SliceMut<unsigned char>::new(&_Mut encoded[0], sizeof(encoded)));
+    }
+    if (memcmp(bytes, encoded, 16) != 0) return 7;
+    // 字段投影与整记录重解释视图共享同一根，写回能由另一分支观察。
+    Ptr<unsigned char> field = c2tc_array_field_ptr<In6Addr, unsigned char>(&_Const whole, In6Addr::record(), 0);
+    if (field.read_at(15) != 99) return 8;
+    field.write_at(0, 77); if (original.read() != 77) return 9;
+    Vec<unsigned char> prefix = Vec<unsigned char>::new(); prefix.push(7);
+    In6Addr short_value = { .s6_addr_bytes = FixedArray<unsigned char>::from_vec(prefix) };
+    memset(encoded, 0xa5, sizeof(encoded));
+    c2tc_byte_repr_to<In6Addr>(&_Const repr, &_Const short_value,
+        SliceMut<unsigned char>::new(&_Mut encoded[0], sizeof(encoded)));
+    if (encoded[0] != 7) return 12;
+    for (size_t i = 1; i < sizeof(encoded); ++i) if (encoded[i] != 0xa5) return 13;
+    return 0;
+
+    }
+}
+
+_Safe int main(void) {
+    InAddr empty = (InAddr){0};
+    if (empty.s_addr != 0) return 10;
+    In6Addr empty6 = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) };
+    if (empty6.s6_addr_bytes.length() != 16 || *empty6.s6_addr_bytes.get(0) != 0) return 11;
+    int result = check_ipv4();
+    if (result != 0) return result;
+    result = check_ipv6(); return result;
+}

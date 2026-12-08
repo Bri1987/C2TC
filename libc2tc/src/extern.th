@@ -1,0 +1,173 @@
+#ifndef C2TC_EXTERN_H
+#define C2TC_EXTERN_H
+
+#include "rc.th"
+#include "void.th"
+#include <string.h>
+
+// 原生缓冲区借用 owner 的寿命与访问锁，字节范围属于缓冲区自身。
+// 调用者保证 data 在 owner 存活期间有效；同一缓冲区统一使用同一个 owner 和起始地址。
+_Unsafe Ptr<unsigned char> c2tc_native_span<S>(const Ptr<S> *_Borrow owner,
+    struct C2TCNativeSpan span) {
+    if (span.data == nullptr) c2tc_fail("The native buffer has a null data pointer.");
+    return c2tc_nested_buffer<S, unsigned char, true>(owner, FieldArray, span, false);
+}
+
+// 只在原生视图还存活时调用。结果为空用 -1 表示，其余结果必须落在
+// 本次传入的范围内（允许尾后一位），并位于目标元素的边界。
+static inline _Safe ptrdiff_t c2tc_boundary_offset(const void *result,
+    const void *begin, size_t bytes, size_t width) {
+    if (result == nullptr) return -1;
+    uintptr_t first = __builtin_bit_cast(uintptr_t, begin);
+    uintptr_t address = __builtin_bit_cast(uintptr_t, result);
+    if (begin == nullptr || width == 0 || address < first || address - first > bytes ||
+        (address - first) % width != 0 || (address - first) / width > PTRDIFF_MAX)
+        c2tc_fail("The native call returned a pointer outside the source object.");
+    return (ptrdiff_t)((address - first) / width);
+}
+
+// 将已有受检值放入本次原生视图，依据源坐标，不使用模型地址或缓存地址。
+static inline _Safe ptrdiff_t c2tc_boundary_input_offset(
+    struct C2TCPointerPosition value, struct C2TCPointerPosition begin,
+    size_t bytes, size_t width) {
+    if (value.root == 0) return -1;
+    if (value.root != begin.root || value.region != begin.region || width == 0 ||
+        value.offset < begin.offset || value.offset - begin.offset > bytes ||
+        (value.offset - begin.offset) % width != 0 ||
+        (value.offset - begin.offset) / width > PTRDIFF_MAX)
+        c2tc_fail("The pointer passed to the native call is outside its source object.");
+    return (ptrdiff_t)((value.offset - begin.offset) / width);
+}
+
+// 在建立其他输入借用之前检查原槽值本身的寿命与范围，随后只保存坐标。
+_Safe struct C2TCPointerPosition c2tc_boundary_input<T>(const Ptr<T> *_Borrow pointer) {
+    if (pointer->is_null()) return (struct C2TCPointerPosition){0};
+    if (!pointer->is_alive()) c2tc_fail("Cannot pass a pointer to an object whose lifetime has ended.");
+    struct C2TCPointerPosition value = pointer->position();
+    struct C2TCPointerRange range = pointer->view_range();
+    c2tc_boundary_input_offset(value, range.begin, range.length, 1);
+    return value;
+}
+
+// ABI 按原槽位合并输出参数；值视图沿原来源查询，不使用缓存地址。
+_Safe size_t c2tc_pointer_slot_address<T>(const Ptr<Ptr<T>> *_Borrow pointer) {
+    return c2tc_ptr_storage_address<Ptr<T>>(pointer);
+}
+
+// One native call may receive several aliases into the same allocation.
+// Register all access modes before acquiring a single lease for each root.
+_Owned struct C2TCBoundaryLease {
+_Public:
+    // 保持字段顺序，析构时先释放 native，再释放根。
+    C2TCSliceStrong root;
+    _Bool writable;
+    C2TCNativeBorrow native;
+    ~C2TCBoundaryLease(C2TCBoundaryLease this) {}
+};
+_Owned struct C2TCBoundaryBorrows {
+_Private:
+    Vec<C2TCBoundaryLease> leases;
+    _Bool started;
+_Public:
+    ~C2TCBoundaryBorrows(C2TCBoundaryBorrows this) {}
+    _Safe C2TCBoundaryBorrows new(void) {
+        C2TCBoundaryBorrows group = { .leases = Vec<C2TCBoundaryLease>::new(), .started = false };
+        return group;
+    }
+    _Safe void require(This *_Borrow this, C2TCSliceStrong root, _Bool writable) {
+        if (this->started) c2tc_fail("native boundary borrow group is already active");
+        void *identity = root.identity();
+        for (size_t i = 0; i < this->leases.length(); ++i) {
+            C2TCBoundaryLease *_Borrow lease = this->leases.get_mut(i);
+            if (lease->root.identity() == identity) {
+                lease->writable |= writable;
+                return;
+            }
+        }
+        C2TCBoundaryLease lease = { .root = root, .writable = writable,
+            .native = C2TCNativeBorrow::empty() };
+        this->leases.push(lease);
+    }
+    _Safe void begin(This *_Borrow this) {
+        if (this->started) c2tc_fail("native boundary borrow group is already active");
+        for (size_t i = 0; i < this->leases.length(); ++i) {
+            C2TCBoundaryLease *_Borrow lease = this->leases.get_mut(i);
+            _Unsafe C2TCNativeBorrow native = lease->root.native_borrow(lease->writable);
+            safe_swap<C2TCNativeBorrow>(&_Mut lease->native, &_Mut native);
+        }
+        this->started = true;
+    }
+    _Safe void require_started(const This *_Borrow this) {
+        if (!this->started) c2tc_fail("native boundary borrow group has not begun");
+    }
+    _Safe const C2TCNativeBorrow *_Borrow loan(const This *_Borrow this, void *identity, _Bool writable) {
+        for (size_t i = 0; i < this->leases.length(); ++i) {
+            const C2TCBoundaryLease *_Borrow lease = this->leases.get(i);
+            if (lease->root.identity() != identity) continue;
+            if (!lease->native.can_access(writable)) c2tc_fail("native boundary borrow is not available");
+            return &_Const lease->native;
+        }
+        c2tc_fail("missing native boundary root");
+    }
+};
+_Safe void c2tc_boundary_require<T>(C2TCBoundaryBorrows *_Borrow group,
+    const Ptr<T> *_Borrow pointer, _Bool writable) {
+    if (pointer->is_null() || pointer->uses_cached_view()) return;
+    C2TCSliceStrong root = pointer->lock_source_root();
+    group->require(root, writable);
+}
+_Owned struct C2TCBoundaryArgument<T> {
+_Private:
+    // 同根参数共享组内的原生借用，参数守卫随组的寿命结束。
+    const C2TCBoundaryBorrows *_Borrow group;
+    StrongPtr<T> root;
+    C2TCNativeBorrow native;
+    T *data;
+_Public:
+    ~C2TCBoundaryArgument(C2TCBoundaryArgument<T> this) {}
+    _Safe C2TCBoundaryArgument<T> new(const C2TCBoundaryBorrows *_Borrow group,
+        const Ptr<T> *_Borrow pointer, _Bool writable) {
+        group->require_started();
+        StrongPtr<T> root = pointer->upgrade();
+        const C2TCNativeBorrow *_Borrow _Nullable loan = pointer->uses_cached_view()
+            ? nullptr : group->loan(root.native_root_identity(), writable);
+        C2TCNativeBorrow native = C2TCNativeBorrow::empty();
+        T *data = nullptr;
+        // 缓存视图拥有自己的借用。其他投影共用已校验的原生根借用。
+        _Unsafe {
+            if (loan == nullptr) {
+                native = root.native_borrow(writable);
+                data = (T *)native.address();
+            } else {
+                struct StrongPtrStorage state = root.storage();
+                void *original = loan->address();
+                if (writable)
+                    data = (T *)PtrKind<T>::locate_mut_in_borrow(state, (void *_Borrow)original);
+                else
+                    data = (T *)(void *)PtrKind<T>::locate_in_borrow(state, (const void *_Borrow)original);
+            }
+        }
+        C2TCBoundaryArgument<T> argument = { .group = group, .root = root, .native = native, .data = data };
+        return argument;
+    }
+    // 原生调用可在守卫有效期间使用该地址。
+    _Unsafe T *address(const This *_Borrow this) { return this->data; }
+};
+
+// The native caller guarantees a live NUL-terminated buffer for this call.
+_Unsafe Ptr<T> c2tc_copy_native_c_str<T>(const T *raw) {
+    _Safe {
+        _Static_assert(C2TC_IS_CCHAR(T), "native c string requires a character type");
+        if (raw == nullptr) c2tc_fail("null external c string");
+    }
+    size_t count = strlen((const char *)raw) + 1;
+    Slice<T> source = Slice<T>::new((const T *_Borrow)raw, count);
+    _Safe {
+        Vec<T> values = c2tc_vec_with_capacity<T>(count);
+        for (size_t i = 0; i < count; ++i) values.push(*source.get(i));
+        Ptr<T> result = Ptr<T>::alloc_array(FixedArray<T>::from_vec(values));
+        return result;
+    }
+}
+
+#endif

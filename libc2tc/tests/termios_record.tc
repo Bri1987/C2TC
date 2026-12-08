@@ -1,0 +1,88 @@
+#include "termios_basic.th"
+#include <string.h>
+
+_Safe int termios_basic(void);
+_Safe int termios_bad_index(void);
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 2) return termios_bad_index();
+    if (argc == 3) {
+        Termios value = Termios::from_libc(&_Const (struct termios){0});
+        Vec<unsigned char> values = Vec<unsigned char>::new();
+        for (size_t i = 0; i <= NCCS; ++i) values.push(1);
+        FixedArray<unsigned char> oversized = FixedArray<unsigned char>::from_vec(values);
+        safe_swap<FixedArray<unsigned char>>(&_Mut value.c_cc, &_Mut oversized);
+        {
+            unsigned char bytes[sizeof(struct termios)] = {0};
+            __typeof(c2tc_termios_byte_repr()) repr = c2tc_termios_byte_repr();
+            c2tc_byte_repr_to<Termios>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+        }
+        return 1;
+    }
+    if (argc == 4) {
+        Ptr<Termios> root = Ptr<Termios>::alloc(Termios::from_libc(&_Const (struct termios){0}));
+        size_t offset = offsetof(struct termios, c_cc);
+        Ptr<unsigned char> cc = c2tc_array_field_ptr<Termios, unsigned char>(&_Const root, Termios::record(), offset);
+        root.delete(); unsigned char byte = cc.read(); return byte;
+    }
+    int result = termios_basic(); if (result) return result;
+    {
+        struct termios native = { .c_iflag = UINT32_MAX, .c_oflag = 23, .c_cflag = 31, .c_lflag = 41, .c_line = 7, .c_ispeed = 9600, .c_ospeed = 19200 };
+        for (size_t i = 0; i < NCCS; ++i) native.c_cc[i] = (unsigned char)(i + 1);
+        Termios value = Termios::from_libc(&_Const native);
+        if (value.c_iflag != UINT32_MAX || value.c_oflag != 23 || value.c_cflag != 31 || value.c_lflag != 41 || value.c_line != 7 || value.c_ispeed != 9600 || value.c_ospeed != 19200) return 10;
+        struct termios returned = value.to_libc();
+        for (size_t i = 0; i < NCCS; ++i) if (returned.c_cc[i] != native.c_cc[i]) return 11;
+        unsigned char bytes[sizeof(struct termios)]; memcpy(bytes, &native, sizeof(native));
+        __typeof(c2tc_termios_byte_repr()) repr = c2tc_termios_byte_repr();
+        Termios decoded = c2tc_byte_repr_from<Termios>(&_Const repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+        unsigned char output[sizeof(struct termios)] = {0};
+        c2tc_byte_repr_to<Termios>(&_Const repr, &_Const decoded, SliceMut<unsigned char>::new((unsigned char *_Borrow)&output[0], sizeof(output)));
+        struct termios encoded; memcpy(&encoded, output, sizeof(encoded));
+        if (repr.byte_size != sizeof(native) || encoded.c_iflag != UINT32_MAX || encoded.c_oflag != native.c_oflag || encoded.c_cflag != native.c_cflag || encoded.c_lflag != native.c_lflag || encoded.c_line != native.c_line || encoded.c_ispeed != native.c_ispeed || encoded.c_ospeed != native.c_ospeed) return 12;
+        for (size_t i = 0; i < NCCS; ++i) if (encoded.c_cc[i] != native.c_cc[i]) return 13;
+        Value<Termios> owner = Value<Termios>::new(RefCell<Termios>::new(decoded));
+        Ptr<Termios> root = Ptr<Termios>::from_stack_single(&_Const owner);
+        Ptr<unsigned char> cc = c2tc_array_field_ptr<Termios, unsigned char>(&_Const root, Termios::record(), offsetof(struct termios, c_cc));
+        cc.write_at(31, 77); Termios copy = root.read();
+        if (cc.length() != 32 || *copy.c_cc.get(31) != 77 || *value.c_cc.get(31) != 32) return 14;
+
+        Vec<unsigned char> one = Vec<unsigned char>::new(); one.push(9);
+        FixedArray<unsigned char> shorter = FixedArray<unsigned char>::from_vec(one);
+        safe_swap<FixedArray<unsigned char>>(&_Mut value.c_cc, &_Mut shorter);
+        struct termios padded = value.to_libc();
+        if (padded.c_cc[0] != 9) return 15;
+        for (size_t i = 1; i < NCCS; ++i) if (padded.c_cc[i] != 0) return 16;
+        // 原派生只编码实际元素；与 to_libc 的补零规则分开检查。
+        memset(output, 0xa5, sizeof(output));
+        c2tc_byte_repr_to<Termios>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&output[0], sizeof(output)));
+        if (output[offsetof(struct termios, c_cc)] != 9) return 20;
+        for (size_t i = 1; i < NCCS; ++i)
+            if (output[offsetof(struct termios, c_cc) + i] != 0xa5) return 21;
+        FixedArray<unsigned char> empty = FixedArray<unsigned char>::from_vec(Vec<unsigned char>::new());
+        safe_swap<FixedArray<unsigned char>>(&_Mut value.c_cc, &_Mut empty);
+        memset(output, 0xa5, sizeof(output));
+        c2tc_byte_repr_to<Termios>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&output[0], sizeof(output)));
+        for (size_t i = 0; i < NCCS; ++i)
+            if (output[offsetof(struct termios, c_cc) + i] != 0xa5) return 22;
+        Vec<unsigned char> many = Vec<unsigned char>::new();
+        for (size_t i = 0; i < 34; ++i) many.push((unsigned char)(i + 2));
+        FixedArray<unsigned char> longer = FixedArray<unsigned char>::from_vec(many);
+        safe_swap<FixedArray<unsigned char>>(&_Mut value.c_cc, &_Mut longer);
+        struct termios truncated = value.to_libc(); if (truncated.c_cc[31] != 33) return 17;
+
+        struct winsize window = { .ws_row = UINT16_MAX, .ws_col = 80, .ws_xpixel = 640, .ws_ypixel = 480 };
+        unsigned char window_bytes[sizeof(struct winsize)]; memcpy(window_bytes, &window, sizeof(window));
+        __typeof(c2tc_winsize_byte_repr()) winsize_repr = c2tc_winsize_byte_repr();
+        Winsize size = c2tc_byte_repr_from<Winsize>(&_Const winsize_repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&window_bytes[0], sizeof(window_bytes)));
+        if (size.ws_row != UINT16_MAX || size.ws_col != 80 || size.ws_xpixel != 640 || size.ws_ypixel != 480) return 18;
+        size.ws_col = 120;
+        c2tc_byte_repr_to<Winsize>(&_Const winsize_repr, &_Const size, SliceMut<unsigned char>::new((unsigned char *_Borrow)&window_bytes[0], sizeof(window_bytes)));
+        struct winsize changed; memcpy(&changed, window_bytes, sizeof(changed));
+        if (changed.ws_row != UINT16_MAX || changed.ws_col != 120 || changed.ws_xpixel != 640 || changed.ws_ypixel != 480) return 19;
+    }
+    return 0;
+
+    }
+}

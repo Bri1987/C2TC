@@ -1,0 +1,5 @@
+#include "common/bindings.th"
+#include <signal.h>
+
+// 原生 sigaction 声明继续为 refcount 提供参数访问元数据，不增加包装函数。
+C2TC_RULE(f1, sigaction)

@@ -1,0 +1,40 @@
+#include "netdb_basic.th"
+
+_Safe int netdb_basic(void) {
+    Addrinfo child = {.ai_flags = 0, .ai_family = 0, .ai_socktype = 0, .ai_protocol = 0, .ai_addrlen = 0,
+        .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(), .ai_next = Ptr<Addrinfo>::null()};
+    {
+        int *_Borrow family = &_Mut child.ai_family;
+        *family = 23;
+    }
+    Value<Addrinfo> child_owner = Value<Addrinfo>::new(RefCell<Addrinfo>::new(child));
+    Ptr<Addrinfo> child_ptr =
+        Ptr<Addrinfo>::from_stack_single(&_Const child_owner);
+
+    Addrinfo info = {.ai_flags = 0, .ai_family = 0, .ai_socktype = 0, .ai_protocol = 0, .ai_addrlen = 0,
+        .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(), .ai_next = Ptr<Addrinfo>::null()};
+    if (info.ai_addrlen != 0)
+        return 1;
+    {
+        int *_Borrow flags = &_Mut info.ai_flags;
+        *flags = 17;
+        Ptr<Addrinfo> *_Borrow next = &_Mut info.ai_next;
+        safe_swap<Ptr<Addrinfo>>(next, &_Mut child_ptr);
+    }
+    if (c2tc_test_netdb_other(&_Const info) != 0) return 2;
+
+    Addrinfo copy = info.clone();
+    {
+        int *_Borrow flags = &_Mut copy.ai_flags;
+        *flags = 99;
+    }
+    if (info.ai_flags != 17 ||
+        copy.ai_flags != 99)
+        return 3;
+    const Ptr<Addrinfo> *_Borrow next = &_Const copy.ai_next;
+    if (next->is_null()) return 4;
+    Addrinfo resolved = next->read();
+    if (resolved.ai_family != 23)
+        return 5;
+    return 0;
+}

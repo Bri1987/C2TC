@@ -1,0 +1,27 @@
+#include "stdio/shim.th"
+#include "common/native.th"
+#include <errno.h>
+#include <stdio.h>
+
+// fprintf 函数值：唯一一次原生变参转发。
+__attribute__((format(printf, 2, 3)))
+_Safe int c2tc_native_fprintf(Ptr<CFile> stream, const char *_Borrow fmt, ...) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int result = 0;
+    _Unsafe {
+        va_list ap;
+        va_start(ap, fmt);
+        result = vfprintf(raw, (const char *)fmt, ap);
+        va_end(ap);
+        if (result < 0) c2tc_rule_capture_errno();
+    }
+    return result;
+}
+_Safe FILE *c2tc_stdio_file(Ptr<CFile> stream) {
+    StrongPtr<CFile> guard_root = stream.upgrade();
+    BorrowRef<CFile> guard = guard_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(guard.deref());
+    return raw;
+}

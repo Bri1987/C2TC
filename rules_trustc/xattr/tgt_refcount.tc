@@ -1,0 +1,27 @@
+#include "xattr.th"
+#include "common/native.th"
+
+// fd 保持原生 int，名称和缓冲转换仍受检。
+_Safe int refcount_fsetxattr(int a0, Ptr<char> a1, AnyPtr a2, size_t a3, int a4) {
+    Vec<unsigned char> name = c2tc_rule_c_string(a1);
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous, result = 0;
+    if (a3 == 0) {
+        // 零长度不读取值缓冲；fd、名称和flags仍交原生调用判断。
+        _Unsafe {
+            const unsigned char *key = (const unsigned char *)name.get(0);
+            errno = previous; result = fsetxattr(a0, (const char *)key, NULL, 0, a4); failure = errno;
+        }
+    } else {
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a2);
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, a3, false, 0);
+        _Unsafe {
+            const unsigned char *key = (const unsigned char *)name.get(0);
+            const unsigned char *data = (const unsigned char *)guard.read_data();
+            errno = previous; result = fsetxattr(a0, (const char *)key, (const void *)data, a3, a4); failure = errno;
+        }
+    }
+    error.write(failure);
+    return result;
+}

@@ -1,0 +1,211 @@
+#include "heap_owner.th"
+#include <stdint.h>
+
+// TrustC 扩展：索引只保存分配身份和 Vec 槽位，实际拥有者仍由 Vec 移动、析构。
+struct C2TCHeapOwnerIndex { uintptr_t control; size_t owner; };
+struct C2TCHeapOwnerLocation { size_t slot; size_t owner; };
+_Owned struct C2TCHeapOwnerPool<T> {
+_Public:
+    Vec<C2TCHeapOwner<T>> owners;
+    Vec<struct C2TCHeapOwnerIndex> index;
+    ~C2TCHeapOwnerPool(C2TCHeapOwnerPool<T> this) {}
+};
+_Safe C2TCHeapOwnerPool<T> C2TCHeapOwnerPool<T>::new(void) {
+    C2TCHeapOwnerPool<T> pool = { .owners = Vec<C2TCHeapOwner<T>>::new(),
+        .index = Vec<struct C2TCHeapOwnerIndex>::new() }; return pool;
+}
+
+// 对控制块地址做混合，索引容量始终为 2 的幂。
+_Safe static size_t c2tc_c_owner_hash(uintptr_t control) {
+    uintptr_t value = control >> 3;
+    value ^= value >> 16;
+    value *= (uintptr_t)0x9e3779b9U;
+    value ^= value >> 16;
+    return (size_t)value;
+}
+_Safe static size_t c2tc_c_owner_slot(
+    const Vec<struct C2TCHeapOwnerIndex> *_Borrow index, uintptr_t control) {
+    size_t mask = index->length() - 1;
+    size_t slot = c2tc_c_owner_hash(control) & mask;
+    for (;;) {
+        uintptr_t candidate = index->get(slot)->control;
+        if (candidate == 0 || candidate == control) return slot;
+        slot = (slot + 1) & mask;
+    }
+}
+
+_Safe static struct C2TCHeapOwnerLocation c2tc_c_owner_find<T>(
+    const C2TCHeapOwnerPool<T> *_Borrow pool, uintptr_t control) {
+    if (pool->index.length() != 0) {
+        size_t slot = c2tc_c_owner_slot(&_Const pool->index, control);
+        const struct C2TCHeapOwnerIndex *_Borrow entry = pool->index.get(slot);
+        size_t owner = entry->control == 0 ? SIZE_MAX : entry->owner;
+        return (struct C2TCHeapOwnerLocation){ .slot = slot, .owner = owner };
+    }
+    size_t count = pool->owners.length();
+    for (size_t i = 0; i < count; ++i) {
+        if (pool->owners.get(i)->control_id() == control)
+            return (struct C2TCHeapOwnerLocation){ .slot = SIZE_MAX, .owner = i };
+    }
+    return (struct C2TCHeapOwnerLocation){ .slot = SIZE_MAX, .owner = SIZE_MAX };
+}
+// 仅在登记越过容量阈值时调用，普通登记不进入扩容函数。
+_Safe static void c2tc_c_owner_grow<T>(C2TCHeapOwnerPool<T> *_Borrow pool) {
+    size_t capacity = pool->index.length();
+    if (capacity > SIZE_MAX / 2) c2tc_fail("out of memory");
+    capacity = capacity == 0 ? 32 : capacity * 2;
+    if (capacity > SIZE_MAX / sizeof(struct C2TCHeapOwnerIndex)) c2tc_fail("out of memory");
+    Vec<struct C2TCHeapOwnerIndex> next = c2tc_vec_with_capacity<struct C2TCHeapOwnerIndex>(capacity);
+    for (size_t i = 0; i < capacity; ++i) {
+        struct C2TCHeapOwnerIndex empty = { .control = 0, .owner = 0 }; next.push(empty);
+    }
+    for (size_t i = 0; i < pool->owners.length(); ++i) {
+        uintptr_t control = pool->owners.get(i)->control_id();
+        size_t slot = c2tc_c_owner_slot(&_Const next, control);
+        struct C2TCHeapOwnerIndex entry = { .control = control, .owner = i };
+        *next.get_mut(slot) = entry;
+    }
+    safe_swap<Vec<struct C2TCHeapOwnerIndex>>(&_Mut pool->index, &_Mut next);
+}
+// 后移填洞保持探测链连续，不留下墓碑；反复分配/释放不累积失效槽位。
+_Safe static void c2tc_c_owner_erase(Vec<struct C2TCHeapOwnerIndex> *_Borrow index, size_t hole) {
+    size_t mask = index->length() - 1;
+    for (size_t slot = (hole + 1) & mask;; slot = (slot + 1) & mask) {
+        struct C2TCHeapOwnerIndex entry = *index->get(slot);
+        if (entry.control == 0) break;
+        size_t home = c2tc_c_owner_hash(entry.control) & mask;
+        if (((hole - home) & mask) < ((slot - home) & mask)) {
+            *index->get_mut(hole) = entry; hole = slot;
+        }
+    }
+    struct C2TCHeapOwnerIndex empty = { .control = 0, .owner = 0 }; *index->get_mut(hole) = empty;
+}
+
+// 进程根按三种原生字符类型分别登记拥有者。
+// 静态槽仅是平台桥接，清理时接回 _Owned，成员 Vec 的语言析构逐个析构拥有者。
+_Owned struct C2TCHeapContext {
+_Public:
+    C2TCHeapOwnerPool<unsigned char> bytes;
+    C2TCHeapOwnerPool<signed char> chars;
+    C2TCHeapOwnerPool<char> native_chars;
+    ~C2TCHeapContext(C2TCHeapContext this) {}
+};
+// 单线程进程根。借用冲突包括分配回调在同一线程内重入登记表。
+static RefCell<C2TCHeapContext> *c2tc_c_heap_owners = nullptr;
+
+_Safe static Option<RefMut<C2TCHeapContext>> c2tc_c_heap_borrow(void) {
+    _Unsafe const RefCell<C2TCHeapContext> *_Borrow _Nullable context =
+        (const RefCell<C2TCHeapContext> *_Borrow _Nullable)c2tc_c_heap_owners;
+    if (context == nullptr) return Option<RefMut<C2TCHeapContext>>::None();
+    RefMut<C2TCHeapContext> guard = context->borrow_mut();
+    return Option<RefMut<C2TCHeapContext>>::Some(guard);
+}
+_Safe static C2TCHeapOwnerPool<T> *_Borrow c2tc_c_owner_pool<T>(C2TCHeapContext *_Borrow context) {
+    if constexpr (is_same<T, unsigned char>()) return &_Mut context->bytes;
+    else if constexpr (is_same<T, char>()) return &_Mut context->native_chars;
+    else return &_Mut context->chars;
+}
+
+_Safe static void c2tc_drop_c_heap_context(void) {
+    _Unsafe {
+        RefCell<C2TCHeapContext> *raw = c2tc_c_heap_owners;
+        if (raw == nullptr) return;
+        {
+            Option<RefMut<C2TCHeapContext>> access = raw->try_borrow_mut();
+            if (access.is_none()) c2tc_fail("C allocation owner cleanup during registry access");
+        }
+        // 先移除全局入口，再析构拥有者。
+        c2tc_c_heap_owners = nullptr;
+        RefCell<C2TCHeapContext> *_Owned boxed = __take_from_raw(raw);
+        _Safe {
+            RefCell<C2TCHeapContext> owners = *boxed;
+            safe_free((void *_Owned)boxed);
+        }
+    }
+}
+
+__attribute__((constructor(101))) _Safe static void c2tc_c_heap_setup(void) {
+    C2TCHeapContext owners = { .bytes = C2TCHeapOwnerPool<unsigned char>::new(),
+        .chars = C2TCHeapOwnerPool<signed char>::new(),
+        .native_chars = C2TCHeapOwnerPool<char>::new() };
+    RefCell<C2TCHeapContext> registry = RefCell<C2TCHeapContext>::new(owners);
+    RefCell<C2TCHeapContext> *_Owned boxed = safe_malloc(registry);
+    _Unsafe {
+        c2tc_c_heap_owners = __move_to_raw(boxed);
+        // 提前登记，让 main/普通构造器登记的清理先于分配根析构。
+        if (atexit(c2tc_drop_c_heap_context) != 0)
+            c2tc_fail("C allocation owner cleanup registration failed");
+    }
+}
+
+_Safe static void c2tc_keep_c_owner<T>(C2TCHeapOwner<T> owner) {
+    if (!owner.is_pending()) c2tc_fail("ub: invalid heap allocation owner");
+    uintptr_t control = owner.control_id();
+    Option<RefMut<C2TCHeapContext>> access = c2tc_c_heap_borrow();
+    if (access.is_none()) c2tc_fail("C allocation outside its owner context lifetime");
+    RefMut<C2TCHeapContext> guard = option_unwrap(access);
+    C2TCHeapOwnerPool<T> *_Borrow pool = c2tc_c_owner_pool<T>(guard.deref());
+    // 小池最多检查八项；超过后建立索引，后续不再线性扫描拥有者。
+    struct C2TCHeapOwnerLocation location = c2tc_c_owner_find<T>(&_Const *pool, control);
+    if (location.owner != SIZE_MAX) c2tc_fail("ub: duplicate heap allocation");
+    size_t count = pool->owners.length();
+    size_t capacity = pool->index.length();
+    if (count >= (capacity == 0 ? 8 : capacity / 2)) {
+        c2tc_c_owner_grow<T>(pool);
+        location.slot = c2tc_c_owner_slot(&_Const pool->index, control);
+    }
+    pool->owners.push(owner);
+    if (location.slot != SIZE_MAX) {
+        struct C2TCHeapOwnerIndex entry = { .control = control, .owner = count };
+        *pool->index.get_mut(location.slot) = entry;
+    }
+}
+
+_Safe static Value<FixedArray<T>> c2tc_take_c_owner<T>(uintptr_t control) {
+    Option<RefMut<C2TCHeapContext>> access = c2tc_c_heap_borrow();
+    if (access.is_none()) return Value<FixedArray<T>>::empty();
+    RefMut<C2TCHeapContext> guard = option_unwrap(access);
+    C2TCHeapOwnerPool<T> *_Borrow pool = c2tc_c_owner_pool<T>(guard.deref());
+    struct C2TCHeapOwnerLocation location = c2tc_c_owner_find<T>(&_Const *pool, control);
+    size_t i = location.owner;
+    if (i == SIZE_MAX) return Value<FixedArray<T>>::empty();
+    // 避免当前 Vec::remove 的重叠 memcpy；尾项移出后交换，恰好消费选中者。
+    C2TCHeapOwner<T> owner = pool->owners.pop();
+    if (i < pool->owners.length()) {
+        safe_swap<C2TCHeapOwner<T>>(pool->owners.get_mut(i), &_Mut owner);
+        if (location.slot != SIZE_MAX) {
+            uintptr_t moved = pool->owners.get(i)->control_id();
+            size_t moved_slot = c2tc_c_owner_slot(&_Const pool->index, moved);
+            pool->index.get_mut(moved_slot)->owner = i;
+        }
+    }
+    if (location.slot != SIZE_MAX) c2tc_c_owner_erase(&_Mut pool->index, location.slot);
+    Value<FixedArray<T>> storage = owner.take();
+    return storage;
+}
+
+// TrustC 类型桥接：跨编译单元导出具体签名，泛型访问仍共享上面的同一实现。
+_Safe void c2tc_keep_c_u8(C2TCHeapOwner<unsigned char> owner) {
+    c2tc_keep_c_owner<unsigned char>(owner);
+}
+_Safe void c2tc_keep_c_i8(C2TCHeapOwner<signed char> owner) {
+    c2tc_keep_c_owner<signed char>(owner);
+}
+_Safe void c2tc_keep_c_char(C2TCHeapOwner<char> owner) {
+    c2tc_keep_c_owner<char>(owner);
+}
+_Safe static _Bool c2tc_release_c_owner<T>(uintptr_t control) {
+    // c2tc_take_c_owner 已结束对登记表的借用，Rc 随 owner 析构。
+    Value<FixedArray<T>> owner = c2tc_take_c_owner<T>(control);
+    return !owner.is_empty();
+}
+
+// 调用者已校验基址及强引用计数。
+_Unsafe _Bool c2tc_release_c_allocation(uintptr_t control, C2TCFieldType type) {
+    _Safe {
+        if (type == c2tc_field_type_token<unsigned char>) return c2tc_release_c_owner<unsigned char>(control);
+        if (type == c2tc_field_type_token<signed char>) return c2tc_release_c_owner<signed char>(control);
+        if (type == c2tc_field_type_token<char>) return c2tc_release_c_owner<char>(control);
+        return false;
+    }
+}

@@ -1,0 +1,21 @@
+#include "netdb/shim.th"
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_ADDRINFO_FIELDS(F, C) \
+    F(C, Value, (int), ai_flags, offsetof(struct addrinfo, ai_flags), 0) \
+    F(C, Value, (int), ai_family, offsetof(struct addrinfo, ai_family), 0) \
+    F(C, Value, (int), ai_socktype, offsetof(struct addrinfo, ai_socktype), 0) \
+    F(C, Value, (int), ai_protocol, offsetof(struct addrinfo, ai_protocol), 0) \
+    F(C, Value, (socklen_t), ai_addrlen, offsetof(struct addrinfo, ai_addrlen), 0) \
+    F(C, Pointer, (Sockaddr), ai_addr, offsetof(struct addrinfo, ai_addr), 0) \
+    F(C, Pointer, (char), ai_canonname, offsetof(struct addrinfo, ai_canonname), 0) \
+    F(C, Pointer, (Addrinfo), ai_next, offsetof(struct addrinfo, ai_next), 0)
+
+// 对应 derive(Clone)；标量按值复制，指针克隆共享原指向对象。
+C2TC_DEFINE_NATIVE_CLONE(Addrinfo, C2TC_ADDRINFO_FIELDS)
+
+// 对应 Record 派生的源布局；头文件不重复生成原生方法表。
+C2TC_DEFINE_NATIVE_RECORD(Addrinfo, sizeof(struct addrinfo), C2TC_ADDRINFO_FIELDS)
+
+// 对应 derive(ByteRepr)；Ptr 的默认表示未实现，不能编码控制块或构造伪造指针。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Addrinfo, sizeof(struct addrinfo), c2tc_netdb, C2TC_ADDRINFO_FIELDS)

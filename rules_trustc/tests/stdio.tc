@@ -1,0 +1,194 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "stdio/stdio.th"
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<char> buffer(size_t size) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0; i < size; ++i) bytes.push(0);
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Unsafe static _Bool equals(const Ptr<char> *_Borrow actual, const char *expected) {
+    Vec<unsigned char> bytes = actual->to_c_u8_bytes();
+    if (bytes.length() != strlen(expected)) return 0;
+    for (size_t i = 0; i < bytes.length(); ++i) if (*bytes.get(i) != (unsigned char)expected[i]) return 0;
+    return 1;
+}
+_Unsafe static int check_stream(const char *name) {
+    Ptr<char> path = text(name), mode = text("w+be"), data = text("ab\ncd"), suffix = text("xy");
+    Ptr<CFile> stream = refcount_fopen(path.clone(), mode.clone());
+    if (stream.is_null()) return 1;
+    // whence 交给原生 lseek；参数错误不能变成 Nix 枚举转换的 panic。
+    errno = 0;
+    int native = open(name, O_RDONLY);
+    if (native < 0) return 21;
+    off_t invalid = lseek(native, 0, -19); int failure = errno;
+    close(native);
+    Ptr<int> mode_error = cpp2rust_errno();
+    if (invalid != -1 || refcount_fseek(stream.clone(), 0, -19) != -1 ||
+        mode_error.read() != failure || refcount_ferror(stream.clone())) return 22;
+    int fd = refcount_fileno(stream.clone()); if (!(fcntl(fd, F_GETFD) & FD_CLOEXEC)) return 2;
+    if (refcount_fwrite(data.to_any(), 1, 5, stream.clone()) != 5 || refcount_fputc(255, stream.clone()) != 255) return 3;
+    // 原生 fputs 成功返回非负（glibc 为 1），失败为 EOF。
+    if (refcount_fputs(suffix.clone(), stream.clone()) < 0 || refcount_ftell(stream.clone()) != 8) return 4;
+    if (c2tc_native_fprintf(stream.clone(), "%d", 17) != 2 || refcount_fflush(stream.clone()) != 0) return 5;
+    Ptr<CFile> alias = refcount_fdopen(dup(fd), mode.clone());
+    if (refcount_ftell(alias.clone()) != 10) return 6;
+    int alias_closed = refcount_fclose(alias);
+    if (alias_closed != 0) return 23;
+    if (refcount_fseek(stream.clone(), 0, SEEK_SET) != 0) return 7;
+    Ptr<char> output = buffer(16);
+    if (refcount_fread(output.to_any(), 1, 12, stream.clone()) != 10 || !refcount_feof(stream.clone()) || refcount_ferror(stream.clone())) return 8;
+    Ptr<char> high = output.offset_by(5); if ((unsigned char)high.read() != 255) return 9;
+    if (refcount_fseeko(stream.clone(), 0, SEEK_SET) != 0 || refcount_feof(stream.clone())) return 10;
+    Ptr<char> line = refcount_fgets(output.clone(), 16, stream.clone());
+    if (!line.eq(&_Const output) || !equals(&_Const output, "ab\n")) return 11;
+    Ptr<char> none = refcount_fgets(output.clone(), 1, stream.clone());
+    if (!none.eq(&_Const output) || output.read() != 0 || refcount_ftell(stream.clone()) != 3 || refcount_getc(stream.clone()) != 'c') return 12;
+    Ptr<char> zero = refcount_fgets(Ptr<char>::null(), 0, Ptr<CFile>::null()); if (!zero.is_null()) return 13;
+    AnyPtr null = c2tc_any_null();
+    if (refcount_fread(null.clone(), 0, 1, Ptr<CFile>::null()) != 0 || refcount_fwrite(null, 1, 0, Ptr<CFile>::null()) != 0) return 14;
+    if (refcount_fflush(Ptr<CFile>::null()) != 0) return 15;
+    Ptr<CFile> reopened = refcount_freopen(path.clone(), mode.clone(), stream.clone());
+    if (!reopened.eq(&_Const stream) || refcount_ftell(stream.clone()) != 0) return 16;
+    int closed = refcount_fclose(stream.clone());
+    if (closed != 0 || fcntl(fd, F_GETFD) != -1) return 17;
+    // freopen 失败仍先关闭旧 fd；不要再 fclose 这个失效的逻辑槽。
+    Ptr<CFile> fail_stream = refcount_fopen(path.clone(), mode.clone()); int previous = refcount_fileno(fail_stream.clone());
+    Ptr<char> missing = text("/dev/null/cpp2trustc-missing");
+    Ptr<CFile> failed = refcount_freopen(missing.clone(), mode.clone(), fail_stream.clone());
+    Ptr<int> error = cpp2rust_errno();
+    if (!failed.is_null() || fcntl(previous, F_GETFD) != -1 || error.read() != ENOTDIR) return 18;
+    fail_stream.delete(); missing.delete();
+    Ptr<char> readonly = text("r"); Ptr<CFile> reader = refcount_fopen(path.clone(), readonly.clone());
+    int printed = c2tc_native_fprintf(reader.clone(), "%d", 17);
+    int read_error = refcount_ferror(reader.clone());
+    if (printed >= 0 || !read_error || error.read() != EBADF) return 19;
+    int reader_closed = refcount_fclose(reader);
+    if (reader_closed != 0) return 24;
+    // 标准流只借用，不能以 fclose 消费 TLS 的栈对象。
+    Ptr<CFile> out = c_stdout();
+    Ptr<CFile> err = c_stderr();
+    Ptr<CFile> in = c_stdin();
+    int out_fd = refcount_fileno(out);
+    int err_fd = refcount_fileno(err);
+    int in_fd = refcount_fileno(in);
+    if (out_fd != 1 || err_fd != 2 || in_fd != 0) return 20;
+    path.delete(); mode.delete(); data.delete(); suffix.delete(); output.delete(); readonly.delete();
+    return 0;
+}
+_Safe static int check_user_buffer(void) {
+    Ptr<CFile> stream = refcount_tmpfile();
+    if (stream.is_null()) return 71;
+    Ptr<char> stream_buffer = buffer(256);
+    int configured = _Unsafe(refcount_setvbuf(stream.clone(), stream_buffer.clone(), _IOFBF, 256));
+    if (configured != 0) return 72;
+    Ptr<char> input = buffer(4);
+    input.write_at(0, 'A'); input.write_at(2, 'B'); input.write_at(3, '\n');
+    size_t written = refcount_fwrite(input.to_any(), 1, 4, stream.clone());
+    int seek = refcount_fseek(stream.clone(), 0, SEEK_SET);
+    if (written != 4 || seek != 0) return 73;
+    Ptr<char> output = buffer(8);
+    output.write_at(5, '!');
+    Ptr<char> line = refcount_fgets(output.clone(), 8, stream.clone());
+    if (!line.eq(&_Const output) || output.read_at(0) != 'A' || output.read_at(1) != 0 ||
+        output.read_at(2) != 'B' || output.read_at(3) != '\n' ||
+        output.read_at(4) != 0 || output.read_at(5) != '!') return 74;
+    int closed = refcount_fclose(stream);
+    if (closed != 0) return 75;
+    input.delete(); output.delete(); stream_buffer.delete();
+    return 0;
+}
+
+_Unsafe static int check_raw(const char *name) {
+    FILE *file = fopen(name, "w+"); if (file == NULL) return 40;
+    if (setvbuf(file, NULL, _IONBF, 0) != 0 || fwrite("ab\n", 1, 3, file) != 3) return 41;
+    if (fputc('c', file) != 'c' || fputs("d", file) < 0 || fprintf(file, "%d", 12) != 2) return 42;
+    if (fflush(file) != 0 || ftell(file) != 7 || fileno(file) < 0) return 43;
+    if (fseek(file, 0, SEEK_SET) != 0) return 44;
+    char out[16]; if (fread(out, 1, 10, file) != 7 || !feof(file) || ferror(file)) return 45;
+    if (fseeko(file, 0, SEEK_SET) != 0 || fgets(out, 16, file) != out || strcmp(out, "ab\n") || getc(file) != 'c') return 46;
+    if (freopen(name, "r", file) != file || fclose(file) != 0) return 47;
+    int fd = open(name, O_RDONLY); file = fdopen(fd, "r"); if (!file || fclose(file) != 0) return 48;
+    if (snprintf(out, 4, "%d:%s", 42, "ok") != 5 || strcmp(out, "42:") || printf("%s", "") != 0 || puts("") < 0) return 50;
+    return 0;
+}
+_Unsafe static int check_byte_path(void) {
+    char temporary[] = "/tmp/cpp2trustc-stdio-byte-XXXXXX";
+    int raw = mkstemp(temporary); if (raw < 0) return 61;
+    if (write(raw, "B", 1) != 1 || close(raw) != 0) return 62;
+    char name[128]; snprintf(name, sizeof(name), "%s.\377", temporary);
+    if (rename(temporary, name) != 0) return 63;
+    // 只读打开原生文件，不能另创经 UTF-8 改名的替代文件。
+    Ptr<char> path = text(name), mode = text("r");
+    Ptr<CFile> stream = refcount_fopen(path.clone(), mode.clone());
+    if (stream.is_null() || refcount_getc(stream.clone()) != 'B') return 64;
+    Ptr<CFile> reopened = refcount_freopen(path.clone(), mode.clone(), stream.clone());
+    if (!reopened.eq(&_Const stream) || refcount_getc(stream.clone()) != 'B') return 65;
+    int result = refcount_fclose(stream);
+    path.delete(); mode.delete(); unlink(name); return result;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 9) return check_user_buffer();
+    _Unsafe {
+        if (argc == 2) { int result = refcount_fileno(Ptr<CFile>::null()); return result; }
+        if (argc == 3) { CFile value = { .raw = NULL }; Ptr<CFile> stale = Ptr<CFile>::alloc(value); stale.delete(); int result = refcount_fileno(stale); return result; }
+        if (argc == 4) {
+            CFile value = { .raw = NULL }; Ptr<CFile> stream = Ptr<CFile>::alloc(value);
+            StrongPtr<CFile> guard_root = stream.upgrade();
+            BorrowMut<CFile> guard = guard_root.borrow_mut(); int result = refcount_fileno(stream); return result;
+        }
+        if (argc == 5) {
+            Ptr<CFile> stream = refcount_tmpfile();
+            if (stream.is_null()) return 76;
+            int closed = refcount_fclose(stream.clone());
+            if (closed != 0) return 76;
+            return refcount_fileno(stream);
+        }
+        if (argc == 6) {
+            Ptr<CFile> stream = refcount_tmpfile();
+            if (stream.is_null()) return 77;
+            Ptr<char> missing = text("/dev/null/cpp2trustc-missing"), mode = text("r");
+            Ptr<CFile> failed = refcount_freopen(missing.clone(), mode.clone(), stream.clone());
+            missing.delete(); mode.delete();
+            if (!failed.is_null()) return 78;
+            return refcount_fflush(stream);
+        }
+        if (argc == 7) {
+            Ptr<CFile> stream = c_stdin();
+            int result = refcount_fclose(stream);
+            if (result != 0) return 79;
+            Ptr<CFile> closed = c_stdin();
+            return refcount_fileno(closed);
+        }
+        if (argc == 8) {
+            Ptr<CFile> stream = refcount_tmpfile();
+            if (stream.is_null() || close(refcount_fileno(stream.clone())) != 0) return 80;
+            int result = refcount_fclose(stream.clone());
+            Ptr<int> error = cpp2rust_errno();
+            if (result != EOF || error.read() != EBADF) return 81;
+            return refcount_fileno(stream);
+        }
+        char name[] = "/tmp/cpp2trustc-stdio-XXXXXX"; int seed = mkstemp(name); if (seed < 0) return 70; close(seed);
+        int result = check_stream(name); if (result == 0) result = check_raw(name);
+        if (result == 0) result = check_user_buffer();
+        if (result == 0) result = check_byte_path();
+        char renamed[128]; snprintf(renamed, sizeof(renamed), "%s.renamed", name);
+        if (result == 0) {
+            Ptr<char> before = text(name), after = text(renamed);
+            if (refcount_rename(before.clone(), after.clone()) != 0 || rename(renamed, name) != 0) result = 60;
+            before.delete(); after.delete();
+        }
+        unlink(name); unlink(renamed); return result;
+    }
+}

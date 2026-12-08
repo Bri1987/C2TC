@@ -1,0 +1,5 @@
+#include "common/bindings.th"
+#include "fcntl/fcntl.th"
+
+C2TC_VARIADIC_RULE(f1, refcount_fcntl)
+C2TC_VARIADIC_RULE(f2, refcount_open)

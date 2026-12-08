@@ -1,0 +1,81 @@
+#include "reinterpret.th"
+
+#include "byte_sample.th"
+
+typedef struct SampleRepr { unsigned char unused; } SampleRepr;
+_Safe C2TCByteRepr<ByteSample> SampleRepr::ops(const struct SampleRepr *_Borrow this) { return sample_ops; }
+typedef IntRepr = C2TCScalarByteRepr<int>;
+
+_Safe int check(void) {
+    _Unsafe {
+
+    {
+        int initial = 0x12345678; unsigned char bytes[2 * sizeof(int)] = {0};
+        memcpy(bytes, &initial, sizeof(int));
+        __typeof(c2tc_byte_repr_ops<IntRepr>()) scalar = c2tc_byte_repr_ops<IntRepr>();
+        if (scalar.byte_size != sizeof(int)) return 1;
+        int decoded = c2tc_byte_repr_from<int>(&_Const scalar, Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes)));
+        if (decoded != initial) return 2;
+        __typeof(c2tc_byte_repr_ops<C2TCScalarByteRepr<_Bool>>()) bool_repr = c2tc_byte_repr_ops<C2TCScalarByteRepr<_Bool>>();
+        unsigned char boolean = 17;
+        _Bool truth = c2tc_byte_repr_from<_Bool>(&_Const bool_repr, Slice<unsigned char>::new(&_Const boolean, sizeof(boolean)));
+        c2tc_byte_repr_to<_Bool>(&_Const bool_repr, &_Const truth, SliceMut<unsigned char>::new(&_Mut boolean, sizeof(boolean)));
+        if (boolean != 1) return 6;
+        // 原版 bool 只访问首字节，数组编码也允许保留输出尾部。
+        unsigned char wide_bool[2] = {17, 99};
+        _Bool wide_truth = c2tc_byte_repr_from<_Bool>(&_Const bool_repr,
+            Slice<unsigned char>::new(&_Const wide_bool[0], 2));
+        c2tc_byte_repr_to<_Bool>(&_Const bool_repr, &_Const wide_truth,
+            SliceMut<unsigned char>::new(&_Mut wide_bool[0], 2));
+        if (wide_bool[0] != 1 || wide_bool[1] != 99) return 19;
+        Vec<int> one_element = Vec<int>::new(); one_element.push(31);
+        FixedArray<int> one = FixedArray<int>::from_vec(one_element);
+        unsigned char wide_array[2 * sizeof(int)] = {0};
+        wide_array[sizeof(int)] = 99;
+        c2tc_array_to_bytes<int, IntRepr>(&_Const one,
+            SliceMut<unsigned char>::new(&_Mut wide_array[0], sizeof(wide_array)));
+        int one_value = 0; memcpy(&one_value, wide_array, sizeof(int));
+        if (one_value != 31 || wide_array[sizeof(int)] != 99) return 20;
+
+        unsigned char two[4 * sizeof(int)] = {0}; int values[4] = {1, 2, 3, 4}; memcpy(two, values, sizeof(two));
+        int drops = sample_drops;
+        {
+            FixedArray<ByteSample> array = c2tc_array_from_bytes<ByteSample, struct SampleRepr>(Slice<unsigned char>::new(&_Const two[0], sizeof(two)));
+            if (array.length() != 2 || array.get(0)->left != 1 || *array.get(1)->right.get(0) != 4) return 14;
+            c2tc_array_to_bytes<ByteSample, struct SampleRepr>(&_Const array, SliceMut<unsigned char>::new(&_Mut two[0], sizeof(two)));
+            if (memcmp(two, values, sizeof(two)) != 0) return 15;
+        }
+        if (sample_drops != drops + 2) return 16;
+        unsigned char empty_byte = 0;
+        FixedArray<int> empty = c2tc_array_from_bytes<int, IntRepr>(Slice<unsigned char>::new(&_Const empty_byte, 0));
+        c2tc_array_to_bytes<int, IntRepr>(&_Const empty, SliceMut<unsigned char>::new(&_Mut empty_byte, 0));
+        if (empty.length() != 0) return 17;
+    }
+    return 0;
+
+    }
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 1) return check();
+    {
+        unsigned char bytes[2 * sizeof(int)] = {0};
+        if (argc == 2) {
+            FixedArray<int> array = c2tc_array_from_bytes<int, IntRepr>(Slice<unsigned char>::new(&_Const bytes[0], 1));
+        } else if (argc == 3) {
+            FixedArray<int> array = c2tc_array_from_bytes<int, IntRepr>(Slice<unsigned char>::new(&_Const bytes[0], sizeof(int)));
+            c2tc_array_to_bytes<int, IntRepr>(&_Const array, SliceMut<unsigned char>::new(&_Mut bytes[0], sizeof(int) - 1));
+        } else if (argc == 4) {
+            C2TCByteRepr<int> scalar = c2tc_byte_repr_ops<IntRepr>();
+            C2TCByteReprOps erased = c2tc_erase_byte_repr<int>(&_Const scalar);
+            C2TCByteRepr<ByteSample> wrong = c2tc_restore_byte_repr<ByteSample>(&_Const erased);
+        } else if (argc == 5) {
+            __typeof(c2tc_byte_repr_ops<C2TCScalarByteRepr<Vec<int>>>()) repr = c2tc_byte_repr_ops<C2TCScalarByteRepr<Vec<int>>>();
+
+        }
+    }
+    return 99;
+
+    }
+}

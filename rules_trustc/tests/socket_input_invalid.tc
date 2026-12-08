@@ -1,0 +1,27 @@
+#include "socket/socket.th"
+#include "compat.th"
+#include <errno.h>
+
+_Safe int main(int argc, char **argv) {
+    Vec<unsigned char> values = Vec<unsigned char>::new(); values.push(2);
+    FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(values);
+    Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc_array(array);
+    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const bytes, &_Const c2tc_sockaddr_repr);
+    Ptr<unsigned char> payload = Ptr<unsigned char>::alloc(42);
+    ssize_t result = 0;
+    if (argc == 2 || argc == 5 || argc == 7) bytes.delete();
+    if (argc == 4 || argc == 6 || argc == 9) {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        BorrowMut<unsigned char> held = root.borrow_mut();
+        if (argc == 9) result = refcount_sendto(-1, payload.to_any(), 1, 0, address.clone(), 1);
+        else result = refcount_bind(-1, address.clone(), argc == 6 ? 0 : 1);
+        if (*held.deref() != 2) return 2;
+    } else if (argc >= 7) {
+        result = refcount_sendto(-1, payload.to_any(), 1, 0, address.clone(), argc == 8 ? 2 : 1);
+    } else {
+        result = refcount_bind(-1, address.clone(), argc == 5 ? 0 : argc == 3 ? 2 : 1);
+    }
+    Ptr<int> error = cpp2rust_errno();
+    int saved_error = error.read();
+    return result == -1 && saved_error == EBADF ? 0 : 3;
+}

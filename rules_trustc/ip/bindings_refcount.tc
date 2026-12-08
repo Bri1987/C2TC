@@ -1,0 +1,10 @@
+#include "common/bindings.th"
+#include "ip/ip.th"
+
+C2TC_TYPE_RULE(t1, (SockaddrIn), (SockaddrIn){ .sin_family = 0, .sin_port = 0, .sin_addr = (InAddr){0}, .sin_zero = c2tc_socket_zero_bytes<unsigned char>(8) })
+C2TC_TYPE_RULE(t2, (InAddr), (InAddr){0})
+C2TC_TYPE_RULE(t3, (SockaddrIn6), (SockaddrIn6){ .sin6_family = 0, .sin6_port = 0, .sin6_flowinfo = 0, .sin6_addr = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) }, .sin6_scope_id = 0 })
+C2TC_TYPE_RULE(t4, (In6Addr), (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) })
+// 真实函数接收临时Ptr，保留原分配身份和原生析构域。
+C2TC_EXPR_RULE(f7, (Ptr<unsigned char>), (Ptr<In6Addr> a0),
+    return In6Addr::s6_addr_ptr(a0))

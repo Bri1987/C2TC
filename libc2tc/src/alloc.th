@@ -1,0 +1,28 @@
+#ifndef C2TC_ALLOC_H
+#define C2TC_ALLOC_H
+
+#include "void.th"
+#include "heap_owner.th"
+
+// 两个 malloc 入口共用。原生分配失败时返回空指针。
+_Safe Ptr<unsigned char> c2tc_alloc_zeroed_bytes(size_t size);
+_Safe AnyPtr refcount_malloc(size_t size);
+_Safe void refcount_free(AnyPtr pointer);
+_Safe AnyPtr refcount_realloc(AnyPtr pointer, size_t size);
+_Safe AnyPtr refcount_calloc(size_t count, size_t size);
+// TrustC 扩展：源 C malloc 的结果直接进入有类型指针时，省去 AnyPtr 的擦除和恢复。
+// 分配仍由 HeapOwner 持有，非字节目标沿用原来的受检重解释视图。
+_Safe Ptr<T> c2tc_malloc_typed<T>(size_t size) {
+    Ptr<unsigned char> pointer = c2tc_alloc_zeroed_bytes(size);
+    if constexpr (is_same<T, unsigned char>()) return pointer;
+    else return c2tc_reinterpret_cast<unsigned char, T>(&_Const pointer);
+}
+
+// TrustC 扩展：有类型指针可直接按原 Ptr::delete 路径释放 C 分配。
+_Safe void c2tc_free_typed<T>(Ptr<T> pointer) {
+    pointer.delete();
+}
+// 源 C 字符串保留原生 char。
+_Safe Ptr<char> refcount_strdup(Ptr<char> source);
+
+#endif

@@ -1,0 +1,134 @@
+#include "libc2tc.th"
+#include "rc_test_counts.th"
+
+int drop_count = 0;
+
+_Unsafe static unsigned slice_strong_count(struct C2TCSliceRoot root) {
+    return c2tc_slice_control_ops(root)->strong_count(root.control);
+}
+
+_Owned struct DropProbe {
+_Public:
+    C2TCMetadataHeader header;
+    int value;
+
+    ~DropProbe(DropProbe this) {
+        _Unsafe {
+            ++drop_count;
+        }
+    }
+};
+
+_Unsafe int check_retained_reference(void) {
+    DropProbe value = { .header = C2TCMetadataHeader::empty(), .value = 23 };
+    ErasedRc owner = c2tc_new_metadata<DropProbe>(value);
+    struct C2TCSliceRoot root = c2tc_metadata_root(owner.identity());
+    C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
+    ErasedRc retained = owner.clone();
+    void *raw = retained.into_raw();
+
+    if (slice_strong_count(root) != 2 || !weak.is_alive()) return 1;
+    {
+        ErasedRc reclaimed = ErasedRc::take_root(raw);
+        const DropProbe *_Borrow probe = c2tc_metadata_value<DropProbe>(reclaimed.metadata_ref());
+        if (slice_strong_count(root) != 2 || probe->value != 23) return 2;
+    }
+    if (slice_strong_count(root) != 1 || !weak.is_alive()) return 3;
+    return 0;
+}
+
+_Unsafe int check_last_strong_and_drop(void) {
+    int before = drop_count;
+    DropProbe value = { .header = C2TCMetadataHeader::empty(), .value = 17 };
+    ErasedRc owner = c2tc_new_metadata<DropProbe>(value);
+    struct C2TCSliceRoot root = c2tc_metadata_root(owner.identity());
+    C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
+    void *raw = owner.into_raw();
+
+    if (drop_count != before || !weak.is_alive()) return 4;
+    {
+        ErasedRc reclaimed = ErasedRc::take_root(raw);
+        const DropProbe *_Borrow probe = c2tc_metadata_value<DropProbe>(reclaimed.metadata_ref());
+        if (slice_strong_count(root) != 1 || probe->value != 17) return 5;
+    }
+    if (drop_count != before + 1 || weak.is_alive()) return 6;
+    return 0;
+}
+
+_Unsafe int check_nested_value(void) {
+    ValueWeak<long> empty = ValueWeak<long>::empty();
+    if (empty.weak_ref_count() != 0) return 15;
+    Value<long> owner = Value<long>::new(RefCell<long>::new(29));
+    ValueWeak<long> weak = ValueWeak<long>::new(&_Const owner);
+    void *raw = owner.into_raw();
+
+    if (weak.strong_ref_count() != 1 || weak.weak_ref_count() != 1) {
+        return 8;
+    }
+    {
+        Rc<RefCell<long>> cell = { .ptr = (RcData<RefCell<long>> *)raw };
+        Value<long> reclaimed = Value<long>::from_cell(cell);
+        RefImmut<long> guard = reclaimed.deref()->borrow_immut();
+        if (reclaimed.strong_ref_count() != 1 || *guard.deref() != 29) {
+            return 9;
+        }
+    }
+    if (weak.strong_ref_count() != 0 || weak.weak_ref_count() != 0) {
+        return 10;
+    }
+    return 0;
+}
+
+_Unsafe int check_erased_reference(void) {
+    int before = drop_count;
+    DropProbe value = { .header = C2TCMetadataHeader::empty(), .value = 31 };
+    ErasedRc erased = c2tc_new_metadata<DropProbe>(value);
+    struct C2TCSliceRoot root = c2tc_metadata_root(erased.identity());
+    C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
+    {
+        root.control = erased.into_raw();
+        C2TCSliceStrong owner = C2TCSliceStrong::take_root(root);
+        C2TCSliceStrong copy = C2TCSliceStrong::lock_source_root(weak.source_root());
+        if (copy.identity() != owner.identity() || slice_strong_count(root) != 2) return 11;
+    }
+    if (weak.is_alive() || drop_count != before + 1) return 12;
+    return 0;
+}
+
+_Owned struct SelfObserver {
+_Public:
+    C2TCMetadataHeader header;
+    C2TCSliceWeak self;
+    ~SelfObserver(SelfObserver this) { _Unsafe ++drop_count; }
+};
+
+_Unsafe static int check_self_observer_drop(void) {
+    int before = drop_count;
+    {
+        C2TCSliceWeak empty = C2TCSliceWeak::retain((struct C2TCSliceRoot){0});
+        SelfObserver value = { .header = C2TCMetadataHeader::empty(), .self = empty };
+        ErasedRc owner = c2tc_new_metadata<SelfObserver>(value);
+        void *control = owner.identity();
+        C2TCSliceWeak observing = C2TCSliceWeak::retain(c2tc_metadata_root(control));
+        const SelfObserver *_Borrow payload = c2tc_metadata_value<SelfObserver>(owner.metadata_ref());
+        // Install the self weak reference before exposing a borrow of this member.
+        SelfObserver *writable = (SelfObserver *)(const void *)payload;
+        safe_swap<C2TCSliceWeak>((C2TCSliceWeak *_Borrow)&writable->self, &_Mut observing);
+        if (c2tc_test_weak_count<SelfObserver>(control) != 1) return 13;
+    }
+    return drop_count == before + 1 ? 0 : 14;
+}
+
+_Safe int main(void) {
+    _Unsafe {
+        int result = check_retained_reference();
+        if (result != 0) return result;
+        result = check_last_strong_and_drop();
+        if (result != 0) return result;
+        result = check_nested_value();
+        if (result != 0) return result;
+        result = check_erased_reference();
+        if (result != 0) return result;
+        return check_self_observer_drop();
+    }
+}

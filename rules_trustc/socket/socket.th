@@ -1,0 +1,23 @@
+#ifndef C2TC_RULE_SOCKET_H
+#define C2TC_RULE_SOCKET_H
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "socket/shim.th"
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <netinet/in.h>
+_Safe int refcount_getsockname(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2);
+_Safe int refcount_connect(int a0, Ptr<Sockaddr> a1, uint32_t a2);
+_Safe int refcount_getpeername(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2);
+_Safe int refcount_bind(int a0, Ptr<Sockaddr> a1, uint32_t a2);
+_Safe ssize_t refcount_recvfrom(int a0, AnyPtr a1, size_t a2, int a3, Ptr<Sockaddr> a4, Ptr<uint32_t> a5);
+_Safe ssize_t refcount_sendto(int a0, AnyPtr a1, size_t a2, int a3, Ptr<Sockaddr> a4, uint32_t a5);
+_Safe ssize_t refcount_recv(int a0, AnyPtr a1, size_t a2, int a3);
+_Safe ssize_t refcount_send(int a0, AnyPtr a1, size_t a2, int a3);
+_Safe int refcount_socket(int a0, int a1, int a2);
+_Safe int refcount_socketpair(int a0, int a1, int a2, Ptr<int> a3);
+_Safe int refcount_listen(int a0, int a1);
+_Safe int refcount_setsockopt(int a0, int a1, int a2, AnyPtr a3, uint32_t a4);
+_Safe int refcount_getsockopt(int a0, int a1, int a2, AnyPtr a3, Ptr<uint32_t> a4);
+#endif

@@ -1,0 +1,12 @@
+#ifndef C2TC_RULE_SELECT_H
+#define C2TC_RULE_SELECT_H
+#include "rc.th"
+#include "time/shim.th"
+#include <sys/select.h>
+_Safe int refcount_select(int a0, Ptr<fd_set> a1, Ptr<fd_set> a2, Ptr<fd_set> a3, Ptr<Timeval> a4);
+_Safe void refcount_FD_SET(int a0, Ptr<fd_set> a1);
+_Safe void refcount_FD_CLR(int a0, Ptr<fd_set> a1);
+_Safe int refcount_FD_ISSET(int a0, Ptr<fd_set> a1);
+_Safe void refcount_FD_ZERO(Ptr<fd_set> a0);
+// 原生 FD_* 宏由规则先保存实参，保持单次求值。
+#endif

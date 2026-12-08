@@ -1,0 +1,207 @@
+{
+  "contracts": [
+    {
+      "symbol": "output_slots",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "in"},
+        {"index": 1, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "optional": true},
+        {"index": 2, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "optional": true},
+        {"index": 3, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "optional": true}
+      ]
+    },
+    {
+      "symbol": "owned_slots",
+      "params": [
+        {"index": 0, "kind": "pointer", "access": "out", "ownership": "owned", "deallocator": "free"},
+        {"index": 1, "kind": "pointer", "access": "out", "ownership": "owned", "deallocator": "free"}
+      ]
+    },
+    {
+      "symbol": "incompatible_slots",
+      "params": [
+        {"index": 0, "kind": "pointer", "access": "out", "ownership": "owned", "deallocator": "free"},
+        {"index": 1, "kind": "pointer", "access": "out", "ownership": "copy"}
+      ]
+    },
+    {
+      "symbol": "boundary_reverse",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "inout"}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_grow",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "inout", "length_index": 1},
+        {"index": 1, "kind": "scalar", "access": "in"}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_fill",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "out", "fixed_length": 4}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_read",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "in"}
+      ]
+    },
+    {
+      "symbol": "boundary_find",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "in"}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_optional",
+      "params": [
+        {"index": 0, "kind": "pointer", "access": "inout", "optional": true},
+        {"index": 1, "kind": "scalar", "access": "in"}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_buffer",
+      "params": [
+        {"index": 0, "kind": "buffer", "access": "in", "length_index": 1},
+        {"index": 1, "kind": "scalar", "access": "in"},
+        {"index": 2, "kind": "scalar", "access": "in"}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_array",
+      "params": [
+        {"index": 0, "kind": "array", "access": "inout", "fixed_length": 3}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_same_root",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "inout"},
+        {"index": 1, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0}
+      ]
+    },
+    {
+      "symbol": "boundary_unsigned",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "inout"}
+      ],
+      "return": {"kind": "pointer", "ownership": "interior", "tied_to": 0}
+    },
+    {
+      "symbol": "boundary_copy",
+      "params": [
+        {"index": 0, "kind": "scalar", "access": "in"}
+      ],
+      "return": {"kind": "cstring", "ownership": "copy"}
+    },
+    {
+      "symbol": "boundary_open",
+      "params": [
+        {"index": 0, "kind": "scalar", "access": "in"}
+      ],
+      "return": {"kind": "handle", "ownership": "owned", "deallocator": "fclose"}
+    },
+    {
+      "symbol": "boundary_open_slots",
+      "params": [
+        {"index": 0, "kind": "handle", "access": "out", "ownership": "owned", "deallocator": "fclose"},
+        {"index": 1, "kind": "handle", "access": "out", "ownership": "owned", "deallocator": "fclose"}
+      ]
+    },
+    {
+      "symbol": "conditional_slots",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "in"},
+        {"index": 1, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "optional": true, "write_if": {"op": "==", "value": 0}},
+        {"index": 2, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "optional": true, "write_if": {"op": "==", "value": 1}},
+        {"index": 3, "kind": "scalar", "access": "in"}
+      ]
+    },
+    {
+      "symbol": "conditional_owned",
+      "params": [
+        {"index": 0, "kind": "pointer", "access": "out", "ownership": "owned", "deallocator": "free", "optional": true, "write_if": {"op": ">=", "value": 0}},
+        {"index": 1, "kind": "pointer", "access": "out", "ownership": "owned", "deallocator": "free", "optional": true, "write_if": {"op": ">=", "value": 0}},
+        {"index": 2, "kind": "scalar", "access": "in"}
+      ]
+    },
+    {
+      "symbol": "conditional_open",
+      "params": [
+        {"index": 0, "kind": "scalar", "access": "in"},
+        {"index": 1, "kind": "handle", "access": "out", "ownership": "owned", "deallocator": "fclose", "optional": true, "write_if": {"op": "==", "value": 0}}
+      ]
+    },
+    {
+      "symbol": "cursor_step",
+      "params": [
+        {"index": 0, "kind": "buffer", "access": "in", "length_index": 1},
+        {"index": 1, "kind": "scalar", "access": "in"},
+        {"index": 2, "kind": "pointer", "access": "inout", "ownership": "interior", "tied_to": 0, "optional": true, "write_if": {"op": ">=", "value": 0}},
+        {"index": 3, "kind": "pointer", "access": "inout", "ownership": "interior", "tied_to": 0, "optional": true, "write_if": {"op": ">=", "value": 0}},
+        {"index": 4, "kind": "scalar", "access": "in"}
+      ]
+    },
+    {
+      "symbol": "cursor_write",
+      "params": [
+        {"index": 0, "kind": "buffer", "access": "inout", "length_index": 1},
+        {"index": 1, "kind": "scalar", "access": "in"},
+        {"index": 2, "kind": "pointer", "access": "inout", "ownership": "interior", "tied_to": 0, "optional": false}
+      ]
+    },
+    {
+      "symbol": "cursor_mix",
+      "params": [
+        {"index": 0, "kind": "buffer", "access": "in", "length_index": 1},
+        {"index": 1, "kind": "scalar", "access": "in"},
+        {"index": 2, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "optional": false},
+        {"index": 3, "kind": "pointer", "access": "inout", "ownership": "interior", "tied_to": 0, "optional": false}
+      ]
+    },
+    {
+      "symbol": "text_cursor",
+      "params": [
+        {"index": 0, "kind": "cstring", "access": "in"},
+        {"index": 1, "kind": "pointer", "access": "inout", "ownership": "interior", "tied_to": 0},
+        {"index": 2, "kind": "scalar"}
+      ]
+    },
+    {
+      "symbol": "condition_matrix",
+      "params": [
+        {"index": 0, "kind": "cstring"},
+        {"index": 1, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "write_if": {"op": "==", "value": 0}},
+        {"index": 2, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "write_if": {"op": "!=", "value": 0}},
+        {"index": 3, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "write_if": {"op": "<", "value": 0}},
+        {"index": 4, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "write_if": {"op": "<=", "value": 0}},
+        {"index": 5, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "write_if": {"op": ">", "value": 0}},
+        {"index": 6, "kind": "pointer", "access": "out", "ownership": "interior", "tied_to": 0, "write_if": {"op": ">=", "value": 0}},
+        {"index": 7, "kind": "scalar"}
+      ]
+    },
+    {
+      "symbol": "boundary_pair",
+      "params": [
+        {"index": 0, "kind": "pointer", "access": "inout"},
+        {"index": 1, "kind": "pointer", "access": "inout"}
+      ]
+    },
+    {
+      "symbol": "boundary_pair_read",
+      "params": [
+        {"index": 0, "kind": "pointer", "access": "in"},
+        {"index": 1, "kind": "pointer", "access": "inout"}
+      ]
+    }
+  ]
+}

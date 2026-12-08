@@ -1,0 +1,9 @@
+#ifndef C2TC_RULE_FCNTL_H
+#define C2TC_RULE_FCNTL_H
+#include "va_args.th"
+#include <fcntl.h>
+
+// 当前参数包以借用切片传入。
+_Safe int refcount_fcntl(int fd, int command, Slice<VaArg> va);
+_Safe int refcount_open(Ptr<char> path, int flags, Slice<VaArg> va);
+#endif

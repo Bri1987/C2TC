@@ -1,0 +1,12 @@
+#ifndef C2TC_TEST_SOCKET_REPR_BASIC_H
+#define C2TC_TEST_SOCKET_REPR_BASIC_H
+
+#include "socket/shim.th"
+
+_Safe int c2tc_socket_repr_other(const Sockaddr * _Borrow base,
+                                const SockaddrIn * _Borrow v4,
+                                const SockaddrIn6 * _Borrow v6,
+                                const SockaddrUn * _Borrow local,
+                                const SockaddrStorage * _Borrow storage);
+
+#endif

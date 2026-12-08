@@ -1,0 +1,5 @@
+#include "common/bindings.th"
+#include <errno.h>
+
+// unsafe 模型直接使用平台的 errno 宏。
+C2TC_EXPR_RULE(f1, (int *), (void), return (&errno))

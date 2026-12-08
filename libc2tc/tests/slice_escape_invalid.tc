@@ -1,0 +1,15 @@
+#include "libc2tc.th"
+
+#ifdef TEST_MUT
+_Safe SliceMut<unsigned char> escape_slice(const StrongPtr<unsigned char> *_Borrow root) {
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(root, 1, 1, 0);
+    SliceMut<unsigned char> slice = guard.slice_mut();
+    return slice;
+}
+#else
+_Safe Slice<unsigned char> escape_slice(const StrongPtr<unsigned char> *_Borrow root) {
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(root, 1, 0, 0);
+    Slice<unsigned char> slice = guard.slice();
+    return slice;
+}
+#endif

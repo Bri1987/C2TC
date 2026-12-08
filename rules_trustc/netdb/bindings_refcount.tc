@@ -1,0 +1,9 @@
+#include "common/bindings.th"
+#include "netdb/netdb.th"
+
+C2TC_TYPE_RULE(t1, (Addrinfo), ((Addrinfo){
+    .ai_flags = 0, .ai_family = 0, .ai_socktype = 0, .ai_protocol = 0, .ai_addrlen = 0,
+    .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(),
+    .ai_next = Ptr<Addrinfo>::null()}))
+C2TC_RULE(f1, refcount_getaddrinfo)
+C2TC_RULE(f2, refcount_freeaddrinfo)

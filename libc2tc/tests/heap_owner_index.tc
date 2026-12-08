@@ -1,0 +1,58 @@
+// 私有索引的碰撞/环绕探针；只构造身份数字，不将其作为实际分配访问。
+// 此目标直接编译实现一次，链接时不再加入 heap_owner.tc。
+#include "../src/heap_owner.tc"
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 2 || argc == 3) {
+        Option<RefMut<C2TCHeapContext>> access = c2tc_c_heap_borrow();
+        if (access.is_none()) return 3;
+        RefMut<C2TCHeapContext> guard = option_unwrap(access);
+        if (argc == 3) c2tc_drop_c_heap_context();
+        Vec<unsigned char> bytes = Vec<unsigned char>::new();
+        Ptr<unsigned char> pointer = c2tc_alloc_c_array<unsigned char>(FixedArray<unsigned char>::from_vec(bytes));
+        return 4;
+    }
+    if (argc == 4 || argc == 5) {
+        Vec<unsigned char> bytes = Vec<unsigned char>::new();
+        Value<FixedArray<unsigned char>> storage =
+            c2tc_value_new<FixedArray<unsigned char>>(FixedArray<unsigned char>::from_vec(bytes));
+        C2TCHeapOwner<unsigned char> first = C2TCHeapOwner<unsigned char>::new(storage.clone(), 0);
+        if (argc == 4) {
+            c2tc_keep_c_u8(first);
+            C2TCHeapOwner<unsigned char> duplicate = C2TCHeapOwner<unsigned char>::new(storage, 0);
+            c2tc_keep_c_u8(duplicate);
+        } else {
+            Value<FixedArray<unsigned char>> taken = first.take();
+            c2tc_keep_c_u8(first);
+        }
+        return 5;
+    }
+    Vec<struct C2TCHeapOwnerIndex> index = Vec<struct C2TCHeapOwnerIndex>::new();
+    for (size_t i = 0; i < 32; ++i) {
+        struct C2TCHeapOwnerIndex empty = { .control = 0, .owner = 0 }; index.push(empty);
+    }
+    uintptr_t keys[12] = {0};
+    _Bool live[12] = {0};
+    uintptr_t candidate = 8;
+    for (size_t i = 0; i < 12; ++i) {
+        while ((c2tc_c_owner_hash(candidate) & 31) != 31) candidate += 8;
+        keys[i] = candidate; candidate += 8;
+        size_t slot = c2tc_c_owner_slot(&_Const index, keys[i]);
+        struct C2TCHeapOwnerIndex entry = { .control = keys[i], .owner = i };
+        *index.get_mut(slot) = entry; live[i] = 1;
+    }
+    // 依次移除链首、中部和尾部，每次验证所有存活项和已删除项。
+    size_t order[12] = {0, 5, 11, 1, 10, 6, 2, 9, 3, 8, 4, 7};
+    for (size_t step = 0; step < 12; ++step) {
+        size_t key = order[step];
+        size_t slot = c2tc_c_owner_slot(&_Const index, keys[key]);
+        c2tc_c_owner_erase(&_Mut index, slot); live[key] = 0;
+        for (size_t i = 0; i < 12; ++i) {
+            size_t found = c2tc_c_owner_slot(&_Const index, keys[i]);
+            const struct C2TCHeapOwnerIndex *_Borrow entry = index.get(found);
+            if (live[i] && (entry->control != keys[i] || entry->owner != i)) return 1;
+            if (!live[i] && entry->control != 0) return 2;
+        }
+    }
+    return 0;
+}

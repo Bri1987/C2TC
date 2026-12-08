@@ -1,0 +1,71 @@
+#ifndef C2TC_HEAP_OWNER_H
+#define C2TC_HEAP_OWNER_H
+
+#include "rc.th"
+
+static inline _Safe void c2tc_check_heap_owner(_Bool pending, size_t byte_size) {
+    if (pending) _Unsafe {
+        fprintf(stderr,
+                "libc2tc: C allocation owner destroyed without free: %zu byte(s)\n",
+                byte_size);
+        abort();
+    }
+}
+
+// 一个 C 分配对应一个真正持有 Rc 的拥有型对象, 不提供 clone.
+// T 是实际存储元素类型，三种字符分别保留各自的原生 Rc/RefCell。
+_Owned struct C2TCHeapOwner<T> {
+_Private:
+    Value<FixedArray<T>> storage;
+    uintptr_t control; // 移出 Rc 后仍可比较原分配身份。
+    size_t byte_size;
+
+_Public:
+    _Safe uintptr_t control_id(const This *_Borrow this) { return this->control; }
+    _Safe _Bool is_pending(const This *_Borrow this) { return !this->storage.is_empty(); }
+    _Safe C2TCHeapOwner<T> new( Value<FixedArray<T>> storage, size_t byte_size);
+    _Safe Value<FixedArray<T>> take(This *_Borrow this);
+    ~C2TCHeapOwner(C2TCHeapOwner<T> this) {
+        c2tc_check_heap_owner(!this.storage.is_empty(), this.byte_size);
+    }
+};
+
+_Safe C2TCHeapOwner<T> C2TCHeapOwner<T>::new(
+    Value<FixedArray<T>> storage, size_t byte_size) {
+    void *identity = storage.identity();
+    uintptr_t control = __builtin_bit_cast(uintptr_t, identity);
+    C2TCHeapOwner<T> owner = { .storage = storage, .control = control, .byte_size = byte_size };
+    return owner;
+}
+
+// 消费释放责任, 将实际 Rc 移出. 空 Rc 留在原对象中, 析构不再报告遗漏.
+// 返回的 Rc 由 free 路径析构.
+_Safe Value<FixedArray<T>> C2TCHeapOwner<T>::take(This *_Borrow this) {
+    if (!this->is_pending()) c2tc_fail("C allocation owner already consumed");
+    Value<FixedArray<T>> taken = Value<FixedArray<T>>::empty();
+    safe_swap<Value<FixedArray<T>>>(&_Mut this->storage, &_Mut taken);
+    return taken;
+}
+
+// TrustC 扩展：进程根保留实际拥有者，类型化入口避免擦除后重建错误类型的 Rc。
+_Safe void c2tc_keep_c_u8(C2TCHeapOwner<unsigned char> owner);
+_Safe void c2tc_keep_c_i8(C2TCHeapOwner<signed char> owner);
+_Safe void c2tc_keep_c_char(C2TCHeapOwner<char> owner);
+
+// C 分配由 HeapOwner 承担释放责任。
+// 与 Ptr::alloc_array 共用 HeapArray 表示，实际 Rc 不泄漏到 raw 强引用登记中。
+_Safe Ptr<T> c2tc_alloc_c_array<T>(FixedArray<T> array) {
+    _Static_assert(C2TC_IS_CCHAR(T),
+        "C allocation storage requires a character type");
+    size_t byte_size = array.length();
+    Value<FixedArray<T>> storage = Value<FixedArray<T>>::new(RefCell<FixedArray<T>>::new(array));
+    ValueWeak<FixedArray<T>> weak = ValueWeak<FixedArray<T>>::new(&_Const storage);
+    C2TCHeapOwner<T> owner = C2TCHeapOwner<T>::new(storage, byte_size);
+    if constexpr (is_same<T, unsigned char>()) c2tc_keep_c_u8(owner);
+    else if constexpr (is_same<T, char>()) c2tc_keep_c_char(owner);
+    else c2tc_keep_c_i8(owner);
+    Ptr<T> result = Ptr<T>::from_kind(PtrKind<T>::heap_array(weak));
+    return result;
+}
+
+#endif

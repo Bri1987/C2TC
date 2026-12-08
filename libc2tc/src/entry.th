@@ -1,0 +1,52 @@
+#ifndef C2TC_ENTRY_H
+#define C2TC_ENTRY_H
+
+#include "cstr.th"
+
+// C2TCArgv 在整个转换后 main 调用期间保活字符串缓冲和指针数组。
+_Owned struct C2TCArgv {
+_Private:
+    Value<FixedArray<char>> strings;
+    Value<FixedArray<Ptr<char>>> pointers;
+
+_Public:
+    // native 指向有效、以 NULL 结束的参数数组，每项是有效 NUL 结尾的字符串。
+    // 原生 C 参数保留首 NUL 前的原始 char 字节，不要求 UTF-8。
+    _Safe C2TCArgv from_native(char **native) {
+        Vec<char> bytes = Vec<char>::new();
+        Vec<size_t> offsets = Vec<size_t>::new();
+        for (size_t i = 0; native != nullptr; ++i) {
+            char *argument = _Unsafe(native[i]);
+            if (argument == nullptr) break;
+            offsets.push(bytes.length());
+            for (size_t j = 0; ; ++j) {
+                char byte = _Unsafe(argument[j]);
+                if (byte == 0) break;
+                bytes.push(byte);
+            }
+            bytes.push(0);
+        }
+        Value<FixedArray<char>> strings = Value<FixedArray<char>>::new(
+            RefCell<FixedArray<char>>::new(FixedArray<char>::from_vec(bytes)));
+        Ptr<char> start = Ptr<char>::from_stack_array(&_Const strings);
+        Vec<Ptr<char>> pointers = Vec<Ptr<char>>::new();
+        for (size_t i = 0; i < offsets.length(); ++i) {
+            Ptr<char> argument = start.offset_by((ptrdiff_t)*offsets.get(i)); pointers.push(argument);
+        }
+        // 在冻结缓冲前追加 argv 的 NULL 哨兵。
+        pointers.push(Ptr<char>::null());
+        Value<FixedArray<Ptr<char>>> owner = Value<FixedArray<Ptr<char>>>::new(
+            RefCell<FixedArray<Ptr<char>>>::new(FixedArray<Ptr<char>>::from_vec(pointers)));
+        C2TCArgv result = { .strings = strings, .pointers = owner }; return result;
+    }
+
+    _Safe Ptr<Ptr<char>> as_ptr(const This *_Borrow this) {
+        Ptr<Ptr<char>> pointer = Ptr<Ptr<char>>::from_stack_array(&_Const this->pointers);
+        pointer.set_source_size(sizeof(char *));
+        return pointer;
+    }
+
+    ~C2TCArgv(C2TCArgv this) {}
+};
+
+#endif

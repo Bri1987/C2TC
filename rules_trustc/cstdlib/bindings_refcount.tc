@@ -1,0 +1,18 @@
+#include "common/bindings.th"
+#include "cstdlib.th"
+
+// getenv 在调用点适配受检字符串。
+C2TC_EXPR_RULE(f1, (void), (void), _Unsafe abort())
+C2TC_RULE(f2, refcount_free)
+C2TC_RULE(f3, refcount_malloc)
+C2TC_RULE(f4, refcount_realloc)
+C2TC_RULE(f5, refcount_calloc)
+C2TC_RULE(f6, refcount_getenv)
+C2TC_RULE(f7, refcount_setenv)
+C2TC_RULE(f8, refcount_bsearch)
+C2TC_RULE(f9, refcount_qsort)
+C2TC_RULE(f10, refcount_realpath)
+C2TC_RULE(f11, refcount_strtod)
+C2TC_RULE(f12, refcount_strtol)
+C2TC_RULE(f13, refcount_strtoll)
+C2TC_RULE(f14, refcount_strtoull)

@@ -1,0 +1,110 @@
+#include "arpa_inet/arpa_inet.th"
+#include "ip/ip.th"
+#include "compat.th"
+#include <string.h>
+#include <errno.h>
+
+_Safe int addresses_defaults(void);
+_Unsafe int address_vectors(void);
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<char> output(size_t size) {
+    Vec<char> bytes = Vec<char>::new(); for (size_t i = 0; i < size; ++i) bytes.push('!');
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<unsigned char> buffer(size_t size) {
+    Vec<unsigned char> bytes = Vec<unsigned char>::new(); for (size_t i = 0; i < size; ++i) bytes.push(0xa5);
+    FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(bytes);
+    Ptr<unsigned char> result = Ptr<unsigned char>::alloc_array(array); return result;
+}
+_Unsafe static bool same_text(const Ptr<char> *_Borrow ptr, const char *expected) {
+    for (size_t i = 0;; ++i) { if (ptr->read_at(i) != (char)expected[i]) return false; if (!expected[i]) return true; }
+}
+_Unsafe int address_vector(int family, const char *input, const char *expected) {
+    Ptr<char> source = text(input), dest = output(64); Ptr<unsigned char> bytes = buffer(16);
+    Ptr<int> error = cpp2rust_errno(); error.write(93);
+    if (refcount_inet_pton(family, source.clone(), bytes.to_any()) != 1 || error.read() != 93) return 3;
+    Ptr<char> result = refcount_inet_ntop(family, bytes.to_any(), dest.clone(), 64);
+    if (!result.eq(&_Const dest) || !same_text(&_Const result, expected) || error.read() != 93) return 4;
+    size_t length = strlen(expected);
+    Ptr<char> exact = output(length + 1);
+    Ptr<char> fitted = refcount_inet_ntop(family, bytes.to_any(), exact.clone(), (socklen_t)(length + 1));
+    if (!fitted.eq(&_Const exact) || !same_text(&_Const fitted, expected) || error.read() != 93) return 21;
+    Ptr<char> short_result = refcount_inet_ntop(family, bytes.to_any(), Ptr<char>::null(), (socklen_t)length);
+    if (!short_result.is_null() || error.read() != ENOSPC) return 5;
+    Ptr<char> short_dest = output(length); error.write(93);
+    Ptr<char> retained = refcount_inet_ntop(family, bytes.to_any(), short_dest.clone(), (socklen_t)length);
+    if (!retained.is_null() || error.read() != ENOSPC) return 22;
+    for (size_t i = 0; i < length; ++i) if (short_dest.read_at(i) != '!') return 22;
+    error.write(93);
+    Ptr<char> zero = refcount_inet_ntop(family, bytes.to_any(), Ptr<char>::null(), 0);
+    if (!zero.is_null() || error.read() != ENOSPC) return 23;
+    unsigned char raw[16]; char raw_text[INET6_ADDRSTRLEN];
+    if (inet_pton(family, input, raw) != 1 || inet_ntop(family, raw, raw_text, sizeof(raw_text)) != raw_text) return 6;
+    if (strcmp(raw_text, expected)) return 7;
+    source.delete(); dest.delete(); bytes.delete(); exact.delete(); short_dest.delete(); return 0;
+}
+_Unsafe static int check_invalid_and_overlap(void) {
+    const char *bad4[] = {"", "1.2.3", "01.2.3.4", "1.2.3.004", "256.0.0.1", "1.2.3.4 ", "+1.2.3.4", "0x7f000001"};
+    const char *bad6[] = {":::1", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "00001::", "[::1]", "fe80::1%lo", "::ffff:01.2.3.4"};
+    Ptr<int> error = cpp2rust_errno(); error.write(97);
+    for (size_t i = 0; i < 8; ++i) {
+        Ptr<char> a = text(bad4[i]), b = text(bad6[i]);
+        if (refcount_inet_pton(AF_INET, a.clone(), c2tc_any_null()) != 0 || refcount_inet_pton(AF_INET6, b.clone(), c2tc_any_null()) != 0 || error.read() != 97) return 8;
+        a.delete(); b.delete();
+    }
+    if (refcount_inet_pton(-99, Ptr<char>::null(), c2tc_any_null()) != -1 || error.read() != EAFNOSUPPORT) return 9;
+    Ptr<char> unsupported = refcount_inet_ntop(-99, c2tc_any_null(), Ptr<char>::null(), 64);
+    if (!unsupported.is_null() || error.read() != EAFNOSUPPORT) return 10;
+    Ptr<char> shared = output(64); shared.write_at(0, 127); shared.write_at(1, 0); shared.write_at(2, 0); shared.write_at(3, 1);
+    Ptr<char> formatted = refcount_inet_ntop(AF_INET, shared.to_any(), shared.clone(), 64);
+    if (!same_text(&_Const formatted, "127.0.0.1")) return 11;
+    if (refcount_inet_pton(AF_INET, shared.clone(), shared.to_any()) != 1 || shared.read_at(0) != 127 || shared.read_at(3) != 1) return 12;
+    shared.delete(); return 0;
+}
+_Unsafe static int check_records(void) {
+    __typeof(c2tc_inaddr_repr) v4_repr = c2tc_inaddr_repr;
+    InAddr empty = (InAddr){0}; Ptr<InAddr> ipv4 = Ptr<InAddr>::alloc(empty);
+    Ptr<char> source = text("192.0.2.1");
+    if (refcount_inet_pton(AF_INET, source.clone(), ipv4.to_any_with_repr(&_Const v4_repr)) != 1) return 13;
+    struct in_addr native; inet_pton(AF_INET, "192.0.2.1", &native);
+    { StrongPtr<InAddr> held_root = ipv4.upgrade(); BorrowRef<InAddr> held = held_root.borrow(); if (held.deref()->s_addr != native.s_addr) return 14; }
+    In6Addr zero = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) }; Ptr<In6Addr> ipv6 = Ptr<In6Addr>::alloc(zero);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const ipv6, &_Const c2tc_in6addr_repr); Ptr<char> input = text("2001:db8::7"), dest = output(64);
+    if (refcount_inet_pton(AF_INET6, input.clone(), bytes.to_any()) != 1) return 15;
+    { StrongPtr<In6Addr> held_root = ipv6.upgrade(); BorrowRef<In6Addr> held = held_root.borrow(); if (*held.deref()->s6_addr_bytes.get(0) != 0x20 || *held.deref()->s6_addr_bytes.get(15) != 7) return 16; }
+    Ptr<char> formatted = refcount_inet_ntop(AF_INET6, bytes.to_any(), dest.clone(), 64);
+    if (!same_text(&_Const formatted, "2001:db8::7")) return 17;
+    struct in6_addr raw = {0}; unsigned char (*raw_bytes)[16] = &raw.s6_addr;
+    if (sizeof(*raw_bytes) != 16 || raw_bytes != &raw.s6_addr) return 18; (*raw_bytes)[15] = 23; if (raw.s6_addr[15] != 23) return 19;
+    ipv4.delete(); ipv6.delete(); source.delete(); input.delete(); dest.delete(); return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc == 2) return refcount_inet_pton(AF_INET, Ptr<char>::null(), c2tc_any_null());
+        if (argc >= 3 && argc <= 5) {
+            Ptr<char> input = text("127.0.0.1");
+            if (argc == 3) return refcount_inet_pton(AF_INET, input, c2tc_any_null());
+            Ptr<unsigned char> dest = buffer(argc == 4 ? 3 : 4);
+            if (argc == 4) { AnyPtr erased = dest.to_any(); return refcount_inet_pton(AF_INET, input, erased); }
+            StrongPtr<unsigned char> held_root = dest.upgrade();
+            BorrowRef<unsigned char> held = held_root.borrow(); int code = refcount_inet_pton(AF_INET, input, dest.to_any()); int byte = *held.deref(); return code + byte;
+        }
+        if (argc == 6) { Ptr<char> result = refcount_inet_ntop(AF_INET, c2tc_any_null(), Ptr<char>::null(), 0); bool empty = result.is_null(); return empty; }
+        if (argc >= 7 && argc <= 10) {
+            Ptr<unsigned char> source = buffer(4);
+            if (argc == 9) source.delete();
+            Ptr<char> dest = argc == 7 ? Ptr<char>::null() : output(argc == 8 ? 2 : 64);
+            if (argc == 10) { StrongPtr<char> held_root = dest.upgrade(); BorrowRef<char> held = held_root.borrow(); Ptr<char> result = refcount_inet_ntop(AF_INET, source.to_any(), dest, 64); int byte = *held.deref(); return byte; }
+            Ptr<char> result = refcount_inet_ntop(AF_INET, source.to_any(), dest, 64); bool empty = result.is_null(); return empty;
+        }
+        if (argc == 11) { In6Addr zero = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) }; Ptr<In6Addr> root = Ptr<In6Addr>::alloc(zero); Ptr<unsigned char> view = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const root, &_Const c2tc_in6addr_repr); root.delete(); int byte = view.read(); return byte; }
+        if (argc == 12) { Ptr<char> source = text("127.0.0.1"); StrongPtr<char> held_root = source.upgrade(); BorrowMut<char> held = held_root.borrow_mut(); int code = refcount_inet_pton(AF_INET, source, c2tc_any_null()); int byte = *held.deref(); return code + byte; }
+        int result = addresses_defaults(); if (!result) result = address_vectors(); if (!result) result = check_invalid_and_overlap(); if (!result) result = check_records(); return result;
+    }
+}

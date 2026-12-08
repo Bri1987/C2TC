@@ -1,0 +1,10 @@
+#include "libc2tc.th"
+
+_Safe int read_any_int(const AnyPtr * _Borrow any) {
+    Ptr<int> ptr = c2tc_ptr_from_any_default<int>(any);
+    int value = ptr.read();
+    return value;
+}
+
+_Safe void release_cached_view(StrongPtr<unsigned int> owner) {
+}

@@ -1,0 +1,89 @@
+// 公共头可以先于运行库导入；宏在记录声明后展开。
+#include "libc2tc_macros.th"
+#include "libc2tc.th"
+
+// 变参记录派生支持单类型参数记录。
+_Owned struct Envelope<T> {
+_Public:
+    T payload;
+    int generation;
+    ~Envelope(Envelope<T> this) {}
+};
+_Safe Envelope<T> Envelope<T>::clone(const This *_Borrow this) {
+    T payload = c2tc_clone<T>(&_Const this->payload);
+    Envelope<T> result = { .payload = payload, .generation = this->generation };
+    return result;
+}
+C2TC_DEFINE_VA_ARG(Envelope<T>)
+
+// 原宏不依赖字段形式；空记录与多参数记录使用同一入口。
+typedef struct Empty {} Empty;
+_Safe Empty Empty::clone(const This *_Borrow this) { Empty value = {}; return value; }
+C2TC_DEFINE_VA_ARG(Empty)
+_Owned struct Pair<A, B> {
+_Public:
+    A first;
+    B second;
+    ~Pair(Pair<A, B> this) {}
+};
+_Safe Pair<A, B> Pair<A, B>::clone(const This *_Borrow this) {
+    A first = c2tc_clone<A>(&_Const this->first);
+    B second = c2tc_clone<B>(&_Const this->second);
+    Pair<A, B> value = { .first = first, .second = second };
+    return value;
+}
+C2TC_DEFINE_VA_ARG(Pair<A, B>)
+
+_Safe Pair<int, int> zero_pair(void) {
+    Pair<int, int> value = { .first = 0, .second = 0 };
+    return value;
+}
+// Clone/Default 共用字段表；嵌套类型中的逗号不拆分宏实参。
+#define WRAPPER_FIELDS(F) \
+    F((Pair<int, int>), pair, 0, 8, (zero_pair()), \
+      (c2tc_clone<Pair<int, int>>(&_Const this->pair)), Record, (nullptr)) \
+    F((Ptr<int>), pointer, 8, 8, (Ptr<int>::null()), \
+      (c2tc_clone<Ptr<int>>(&_Const this->pointer)), Leaf, (nullptr))
+_Owned struct Wrapper {
+_Public:
+    Pair<int, int> pair;
+    Ptr<int> pointer;
+    ~Wrapper(Wrapper this) {}
+};
+C2TC_DEFINE_CLONE((Wrapper), WRAPPER_FIELDS)
+C2TC_DEFINE_DEFAULT((Wrapper), WRAPPER_FIELDS)
+
+_Safe int main(void) {
+    {
+        Wrapper zero = Wrapper::default_value();
+        Wrapper copy = zero.clone();
+        if (copy.pair.first != 0 || copy.pair.second != 0 || !copy.pointer.is_null()) return 7;
+    }
+    {
+        Empty unit = {};
+        VaArg value = unit.to_va_arg();
+        Empty copied = Empty::get_va_arg(&_Const value);
+    }
+    {
+        Pair<int, int> pair = { .first = 11, .second = 29 };
+        VaArg value = pair.to_va_arg();
+        Pair<int, int> copied = Pair<int, int>::get_va_arg(&_Const value);
+        if (copied.first != 11 || copied.second != 29) return 6;
+    }
+    Value<int> owner = c2tc_value_new<int>(17);
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    {
+        Envelope<Ptr<int>> value = { .payload = pointer.clone(), .generation = 3 };
+        VaArg record = value.to_va_arg();
+        VaArg shared = record.clone();
+        if (owner.weak_ref_count() != 2) return 2;
+        {
+            Envelope<Ptr<int>> copied = Envelope<Ptr<int>>::get_va_arg(&_Const shared);
+            copied.payload.write(23);
+            if (copied.generation != 3 || pointer.read() != 23 || owner.weak_ref_count() != 3) return 3;
+        }
+        if (owner.weak_ref_count() != 2) return 4;
+    }
+    unsigned remaining = owner.weak_ref_count();
+    return remaining == 1 ? 0 : 5;
+}

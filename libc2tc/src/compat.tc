@@ -1,0 +1,12 @@
+#include "compat.th"
+// 复用同一套静态存储及退出清理。
+static struct C2TCStaticKey c2tc_errno_key;
+_Safe Ptr<int> cpp2rust_errno(void) {
+    if (c2tc_static_begin(&_Const c2tc_errno_key)) {
+        Value<int> initial = Value<int>::new(RefCell<int>::new(0));
+        c2tc_static_store<int>(&_Const c2tc_errno_key, initial);
+        c2tc_static_complete(&_Const c2tc_errno_key);
+    }
+    Value<int> owner = c2tc_static_get<int>(&_Const c2tc_errno_key);
+    Ptr<int> result = Ptr<int>::from_stack_single(&_Const owner); return result;
+}

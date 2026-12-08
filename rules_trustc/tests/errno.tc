@@ -1,0 +1,21 @@
+#include "compat.th"
+#include <errno.h>
+
+// 验证规则包装连接平台 errno 与模型 errno；两者按新版约定独立。
+_Safe int main(void) {
+    Ptr<int> slot = cpp2rust_errno();
+    if (slot.read() != 0) return 1;
+    slot.write(EINVAL);
+    Ptr<int> alias = cpp2rust_errno();
+    if (!slot.eq(&_Const alias) || alias.read() != EINVAL) return 2;
+    _Unsafe {
+        int *native = (&errno);
+        *native = EAGAIN;
+        if (errno != EWOULDBLOCK || native != &errno) return 3;
+        if (alias.read() != EINVAL) return 4;
+        alias.write(ENOMEM);
+        if (*native != EAGAIN) return 5;
+    }
+    int value = slot.read();
+    return value == ENOMEM ? 0 : 6;
+}

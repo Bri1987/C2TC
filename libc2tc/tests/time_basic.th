@@ -1,0 +1,10 @@
+#ifndef C2TC_TEST_TIME_BASIC_H
+#define C2TC_TEST_TIME_BASIC_H
+
+#include "time/shim.th"
+
+_Safe int c2tc_test_time_other(const Tm * _Borrow tm,
+                              const Timeval * _Borrow tv,
+                              const Timespec * _Borrow ts);
+
+#endif

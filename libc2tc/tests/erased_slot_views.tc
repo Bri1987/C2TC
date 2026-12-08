@@ -1,0 +1,60 @@
+#include "libc2tc.th"
+
+_Safe AnyPtr erase_slot(const Ptr<Ptr<unsigned char>> *_Borrow source) {
+    return c2tc_ptr_to_any_with_slots<Ptr<unsigned char>>(source,
+        c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>, c2tc_ptr_from_any_default_owned<unsigned char>, nullptr);
+}
+_Safe Ptr<Ptr<char>> restore_slot(const AnyPtr *_Borrow source) {
+    return c2tc_ptr_from_any_with_slots<Ptr<char>>(source,
+        c2tc_ptr_from_any_default_owned<char>, c2tc_ptr_to_any_default_owned<Ptr<char>>, nullptr);
+}
+_Safe int main(int argc, char **argv) {
+    Value<unsigned char> a = c2tc_value_new<unsigned char>(65);
+    Value<unsigned char> b = c2tc_value_new<unsigned char>(66);
+    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(
+        Ptr<unsigned char>::from_stack_single(&_Const a));
+    Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot);
+    {
+        AnyPtr erased = erase_slot(&_Const source);
+        Ptr<Ptr<unsigned char>> exact = c2tc_ptr_from_any_default_owned<Ptr<unsigned char>>(erased.clone());
+        if (!exact.eq(&_Const source)) return 1;
+        Ptr<Ptr<char>> view = restore_slot(&_Const erased);
+        Ptr<char> first = view.read();
+        if (first.read() != 65) return 2;
+        Ptr<unsigned char> next = Ptr<unsigned char>::from_stack_single(&_Const b);
+        view.write(c2tc_reinterpret_cast_owned<unsigned char, char>(next));
+        Ptr<unsigned char> actual = source.read();
+        if (actual.read() != 66) return 3;
+        if (c2tc_pointer_slot_address(&_Const source) != c2tc_pointer_slot_address(&_Const view)) return 4;
+        StrongPtr<Ptr<char>> root = view.upgrade();
+        if (argc == 2) {
+            BorrowRef<Ptr<char>> guard = root.borrow();
+            source.write(Ptr<unsigned char>::null());
+        } else if (argc == 3) {
+            BorrowMut<Ptr<char>> guard = root.borrow_mut();
+            Ptr<unsigned char> illegal = source.read();
+        }
+        source.write(Ptr<unsigned char>::null());
+        Ptr<char> cleared = view.read();
+        if (!cleared.is_null()) return 5;
+    }
+    if (slot.weak_ref_count() != 1) return 6;
+    if (argc == 4) {
+        AnyPtr dead = c2tc_any_null();
+        {
+            Value<Ptr<unsigned char>> local = c2tc_value_new<Ptr<unsigned char>>(Ptr<unsigned char>::null());
+            Ptr<Ptr<unsigned char>> pointer = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const local);
+            AnyPtr next = erase_slot(&_Const pointer);
+            safe_swap<AnyPtr>(&_Mut dead, &_Mut next);
+        }
+        Ptr<Ptr<char>> view = restore_slot(&_Const dead);
+        Ptr<char> illegal = view.read();
+        return 99;
+    }
+    Ptr<Ptr<unsigned char>> heap = Ptr<Ptr<unsigned char>>::alloc(Ptr<unsigned char>::null());
+    AnyPtr owned = erase_slot(&_Const heap);
+    Ptr<Ptr<char>> view = restore_slot(&_Const owned);
+    refcount_free(view.to_any());
+    if (argc == 5) { Ptr<char> illegal = view.read(); return 99; }
+    return 0;
+}

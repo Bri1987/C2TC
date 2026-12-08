@@ -1,0 +1,188 @@
+#ifndef C2TC_VA_ARGS_H
+#define C2TC_VA_ARGS_H
+
+#include "void.th"
+
+// 标签标识有效负载。
+enum C2TCVaArgKind { VaInt, VaUInt, VaLong, VaULong, VaFloat, VaRawPtr, VaPtr, VaRecord, VaFunction };
+_Owned struct VaArg {
+_Private:
+    enum C2TCVaArgKind kind;
+    int64_t signed_value;
+    uint64_t unsigned_value;
+    // 原生 C 浮点统一用 long double 存储，避免变参经过 double 时丢失精度。
+    long double float_value;
+    void *raw;
+    Option<AnyPtr> pointer;
+    Option<C2TCSliceStrong> record;
+    Option<C2TCByteValue> function;
+_Public:
+    _Safe enum C2TCVaArgKind tag(const This *_Borrow this) { return this->kind; }
+    _Safe int64_t signed_number(const This *_Borrow this) { return this->signed_value; }
+    _Safe uint64_t unsigned_number(const This *_Borrow this) { return this->unsigned_value; }
+    _Safe long double floating_number(const This *_Borrow this) { return this->float_value; }
+    _Safe void *raw_pointer(const This *_Borrow this) { return this->raw; }
+    _Safe const C2TCSliceStrong *_Borrow record_state(const This *_Borrow this) {
+        if (this->kind != VaRecord || this->record.is_none()) c2tc_fail("VaArgGet: expected record");
+        return c2tc_option_ref<C2TCSliceStrong>(&_Const this->record);
+    }
+    _Safe AnyPtr pointer_value(const This *_Borrow this);
+    _Safe C2TCByteValue function_value(const This *_Borrow this) {
+        if (this->kind != VaFunction || this->function.is_none())
+            c2tc_fail("VaArgGet: expected typed function pointer");
+        const C2TCByteValue *_Borrow value = c2tc_option_ref<C2TCByteValue>(&_Const this->function);
+        return value->clone();
+    }
+    _Safe VaArg empty(enum C2TCVaArgKind kind);
+    _Safe VaArg from_int(int32_t value);
+    _Safe VaArg from_uint(uint32_t value);
+    _Safe VaArg from_long(int64_t value);
+    _Safe VaArg from_ulong(uint64_t value);
+    _Safe VaArg from_float(long double value);
+    _Safe VaArg from_raw(void *value);
+    _Safe VaArg from_any(AnyPtr value);
+    _Safe VaArg from_record(C2TCSliceStrong value);
+    _Safe VaArg from_function(C2TCByteValue value);
+    _Safe VaArg clone(const This *_Borrow this);
+    ~VaArg(VaArg this) {}
+};
+// 整数负载支持提升后的 32 位或 64 位值。
+_Safe VaArg c2tc_va_from_integer<T>(T value) {
+    _Static_assert(is_integral<T>() && !is_same<T, _Bool>() && sizeof(T) <= 8,
+        "VaArg integer requires a promoted integer of at most 64 bits");
+    // 原生 enum 也按实际整数符号选择负载，不依赖排除 enum 的 signed trait。
+    if constexpr ((T)-1 < (T)0) {
+        if constexpr (sizeof(T) <= 4) { VaArg result = VaArg::from_int((int32_t)value); return result; }
+        else { VaArg result = VaArg::from_long((int64_t)value); return result; }
+    } else {
+        if constexpr (sizeof(T) <= 4) { VaArg result = VaArg::from_uint((uint32_t)value); return result; }
+        else { VaArg result = VaArg::from_ulong((uint64_t)value); return result; }
+    }
+}
+_Safe VaArg c2tc_va_from_float<T>(T value) {
+    _Static_assert(is_floating_point<T>(), "VaArg float requires a floating type");
+    VaArg result = VaArg::from_float((long double)value); return result;
+}
+_Safe VaArg c2tc_va_from_function<F>(const F *_Borrow value) {
+    return VaArg::from_function(c2tc_function_byte_value<F>(value));
+}
+_Safe VaArg c2tc_va_from_raw<T>(T value) {
+    _Static_assert(is_pointer<T>() && !is_borrow<T>() && !is_owned_pointer<T>(),
+        "VaArg raw pointer requires a raw pointer");
+    _Unsafe constexpr _Bool function = is_function<__remove_pointer<T>>();
+    if constexpr (function) return c2tc_va_from_function<T>(&_Const value);
+    else return VaArg::from_raw(_Unsafe((void *)value));
+}
+_Unsafe static C2TCNativeBorrow c2tc_va_record_borrow(void *control, _Bool write) {
+    c2tc_fail("VaArgGet: record does not support a native borrow");
+}
+_Safe VaArg c2tc_va_from_record<T>(T value) {
+    // The converter supplies value records, storing C pointers as checked handles.
+    _Unsafe {
+        const struct C2TCSliceRootOps *ops = c2tc_typed_slice_ops<T, c2tc_va_record_borrow>();
+        C2TCSliceStrong state = c2tc_new_slice_owner<T>(value, ops);
+        return VaArg::from_record(state);
+    }
+}
+_Safe VaArg c2tc_va_from_ptr<T>(Ptr<T> value) {
+    AnyPtr pointer = value.to_any();
+    VaArg result = VaArg::from_any(pointer); return result;
+}
+// 任一整数负载均可转成调用方请求的整数类型。
+_Safe T c2tc_va_get_integer<T>(const VaArg *_Borrow value) {
+    _Static_assert(is_integral<T>() && !is_same<T, _Bool>() && sizeof(T) <= 8, "VaArgGet integer requires at most 64 bits");
+    switch (value->tag()) {
+        case VaInt: case VaLong: return (T)value->signed_number();
+        case VaUInt: case VaULong: return (T)value->unsigned_number();
+        // 种类不符是源 C 的 va_arg UB；按有符号负载给出定义读法，不额外诊断。
+        default: return (T)value->signed_number();
+    }
+}
+_Safe T c2tc_va_get_float<T>(const VaArg *_Borrow value) {
+    _Static_assert(is_floating_point<T>(), "VaArgGet float requires a floating type");
+    switch (value->tag()) {
+        case VaFloat: return (T)value->floating_number();
+        case VaInt: case VaLong: return (T)value->signed_number();
+        // 种类不符是源 C 的 va_arg UB；按浮点负载给出定义读法。
+        default: return (T)value->floating_number();
+    }
+}
+// Function restoration checks the exact signature and safety qualifier.
+_Safe void c2tc_va_restore_function<F>(C2TCByteValue value, F *_Borrow target) {
+    c2tc_copy_function_byte_value<F>(&_Const value, target);
+}
+_Safe T c2tc_va_get_raw<T>(const VaArg *_Borrow value) {
+    _Static_assert(is_pointer<T>() && !is_borrow<T>() && !is_owned_pointer<T>(),
+        "VaArgGet raw pointer requires a raw pointer");
+    _Unsafe constexpr _Bool function = is_function<__remove_pointer<T>>();
+    if constexpr (function) {
+        T result = nullptr;
+        if (value->tag() == VaFunction)
+            c2tc_va_restore_function<T>(value->function_value(), &_Mut result);
+        else if (value->raw_pointer() != nullptr)
+            c2tc_fail("VaArgGet: function pointer has no type identity");
+        return result;
+    } else return _Unsafe((T)value->raw_pointer());
+}
+_Safe AnyPtr c2tc_va_get_any(const VaArg *_Borrow value);
+_Safe Ptr<T> c2tc_va_get_ptr<T>(const VaArg *_Borrow value) {
+    AnyPtr pointer = c2tc_va_get_any(value);
+    Ptr<T> result = c2tc_ptr_from_any_default<T>(&_Const pointer); return result;
+}
+// clone VaArg 共享 Rc，取具体记录时才 Clone 记录值。
+_Safe T c2tc_va_record_get<T>(const VaArg *_Borrow value) {
+    const C2TCSliceStrong *_Borrow state = value->record_state();
+    if (!state->has_type(c2tc_field_type_token<T>)) c2tc_fail("VaArgGet: record type mismatch");
+    const T *_Borrow record = c2tc_borrow_root_value<T>(state);
+    return record->c2tc_va_clone();
+}
+// 生成代码的变参包视图：长度取自真实数组，空包借用调用者同域哑元。
+// 只接受实际的 FixedArray，不以任意容器的 length/get 约定证明容量。
+static inline _Safe Slice<VaArg> c2tc_va_pack_slice(const FixedArray<VaArg> *_Borrow pack,
+                                         const VaArg *_Borrow empty) {
+    size_t length = pack->length();
+    const VaArg *_Borrow first = length == 0 ? empty : pack->get(0);
+    Slice<VaArg> result = { .ptr = first, .len = length };
+    return result;
+}
+static inline _Safe C2TCByteValue c2tc_va_get_function_value(const VaArg *_Borrow value) {
+    return value->function_value();
+}
+
+// Keep the spelled callback type when its parameters carry ownership.
+#define C2TC_VA_FROM_FUNCTION(value) ({ \
+    __typeof__(0 ? (value) : (value)) __c2tc_fn = (value); \
+    VaArg __c2tc_arg = c2tc_va_from_function<__typeof__(__c2tc_fn)>(&_Const __c2tc_fn); \
+    __c2tc_arg; \
+})
+#define C2TC_VA_AS_FUNCTION(type, value) ({ \
+    type __c2tc_fn = nullptr; \
+    C2TCByteValue __c2tc_function_value = (value); \
+    c2tc_va_restore_function<type>(__c2tc_function_value, &_Mut __c2tc_fn); \
+    __c2tc_fn; \
+})
+
+// 读取当前参数后释放借用，再移动游标。
+typedef C2TCVaReader<T, A> = _Safe T (*)(const A *_Borrow);
+// A 由 cursor 推导；立即读取复用 Ptr 的原生借用，reader 只依赖当前参数。
+_Safe T c2tc_va_read<T, A>(const A *_Borrow value, C2TCVaReader<T, A> *_Borrow reader) {
+    T result = (*reader)(value); return result;
+}
+_Safe T c2tc_va_peek<T, A>(const Ptr<A> *_Borrow cursor, C2TCVaReader<T, A> reader) {
+    T result = c2tc_ptr_with<A, T, C2TCVaReader<T, A>>(cursor, c2tc_va_read<T, A>, &_Mut reader); return result;
+}
+_Safe T c2tc_va_arg<T>(Ptr<VaArg> *_Borrow cursor, C2TCVaReader<T, VaArg> reader) {
+    T result = c2tc_va_peek<T>(cursor, reader);
+    cursor->advance(1);
+    return result;
+}
+
+// 对应 (*ap.borrow_mut()).arg()；取参结束后释放槽的可变借用。
+_Safe T c2tc_va_arg_in_value<T>(
+    const Value<Ptr<VaArg>> *_Borrow list, C2TCVaReader<T, VaArg> reader) {
+    RefMut<Ptr<VaArg>> guard = list->deref()->borrow_mut();
+    T result = c2tc_va_arg<T>(guard.deref(), reader);
+    return result;
+}
+
+#endif

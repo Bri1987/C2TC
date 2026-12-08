@@ -1,0 +1,4 @@
+#include "common/bindings.th"
+#include "locale/locale.th"
+
+C2TC_RULE(f1, refcount_setlocale)

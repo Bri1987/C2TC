@@ -1,0 +1,8 @@
+#include "poll_basic.th"
+
+_Safe int poll_check_other(const Pollfd * _Borrow item) {
+    if (item->fd != 17) return 1;
+    if (item->events != 5) return 2;
+    if (item->revents != 0) return 3;
+    return 0;
+}

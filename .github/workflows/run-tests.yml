@@ -1,0 +1,42 @@
+name: "Run tests"
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+
+    runs-on: ubuntu-24.04
+    name: Run Tests (ubuntu-24.04, ${{ matrix.build_type }})
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup LLVM
+        uses: ZhongRuoyu/setup-llvm@v0
+        with:
+          llvm-version: 22
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DCMAKE_C_COMPILER="$LLVM_PATH/bin/clang" -DCMAKE_CXX_COMPILER="$LLVM_PATH/bin/clang++" \
+            -DCMAKE_PREFIX_PATH="$LLVM_PATH"
+
+      - name: Run frontend and compatibility tests
+        run: cmake --build build --parallel 2 --target check-converter2-source check-converter2-state check-compat-linkage

@@ -1,0 +1,7 @@
+#include "common/bindings.th"
+#include "stat/stat.th"
+
+C2TC_TYPE_RULE(t1, (Stat), (Stat){0})
+C2TC_RULE(f1, refcount_stat)
+C2TC_RULE(f2, refcount_fstat)
+C2TC_RULE(f3, refcount_mkdir)

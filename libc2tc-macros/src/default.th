@@ -1,0 +1,28 @@
+#ifndef C2TC_MACROS_DEFAULT_H
+#define C2TC_MACROS_DEFAULT_H
+#include "fields.th"
+
+// 对应 Rust 内建 Default 派生；定长数组/嵌套记录的实际初始化式仍由 converter 提供。
+#define C2TC_FIELD_DEFAULT(type, name, offset, width, initial, copy, kind, repr) \
+    C2TC_UNPAREN type __c2tc_field_##name = C2TC_UNPAREN initial;
+#define C2TC_DEFINE_DEFAULT(type, fields) \
+    __attribute__((weak)) _Safe C2TC_UNPAREN type \
+    C2TC_UNPAREN type::default_value(void) { \
+        fields(C2TC_FIELD_DEFAULT) \
+        C2TC_UNPAREN type value = { fields(C2TC_FIELD_INITIALIZER) }; \
+        return value; \
+    }
+
+// 对应系统记录 Default；数组容量与工厂由模块指定，不改变各模块初始化约定。
+#define C2TC_NATIVE_DEFAULT_Value(T, width, factory) 0
+#define C2TC_NATIVE_DEFAULT_Pointer(T, width, factory) Ptr<C2TC_UNPAREN T>::null()
+#define C2TC_NATIVE_DEFAULT_Record(T, width, factory) C2TC_UNPAREN T::default_value()
+#define C2TC_NATIVE_DEFAULT_Array(T, width, factory) factory<C2TC_UNPAREN T>(width)
+#define C2TC_NATIVE_FIELD_DEFAULT(C, kind, T, name, start, width) .name = C2TC_NATIVE_DEFAULT_##kind(T, width, C),
+#define C2TC_DEFINE_NATIVE_DEFAULT_WITH_ARRAY(T, fields, factory) \
+    _Safe T T::default_value(void) { \
+        T result = { fields(C2TC_NATIVE_FIELD_DEFAULT, factory) }; return result; \
+    }
+#define C2TC_DEFINE_NATIVE_DEFAULT(T, fields) C2TC_DEFINE_NATIVE_DEFAULT_WITH_ARRAY(T, fields, )
+
+#endif

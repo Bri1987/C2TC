@@ -1,0 +1,175 @@
+// 复用字段/源布局夹具；main 不执行旧访问接口的断言。
+#define main original_field_main
+#include "field_core.tc"
+#undef main
+
+_Safe void root_check(_Bool ok) { if (!ok) _Unsafe c2tc_ptr_fail("root borrow contract"); }
+// 借用依附升级后的根；原始 Value 变量仍可替换，旧分配由该根保活到访问结束。
+_Safe void check_source_replacement(void) {
+    int before = 0; _Unsafe before = frame_drops;
+    Value<Frame> source = Value<Frame>::new(RefCell<Frame>::new(frame_new(10)));
+    Ptr<Frame> base = Ptr<Frame>::from_stack_single(&_Const source);
+    Ptr<int> field = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 0);
+    {
+        StrongPtr<int> root = field.upgrade();
+        {
+            BorrowMut<int> guard = root.borrow_mut();
+            Value<Frame> replacement = Value<Frame>::new(RefCell<Frame>::new(frame_new(100)));
+            safe_swap<Value<Frame>>(&_Mut source, &_Mut replacement);
+            c2tc_discard<Value<Frame>>(replacement);
+            *guard.deref() = 88;
+            root_check(*guard.deref() == 88);
+        }
+        RefImmut<Frame> current = source.deref()->borrow_immut();
+        root_check(current.deref()->lead == 100);
+        _Unsafe root_check(frame_drops == before);
+    }
+    _Unsafe root_check(frame_drops == before + 1);
+}
+_Safe void exercise_root(const Ptr<int> *_Borrow pointer, const Value<Frame> *_Borrow owner) {
+    {
+        StrongPtr<int> root = pointer->upgrade();
+        {
+            BorrowMut<int> guard = root.borrow_mut();
+            root_check(owner->strong_ref_count() == 2);
+            root_check(owner->deref()->borrow_count.get() == -1);
+            *guard.deref() = 72;
+        }
+        root_check(owner->strong_ref_count() == 2);
+        root_check(owner->deref()->borrow_count.get() == 0);
+        BorrowRef<int> guard = root.borrow();
+        root_check(*guard.deref() == 72);
+    }
+    root_check(owner->strong_ref_count() == 1);
+    root_check(owner->deref()->borrow_count.get() == 0);
+    {
+        StrongPtr<int> root = pointer->upgrade();
+        {
+            BorrowRef<int> first = root.borrow();
+            BorrowRef<int> second = root.borrow();
+            BorrowRef<int> moved = first;
+            root_check(owner->deref()->borrow_count.get() == 2);
+            root_check(owner->strong_ref_count() == 2);
+            root_check(*moved.deref() == *second.deref());
+        }
+        root_check(owner->deref()->borrow_count.get() == 0);
+    }
+}
+
+#if defined(C2TC_ESCAPE_STRONG_NESTED)
+_Safe const C2TCMetadataHeader *_Borrow _Nullable escape_strong_nested(const Ptr<int> *_Borrow pointer) {
+    StrongPtr<int> owner = pointer->upgrade();
+    struct StrongPtrStorage storage = owner.storage();
+    return storage.nested_metadata;
+}
+#elif defined(C2TC_ESCAPE_STRONG_FIELD)
+_Safe const C2TCFieldRoot *_Borrow _Nullable escape_strong_field(const Value<Frame> *_Borrow value) {
+    Ptr<int> field = c2tc_value_field_ptr<Frame, int>(value, frame_record(), 0);
+    StrongPtr<int> owner = field.upgrade();
+    struct StrongPtrStorage storage = owner.storage();
+    return storage.field_root;
+}
+#elif defined(C2TC_ESCAPE_METADATA)
+_Safe const int *_Borrow escape_metadata(_TC_UNUSED const int *_Borrow anchor) {
+    RcSlot<int> slot = RcSlot<int>::empty(0);
+    const int *_Borrow value = c2tc_metadata_value<int>(slot.metadata_ref());
+    return value;
+}
+#elif defined(C2TC_FORGE_NESTED_PTR)
+// 类型擦除头部不承担所有权；Safe 代码不能将任意地址接入 Ptr。
+_Safe PtrKind<int> forge_nested_ptr(void) {
+    ErasedPtrKind stored = ErasedPtrKind::projection(ErasedRc::empty(), PtrNested, 0);
+    return PtrKind<int>::from_stored(stored);
+}
+#elif defined(C2TC_ESCAPE)
+_Safe BorrowMut<int> escape(const Ptr<int> *_Borrow pointer) {
+    StrongPtr<int> root = pointer->upgrade();
+    BorrowMut<int> guard = root.borrow_mut();
+    return guard;
+}
+#elif defined(C2TC_ESCAPE_MAKE_READ)
+_Safe BorrowRef<int> escape_make_read(const struct C2TCBorrowAnchor *_Borrow anchor) {
+    int local = 1;
+    BorrowRef<int> guard = BorrowRef<int>::make(anchor, C2TCNativeBorrow::empty(), &_Const local);
+    return guard;
+}
+#elif defined(C2TC_ESCAPE_MAKE_WRITE)
+_Safe BorrowMut<int> escape_make_write(const struct C2TCBorrowAnchor *_Borrow anchor) {
+    int local = 1;
+    BorrowMut<int> guard = BorrowMut<int>::make(anchor, C2TCNativeBorrow::empty(), &_Mut local);
+    return guard;
+}
+#elif defined(C2TC_ESCAPE_MAP_CONTEXT)
+_Safe const int *_Borrow select_context(const int *_Borrow source, const int *_Borrow context) {
+    return context;
+}
+_Safe BorrowRef<int> escape_map_context(const StrongPtr<int> *_Borrow root) {
+    int local = 1;
+    BorrowRef<int> source = root->borrow();
+    BorrowRef<int> mapped = c2tc_map_read<int, int, const int *_Borrow>(source, select_context, &_Const local);
+    return mapped;
+}
+#elif defined(C2TC_MOVE_ROOT)
+_Safe void move_root(const Ptr<int> *_Borrow pointer) {
+    StrongPtr<int> root = pointer->upgrade();
+    BorrowMut<int> guard = root.borrow_mut();
+    StrongPtr<int> moved = root;
+    *guard.deref() = 99;
+}
+#elif defined(C2TC_ESCAPE_PLACE)
+_Safe const int *_Borrow root_lead(const Frame *_Borrow value) { return &_Const value->lead; }
+_Safe int *_Borrow root_lead_mut(Frame *_Borrow value) { return &_Mut value->lead; }
+_Safe BorrowMut<int> escape_place(const Ptr<Frame> *_Borrow pointer) {
+    FieldPlace<Ptr<Frame>, Frame, int> place = FieldPlace<Ptr<Frame>, Frame, int>::new(pointer, root_lead, root_lead_mut);
+    C2TCPlaceRoot<__typeof__(place)> root = place.place_root();
+    BorrowMut<int> guard = place.borrow_mut(&_Const root);
+    return guard;
+}
+#elif defined(C2TC_ESCAPE_ROOT_VALUE)
+_Safe const RefCell<int> *_Borrow escape_root_value(const Ptr<int> *_Borrow pointer) {
+    C2TCSliceStrong owner = pointer->lock_source_root();
+    _Unsafe const RefCell<int> *_Borrow cell = c2tc_borrow_root_value<RefCell<int>>(&_Const owner);
+    return cell;
+}
+#elif defined(C2TC_ESCAPE_FIXED_READ)
+_Safe Slice<int> escape_fixed_read(void) {
+    Vec<int> values = Vec<int>::new();
+    values.push(9);
+    FixedArray<int> array = FixedArray<int>::from_vec(values);
+    Slice<int> slice = c2tc_fixed_slice<int>(&_Const array);
+    return slice;
+}
+#elif defined(C2TC_ESCAPE_FIXED_WRITE)
+_Safe SliceMut<int> escape_fixed_write(void) {
+    Vec<int> values = Vec<int>::new();
+    values.push(9);
+    FixedArray<int> array = FixedArray<int>::from_vec(values);
+    SliceMut<int> slice = c2tc_fixed_slice_mut<int>(&_Mut array);
+    return slice;
+}
+#elif defined(C2TC_ESCAPE_SLICE)
+_Safe ByteSliceBorrow<unsigned char> escape_slice(const Ptr<unsigned char> *_Borrow pointer) {
+    StrongPtr<unsigned char> root = pointer->upgrade();
+    ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, 1, 0, 0);
+    return guard;
+}
+#else
+_Safe int main(int argc, char **argv) {
+    check_source_replacement();
+    Value<Frame> owner = Value<Frame>::new(RefCell<Frame>::new(frame_new(10)));
+    Ptr<Frame> base = Ptr<Frame>::from_stack_single(&_Const owner);
+    Ptr<int> field = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 0);
+    exercise_root(&_Const field, &_Const owner);
+    Ptr<FixedArray<int>> items = c2tc_field_ptr<Frame, FixedArray<int>>(&_Const base, frame_record(), 12);
+    Ptr<int> nested = c2tc_array_decay<int>(&_Const items);
+    exercise_root(&_Const nested, &_Const owner);
+    Ptr<Vec<int>> values = c2tc_field_ptr<Frame, Vec<int>>(&_Const base, frame_record(), 24);
+    Ptr<int> vector = c2tc_vec_decay<int>(&_Const values);
+    exercise_root(&_Const vector, &_Const owner);
+    StrongPtr<int> root = field.upgrade();
+    BorrowMut<int> guard = root.borrow_mut();
+    if (argc == 2) { RefMut<Frame> conflict = owner.deref()->borrow_mut(); }
+    if (argc == 3) { RefImmut<Frame> conflict = owner.deref()->borrow_immut(); }
+    return 0;
+}
+#endif

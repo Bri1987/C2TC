@@ -1,0 +1,31 @@
+#ifndef C2TC_RULE_SHIM_IFADDRS_H
+#define C2TC_RULE_SHIM_IFADDRS_H
+
+#include "socket/shim.th"
+#include <ifaddrs.h>
+#include "libc2tc_macros.th"
+
+// 字段内联，Ptr 克隆不接管指向对象的释放责任。
+_Owned struct Ifaddrs {
+_Public:
+    Ptr<Ifaddrs> ifa_next;
+    Ptr<char> ifa_name;
+    uint32_t ifa_flags;
+    Ptr<Sockaddr> ifa_addr;
+    Ptr<Sockaddr> ifa_netmask;
+
+    ~Ifaddrs(Ifaddrs this) {
+    }
+};
+
+_Safe Ifaddrs Ifaddrs::default_value(void);
+_Safe Ifaddrs Ifaddrs::clone(const This * _Borrow this);
+
+// 对应 Record/ByteRepr 派生；方法与原生 _Impl 只在本模块定义一次。
+C2TC_DECLARE_NATIVE_RECORD(Ifaddrs)
+_Safe C2TCByteRepr<Ifaddrs> c2tc_ifaddrs_byte_repr(void);
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Ifaddrs, c2tc_ifaddrs_byte_repr())
+
+#endif

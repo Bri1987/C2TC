@@ -1,0 +1,30 @@
+#include "locale.th"
+#include "common/native.th"
+#include <string.h>
+
+// 复用受检输入和驻留缓存；返回名称不可 delete，不暴露系统静态缓冲区。
+_Safe Ptr<char> refcount_setlocale(int category, Ptr<char> locale) {
+    Vec<unsigned char> name = Vec<unsigned char>::new();
+    if (!locale.is_null()) {
+        Vec<unsigned char> bytes = c2tc_rule_c_string(locale);
+        safe_swap<Vec<unsigned char>>(&_Mut name, &_Mut bytes);
+    }
+    Ptr<int> error = cpp2rust_errno(); int previous = error.read();
+    const char *argument = nullptr;
+    if (!name.is_empty()) {
+        const unsigned char *_Borrow data = name.get(0);
+        argument = _Unsafe((const char *)(const unsigned char *)data);
+    }
+    const char *value = nullptr;
+    int failure;
+    _Unsafe {
+        // 调用前同步建模 errno，失败时捕获系统实际结果。
+        errno = previous;
+        value = setlocale(category, argument);
+        failure = errno;
+    }
+    if (value == nullptr) { error.write(failure); return Ptr<char>::null(); }
+    _Unsafe Slice<unsigned char> bytes = c2tc_rule_c_string_view((const char *_Borrow)value);
+    Ptr<char> result = c2tc_from_string_literal<char, unsigned char>(bytes);
+    return result;
+}

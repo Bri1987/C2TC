@@ -1,0 +1,35 @@
+#ifndef C2TC_RULE_SHIM_PWD_H
+#define C2TC_RULE_SHIM_PWD_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include <pwd.h>
+#include <stdint.h>
+#include "libc2tc_macros.th"
+
+// 字段内联，指针仍为当前统一 Ptr。
+_Owned struct Passwd {
+_Public:
+    // 对应源 Ptr<i8>；保留 C 字节及 NULL，非空名称包含终止 NUL。
+    Ptr<char> pw_name;
+    Ptr<char> pw_passwd;
+    uid_t pw_uid;
+    gid_t pw_gid;
+    Ptr<char> pw_gecos;
+    Ptr<char> pw_dir;
+    Ptr<char> pw_shell;
+
+    ~Passwd(Passwd this) {
+    }
+};
+
+_Safe Passwd Passwd::clone(const This * _Borrow this);
+
+// 对应 Record/ByteRepr 派生；按源 C 布局提供定位和编解码。
+C2TC_DECLARE_NATIVE_RECORD(Passwd)
+_Safe C2TCByteRepr<Passwd> c2tc_passwd_byte_repr(void);
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Passwd, c2tc_passwd_byte_repr())
+
+#endif

@@ -1,0 +1,11 @@
+#include "pwd_basic.th"
+
+_Safe int c2tc_test_pwd_other(const Passwd * _Borrow user) {
+    if (user->pw_uid != 501) return 1;
+    if (user->pw_gid != 20) return 2;
+    if (user->pw_name.read() != 'a') return 3;
+    Ptr<char> second = user->pw_name.offset_by(1);
+    Ptr<char> end = user->pw_name.offset_by(3);
+    if (second.read() != 'd' || end.read() != 0) return 4;
+    return 0;
+}

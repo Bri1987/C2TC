@@ -1,0 +1,6 @@
+#ifndef C2TC_RULE_LOCALE_H
+#define C2TC_RULE_LOCALE_H
+#include "cstr.th"
+#include <locale.h>
+_Safe Ptr<char> refcount_setlocale(int a0, Ptr<char> a1);
+#endif

@@ -1,0 +1,14 @@
+#include "libc2tc.th"
+#include "libc2tc_macros.th"
+
+// 操作体与下标仍在调用者的 Safe 域，不能借宏内部 Unsafe 放宽检查。
+_Safe int main(void) {
+    Value<int> owner = Value<int>::new(RefCell<int>::new(0));
+    Ptr<int> ptr = Ptr<int>::from_stack_single(&_Const owner);
+#ifdef C2TC_UNSAFE_INDEX
+    C2TC_WITH_MUT_AT((int), &_Const ptr, puts("unsafe"), value, *value += 1);
+#else
+    C2TC_WITH_MUT((int), &_Const ptr, value, { puts("unsafe"); *value += 1; });
+#endif
+    return 0;
+}

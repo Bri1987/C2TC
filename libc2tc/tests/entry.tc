@@ -1,0 +1,46 @@
+#include "entry.th"
+
+// 复用旧手写 entry 探针；原生参数准备是 Unsafe，实际指针访问走 Safe 路径。
+_Unsafe Ptr<Ptr<char>> expired_argv(char **native) {
+    C2TCArgv owner = C2TCArgv::from_native(native);
+    Ptr<Ptr<char>> result = owner.as_ptr(); return result;
+}
+_Unsafe Ptr<char> expired_argument(char **native) {
+    C2TCArgv owner = C2TCArgv::from_native(native);
+    Ptr<Ptr<char>> args = owner.as_ptr(); Ptr<char> result = args.read(); return result;
+}
+_Unsafe StrongPtr<char> retained_root(char **native) {
+    C2TCArgv owner = C2TCArgv::from_native(native);
+    Ptr<Ptr<char>> args = owner.as_ptr(); Ptr<char> first = args.read();
+    StrongPtr<char> root = first.upgrade(); return root;
+}
+_Unsafe int main(int argc, char **argv) {
+    char first[] = "hello", empty[] = "", unicode[] = "\xc3\xa9";
+    char *native[] = { first, empty, unicode, NULL };
+    if (argc == 2) { Ptr<Ptr<char>> args = expired_argv(native); Ptr<char> text = args.read(); int result = text.read(); return result; }
+    if (argc == 3) { Ptr<char> text = expired_argument(native); int result = text.read(); return result; }
+    if (argc == 8) {
+        char raw[3] = { (char)0xff, (char)0x80, 0 }; char *native_bytes[] = { raw, NULL };
+        C2TCArgv owner = C2TCArgv::from_native(native_bytes);
+        Ptr<Ptr<char>> args = owner.as_ptr(); Ptr<char> text = args.read(), sentinel = args.read_at(1);
+        if ((unsigned char)text.read() != 0xff || (unsigned char)text.read_at(1) != 0x80 || text.read_at(2) != 0 || !sentinel.is_null()) return 7;
+    }
+    C2TCArgv owner = C2TCArgv::from_native(native);
+    C2TCArgv no_args = C2TCArgv::from_native(NULL);
+    _Safe {
+        Ptr<Ptr<char>> args = owner.as_ptr();
+        if (argc == 4) { Ptr<char> missing = args.read_at(4); return 1; }
+        Ptr<char> text = args.read();
+        if (argc == 5) { char missing = text.read_at(10); return 1; }
+        if (argc == 6) { text.delete(); return 1; }
+        if (argc == 7) { StrongPtr<char> held_root = text.upgrade(); BorrowRef<char> held = held_root.borrow(); Ptr<char> other = args.read_at(2); other.write(0); return 1; }
+        int result = entry_check(args.clone()); if (result) return result;
+        Ptr<Ptr<char>> none = no_args.as_ptr(); Ptr<char> null = none.read();
+        if (!null.is_null()) return 4;
+    }
+    if (first[0] != 'h' || unicode[0] != (char)0xc3) return 5;
+    StrongPtr<char> held_root = retained_root(native);
+    BorrowRef<char> held = held_root.borrow();
+    _Safe { if (*held.deref() != 'h') return 6; }
+    return 0;
+}

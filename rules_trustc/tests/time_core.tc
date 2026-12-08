@@ -1,0 +1,142 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "time/time.th"
+#include "compat.th"
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#ifdef __APPLE__
+#define st_atim st_atimespec
+#define st_mtim st_mtimespec
+#endif
+_Safe int time_defaults(void);
+
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Unsafe static _Bool equals(const Ptr<char> *_Borrow value, const char *expected) {
+    Vec<unsigned char> bytes = value->to_c_u8_bytes(); if (bytes.length() != strlen(expected)) return 0;
+    for (size_t i = 0; i < bytes.length(); ++i) if (*bytes.get(i) != (unsigned char)expected[i]) return 0;
+    return 1;
+}
+_Safe static Ptr<Tm> broken(void) { Tm value = (Tm){.tm_zone = Ptr<char>::null()}; Ptr<Tm> result = Ptr<Tm>::alloc(value); return result; }
+_Safe static Ptr<Timespec> spec(void) { Timespec value = (Timespec){0}; Ptr<Timespec> result = Ptr<Timespec>::alloc(value); return result; }
+_Safe static Ptr<Timeval> timeval_value(time_t sec, suseconds_t usec) {
+    Timeval value = { .tv_sec = sec, .tv_usec = usec }; Ptr<Timeval> result = Ptr<Timeval>::alloc(value); return result;
+}
+_Unsafe static int check_clocks(void) {
+    Ptr<time_t> seconds = Ptr<time_t>::alloc(0); time_t before = time(NULL);
+    time_t result = refcount_time(seconds.clone()); time_t after = time(NULL);
+    if (seconds.read() != result || result < before || result > after || refcount_time(Ptr<time_t>::null()) < before) return 1;
+    Ptr<Timespec> output = spec();
+    if (refcount_clock_gettime(CLOCK_REALTIME, output.clone()) != 0) return 2;
+    { StrongPtr<Timespec> guard_root = output.upgrade(); BorrowRef<Timespec> guard = guard_root.borrow(); if (guard.deref()->tv_sec < before || guard.deref()->tv_nsec < 0 || guard.deref()->tv_nsec >= 1000000000) return 3; }
+    if (refcount_clock_gettime(CLOCK_MONOTONIC, output.clone()) != 0 || refcount_clock_gettime(CLOCK_MONOTONIC_RAW, output.clone()) != 0) return 4;
+    { StrongPtr<Timespec> guard_root = output.upgrade(); BorrowMut<Timespec> guard = guard_root.borrow_mut(); guard.deref()->tv_sec = 7; guard.deref()->tv_nsec = 8; }
+    Ptr<int> error = cpp2rust_errno();
+    if (refcount_clock_gettime((clockid_t)1234567, output.clone()) != -1 || error.read() != EINVAL) return 5;
+    { StrongPtr<Timespec> guard_root = output.upgrade(); BorrowRef<Timespec> guard = guard_root.borrow(); if (guard.deref()->tv_sec != 7 || guard.deref()->tv_nsec != 8) return 6; }
+    // 系统调用失败时不升级目标，符合原 match 的错误分支。
+    if (refcount_clock_gettime((clockid_t)1234567, Ptr<Timespec>::null()) != -1 || error.read() != EINVAL) return 7;
+    Ptr<Timeval> tv = timeval_value(0, 0); Ptr<int> opaque = Ptr<int>::alloc(17); AnyPtr ignored = opaque.to_any(); opaque.delete();
+    if (refcount_gettimeofday(tv.clone(), ignored) != 0) return 8;
+    { StrongPtr<Timeval> guard_root = tv.upgrade(); BorrowRef<Timeval> guard = guard_root.borrow(); if (guard.deref()->tv_sec < before || guard.deref()->tv_usec < 0 || guard.deref()->tv_usec >= 1000000) return 9; }
+    seconds.delete(); output.delete(); tv.delete(); return 0;
+}
+_Unsafe static int check_calendar(void) {
+    Ptr<time_t> seconds = Ptr<time_t>::alloc(0); Ptr<Tm> output = broken();
+    Ptr<Tm> result = refcount_gmtime_r(seconds.clone(), output.clone()); if (!result.eq(&_Const output)) return 10;
+    time_t epoch = 0; struct tm native_utc;
+    if (gmtime_r(&epoch, &native_utc) == NULL) return 10;
+    {
+        StrongPtr<Tm> guard_root = output.upgrade();
+        BorrowRef<Tm> guard = guard_root.borrow();
+        if (guard.deref()->tm_year != 70 || guard.deref()->tm_mon != 0 || guard.deref()->tm_mday != 1 || guard.deref()->tm_wday != 4 || guard.deref()->tm_yday != 0 || guard.deref()->tm_hour || guard.deref()->tm_isdst || guard.deref()->tm_gmtoff || !equals(&_Const guard.deref()->tm_zone, native_utc.tm_zone)) return 11;
+    }
+    // July 1, 2024 00:00 UTC = June 30, 20:00 EDT。
+    seconds.write((time_t)1719792000); Ptr<Tm> local = refcount_localtime_r(seconds.clone(), output.clone()); if (!local.eq(&_Const output)) return 12;
+    Ptr<char> zone = Ptr<char>::null();
+    {
+        StrongPtr<Tm> guard_root = output.upgrade();
+        BorrowRef<Tm> guard = guard_root.borrow(); zone = guard.deref()->tm_zone.clone();
+        if (guard.deref()->tm_year != 124 || guard.deref()->tm_mon != 5 || guard.deref()->tm_mday != 30 || guard.deref()->tm_hour != 20 || guard.deref()->tm_isdst != 1 || guard.deref()->tm_gmtoff != -14400 || !equals(&_Const zone, "EDT")) return 13;
+    }
+    // 后续查询不改变先前返回的时区名称；原生范围、失败 errno 和不写输出以系统为准。
+    seconds.write(0); Ptr<Tm> again = refcount_localtime_r(seconds.clone(), output.clone());
+    if (!equals(&_Const zone, "EDT")) return 14;
+    zone.delete(); Ptr<int> error = cpp2rust_errno();
+    time_t boundaries[6] = {-377705023201LL, -377705023202LL, 253402207200LL, 253402207201LL, INT64_MIN, INT64_MAX};
+    for (size_t i = 0; i < 6; ++i) {
+        for (int local = 0; local < 2; ++local) {
+            time_t value = boundaries[i]; struct tm expected;
+            errno = 0; struct tm *decoded = local ? localtime_r(&value, &expected) : gmtime_r(&value, &expected); int saved = errno;
+            seconds.write(value); { StrongPtr<Tm> guard_root = output.upgrade(); BorrowMut<Tm> guard = guard_root.borrow_mut(); guard.deref()->tm_year = 77; }
+            Ptr<Tm> result = local ? refcount_localtime_r(seconds.clone(), output.clone()) : refcount_gmtime_r(seconds.clone(), output.clone());
+            StrongPtr<Tm> guard_root = output.upgrade();
+            BorrowRef<Tm> guard = guard_root.borrow(); const Tm *_Borrow actual = guard.deref();
+            if (decoded == NULL) {
+                if (!result.is_null() || error.read() != saved || actual->tm_year != 77) return 15;
+            } else if (!result.eq(&_Const output) || actual->tm_year != expected.tm_year || actual->tm_mon != expected.tm_mon ||
+                actual->tm_mday != expected.tm_mday || actual->tm_hour != expected.tm_hour || actual->tm_min != expected.tm_min || actual->tm_sec != expected.tm_sec ||
+                actual->tm_wday != expected.tm_wday || actual->tm_yday != expected.tm_yday || actual->tm_isdst != expected.tm_isdst || actual->tm_gmtoff != expected.tm_gmtoff ||
+                !equals(&_Const actual->tm_zone, expected.tm_zone)) return 16;
+        }
+    }
+    // 系统失败仍不升级输出，允许空输出指针。
+    seconds.write(INT64_MAX); Ptr<Tm> failed = refcount_gmtime_r(seconds.clone(), Ptr<Tm>::null());
+    if (!failed.is_null() || error.read() != EOVERFLOW) return 17;
+    seconds.delete(); output.delete(); return 0;
+}
+_Unsafe static int check_files(const char *name) {
+    Ptr<char> path = text(name);
+    Vec<Timeval> values = Vec<Timeval>::new(); Timeval atime = { .tv_sec = 100, .tv_usec = 123456 }, mtime = { .tv_sec = 200, .tv_usec = 654321 };
+    values.push(atime); values.push(mtime); FixedArray<Timeval> array = FixedArray<Timeval>::from_vec(values);
+    Ptr<Timeval> times = Ptr<Timeval>::alloc_array(array);
+    if (refcount_utimes(path.clone(), times.clone()) != 0) return 30;
+    struct stat actual; if (stat(name, &actual) != 0 || actual.st_atim.tv_sec != 100 || actual.st_atim.tv_nsec != 123456000 || actual.st_mtim.tv_sec != 200 || actual.st_mtim.tv_nsec != 654321000) return 31;
+    { StrongPtr<Timeval> guard_root = times.upgrade(); BorrowMut<Timeval> guard = guard_root.borrow_mut(); guard.deref()->tv_usec = -1; }
+    struct timeval invalid[2] = {{.tv_sec = 100, .tv_usec = -1}, {.tv_sec = 200, .tv_usec = 654321}};
+    errno = 0; int expected = utimes(name, invalid), saved = errno;
+    Ptr<int> error = cpp2rust_errno(); error.write(123);
+    if (refcount_utimes(path.clone(), times.clone()) != expected || error.read() != (expected < 0 ? saved : 123)) return 32;
+    { StrongPtr<Timeval> guard_root = times.upgrade(); BorrowMut<Timeval> guard = guard_root.borrow_mut(); guard.deref()->tv_usec = 0; }
+    time_t before = time(NULL);
+    if (refcount_utimes(path.clone(), Ptr<Timeval>::null()) != 0) return 34;
+    time_t after = time(NULL);
+    if (stat(name, &actual) != 0 || actual.st_atim.tv_sec < before || actual.st_atim.tv_sec > after ||
+        actual.st_mtim.tv_sec < before || actual.st_mtim.tv_sec > after) return 35;
+    if (unlink(name) != 0 || refcount_utimes(path.clone(), times.clone()) != -1 || error.read() != ENOENT) return 33;
+    path.delete(); times.delete(); return 0;
+}
+_Unsafe static int check_raw(void) {
+    time_t value = 0; time_t result = time(&value); if (result != value || result < 0) return 40;
+    struct timespec native; if (clock_gettime(CLOCK_MONOTONIC, &native) != 0 || native.tv_nsec < 0 || native.tv_nsec >= 1000000000) return 41;
+    value = 0; struct tm broken; if (gmtime_r(&value, &broken) != &broken || broken.tm_year != 70 || broken.tm_mday != 1) return 42;
+    if (localtime_r(&value, &broken) != &broken || broken.tm_gmtoff != -18000) return 43;
+    struct timeval tv; if (gettimeofday(&tv, NULL) != 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000) return 44;
+    char path[] = "/tmp/cpp2trustc-time-raw-XXXXXX"; int fd = mkstemp(path); if (fd < 0) return 45; close(fd);
+    struct timeval times[2] = {{.tv_sec = 100, .tv_usec = 0}, {.tv_sec = 200, .tv_usec = 0}};
+    int status = utimes(path, times); unlink(path); if (status != 0) return 46; return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc == 2) { Ptr<Tm> result = refcount_gmtime_r(Ptr<time_t>::null(), broken()); _Bool is_null = result.is_null(); return is_null; }
+        if (argc == 3) return refcount_gettimeofday(Ptr<Timeval>::null(), c2tc_any_null());
+        if (argc == 4) { Ptr<char> path = text("/proc/self/c2tc-time-missing"); int result = refcount_utimes(path, Ptr<Timeval>::null()); Ptr<int> error = cpp2rust_errno(); int observed = error.read(); int status = result == -1 && observed == ENOENT ? 0 : 36; return status; }
+        if (argc == 5) { Ptr<Timespec> stale = spec(); stale.delete(); return refcount_clock_gettime(CLOCK_REALTIME, stale); }
+        if (argc == 6) { Ptr<Timespec> value = spec(); StrongPtr<Timespec> held_root = value.upgrade(); BorrowRef<Timespec> held = held_root.borrow(); int result = refcount_clock_gettime(CLOCK_REALTIME, value); int64_t later = held.deref()->tv_sec; return result + (int)later; }
+        if (argc == 7) { Ptr<time_t> value = Ptr<time_t>::alloc(0); Ptr<Tm> result = refcount_gmtime_r(value, Ptr<Tm>::null()); _Bool empty = result.is_null(); return empty; }
+        if (argc == 8) { Ptr<time_t> value = Ptr<time_t>::alloc(0); Ptr<Tm> target = broken(); StrongPtr<Tm> held_root = target.upgrade(); BorrowRef<Tm> held = held_root.borrow(); Ptr<Tm> result = refcount_localtime_r(value, target); _Bool empty = result.is_null(); int year = held.deref()->tm_year; return empty + year; }
+        if (argc == 9) { Ptr<time_t> value = Ptr<time_t>::alloc(0); value.delete(); Ptr<Tm> result = refcount_gmtime_r(value, Ptr<Tm>::null()); _Bool empty = result.is_null(); return empty; }
+        if (setenv("TZ", "America/New_York", 1) != 0) return 70; tzset();
+        int result = time_defaults(); if (result == 0) result = check_clocks(); if (result == 0) result = check_calendar();
+        char name[] = "/tmp/cpp2trustc-time-XXXXXX"; int fd = mkstemp(name); if (fd < 0) return 71; close(fd);
+        if (result == 0) result = check_files(name); unlink(name); if (result == 0) result = check_raw(); return result;
+    }
+}

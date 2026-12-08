@@ -1,0 +1,14 @@
+#include <signal.h>
+#include <errno.h>
+#include <stddef.h>
+
+_Safe int main(void) {
+    _Unsafe {
+        struct sigaction current;
+        // 只查询现有处置，不安装回调或改变进程的信号处理。
+        if (sigaction(SIGUSR1, NULL, &current) != 0) return 1;
+        errno = 0;
+        if (sigaction(-1, NULL, &current) != -1 || errno != EINVAL) return 2;
+    }
+    return 0;
+}

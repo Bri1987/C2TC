@@ -1,0 +1,47 @@
+#ifndef C2TC_RULE_NATIVE_H
+#define C2TC_RULE_NATIVE_H
+
+#include "compat.th"
+#include "cstr.th"
+#include <errno.h>
+#include <string.h>
+
+// Rule modules use the Vec provided by their runtime headers.
+_Safe static Vec<T> c2tc_rule_vec_with_capacity<T>(size_t capacity) {
+#ifdef C2TC_RUNTIME_V1
+    Vec<T> result = c2tc_vec_with_capacity<T>(capacity);
+#else
+    Vec<T> result = Vec<T>::with_capacity(capacity);
+#endif
+    return result;
+}
+
+_Unsafe static T *c2tc_rule_vec_data<T>(const Vec<T> *_Borrow values) {
+#ifdef C2TC_RUNTIME_V1
+    return values->buf.ptr;
+#else
+    return values->raw_data();
+#endif
+}
+
+// TrustC 适配：复用 Ptr 的受检 C 字节串复制，保留原始字节并补尾 NUL。
+// 副本沿用 Vec 所有权，只在系统调用期间使用其原生地址。
+_Safe static Vec<unsigned char> c2tc_rule_c_string(Ptr<char> source) {
+    Vec<unsigned char> bytes = source.to_c_u8_bytes();
+    bytes.push(0);
+    return bytes;
+}
+
+// source 由原生 API 提供，必须在视图使用期间仍是有效的 NUL 结尾字符串。
+static inline _Unsafe Slice<unsigned char> c2tc_rule_c_string_view(const char *_Borrow source) {
+    const char *raw = (const char *)source;
+    const unsigned char *_Borrow bytes = (const unsigned char *_Borrow)(const unsigned char *)raw;
+    return Slice<unsigned char>::new(bytes, strlen(raw));
+}
+
+// 先捕获原生 errno，再写入独立的 cpp2rust_errno 槽。
+_Safe static void c2tc_rule_capture_errno(void) {
+    c2tc_rule_set_errno(_Unsafe(errno));
+}
+
+#endif

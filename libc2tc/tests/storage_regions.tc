@@ -1,0 +1,149 @@
+#include "slice_record.th"
+#include "rc_test_counts.th"
+#include <pthread.h>
+
+_Safe Vec<int> numbers(int first) {
+    Vec<int> values = Vec<int>::new(); values.push(first); values.push(first + 1); return values;
+}
+_Safe Vec<Vec<int>> matrix(int first) {
+    Vec<Vec<int>> rows = Vec<Vec<int>>::new(); rows.push(numbers(first)); rows.push(numbers(first + 2)); return rows;
+}
+_Safe Ptr<T> elements<T>(const Value<Vec<T>> *_Borrow owner) {
+    Ptr<Vec<T>> source = Ptr<Vec<T>>::from_stack_single(owner);
+    Ptr<T> result = c2tc_vec_decay<T>(&_Const source); return result;
+}
+_Safe _Bool same_range(struct C2TCPointerRange a, struct C2TCPointerRange b) {
+    return c2tc_position_equal(a.begin, b.begin) && a.length == b.length;
+}
+static size_t thread_region;
+_Unsafe static void *thread_body(void *unused) {
+    Value<Vec<Vec<int>>> local = c2tc_value_new<Vec<Vec<int>>>(matrix(61));
+    Ptr<Vec<int>> rows = elements<Vec<int>>(&_Const local);
+    Ptr<int> first = c2tc_vec_decay<int>(&_Const rows);
+    thread_region = first.position().region;
+    return nullptr;
+}
+
+_Safe int main(int argc, char **argv) {
+    Value<Vec<Vec<int>>> owner = c2tc_value_new<Vec<Vec<int>>>(matrix(11));
+    Ptr<Vec<Vec<int>>> container = Ptr<Vec<Vec<int>>>::from_stack_single(&_Const owner);
+    Ptr<Vec<int>> rows = c2tc_vec_decay<Vec<int>>(&_Const container);
+    Ptr<Vec<int>> row1 = rows.offset_by(1);
+    Ptr<int> first = c2tc_vec_decay<int>(&_Const rows);
+    Ptr<int> second = c2tc_vec_decay<int>(&_Const row1);
+    Ptr<int> again = c2tc_vec_decay<int>(&_Const rows);
+    struct C2TCPointerRange range = first.source_range();
+    if (range.length != 2 * sizeof(int) || range.begin.offset != 0 ||
+        range.begin.region == 0 || range.begin.region == rows.position().region ||
+        rows.position().region == container.position().region || first.eq(&_Const second) || !first.eq(&_Const again)) return 1;
+    if (first.read() != 11 || second.read() != 13) return 2;
+    C2TCByteValue first_bits = C2TCByteValue::object(first.to_any());
+    C2TCByteValue second_bits = C2TCByteValue::object(second.to_any());
+    C2TCByteValue again_bits = C2TCByteValue::object(again.to_any());
+    if (first_bits.bits() == second_bits.bits() || first_bits.bits() != again_bits.bits()) return 25;
+    Ptr<int> end = first.offset_by(2);
+    if (!same_range(end.source_range(), range)) return 3;
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const first);
+    AnyPtr erased = second.to_any();
+    if (!same_range(bytes.source_range(), range) || erased.source_range().length != 2 * sizeof(int)) return 4;
+    size_t address = first.to_int();
+    Ptr<int> restored = Ptr<int>::from_int(address + sizeof(int));
+    if (restored.read() != 12 || restored.position().region != range.begin.region) return 5;
+    if (second.to_int() == address || again.to_int() != address) return 6;
+    Value<Vec<int>> empty_owner = c2tc_value_new<Vec<int>>(Vec<int>::new());
+    Ptr<int> empty_data = elements<int>(&_Const empty_owner);
+    if (empty_data.source_range().length != 0 || empty_data.position().region == 0 || empty_data.to_int() == 0) return 19;
+
+    // A third independent buffer layer has a distinct, repeatable identity.
+    Vec<Vec<Vec<int>>> cubes = Vec<Vec<Vec<int>>>::new(); cubes.push(matrix(21)); cubes.push(matrix(31));
+    Value<Vec<Vec<Vec<int>>>> cube = c2tc_value_new<Vec<Vec<Vec<int>>>>(cubes);
+    Ptr<Vec<Vec<int>>> layers = elements<Vec<Vec<int>>>(&_Const cube);
+    Ptr<Vec<int>> cube_rows = c2tc_vec_decay<Vec<int>>(&_Const layers);
+    Ptr<int> cell = c2tc_vec_decay<int>(&_Const cube_rows);
+    Ptr<int> cell_again = c2tc_vec_decay<int>(&_Const cube_rows);
+    if (!cell.eq(&_Const cell_again) || cell.read() != 21 || cell.source_range().length != 2 * sizeof(int) ||
+        cell.position().region == cube_rows.position().region) return 7;
+
+    // Range width follows the C pointer representation, not sizeof(Ptr<int>).
+    Vec<Ptr<int>> slots = Vec<Ptr<int>>::new(); slots.push(Ptr<int>::null()); slots.push(Ptr<int>::null());
+    Vec<Vec<Ptr<int>>> slot_rows = Vec<Vec<Ptr<int>>>::new(); slot_rows.push(slots);
+    Value<Vec<Vec<Ptr<int>>>> slot_owner = c2tc_value_new<Vec<Vec<Ptr<int>>>>(slot_rows);
+    Ptr<Vec<Ptr<int>>> slot_row = elements<Vec<Ptr<int>>>(&_Const slot_owner);
+    Ptr<Ptr<int>> slot = c2tc_ptr_with_source_size<Ptr<int>>(c2tc_vec_decay<Ptr<int>>(&_Const slot_row), sizeof(void *));
+    C2TCByteRepr<Ptr<int>> repr = c2tc_byte_repr_ops<C2TCPointerByteRepr<int, C2TCScalarByteRepr<int>>>();
+    Ptr<unsigned char> slot_bytes = c2tc_reinterpret_cast_with_source<Ptr<int>, unsigned char>(&_Const slot, &_Const repr);
+    if (slot.source_range().length != 2 * sizeof(void *) || !same_range(slot.source_range(), slot_bytes.source_range())) return 20;
+
+    // Record fields within a Vec keep that Vec's region. Its Vec field is separate again.
+    Vec<SliceRecord> records = Vec<SliceRecord>::new(); records.push(make_record()); records.push(make_record());
+    Value<Vec<SliceRecord>> record_owner = c2tc_value_new<Vec<SliceRecord>>(records);
+    Ptr<SliceRecord> record_base = c2tc_ptr_with_source_size<SliceRecord>(elements<SliceRecord>(&_Const record_owner), 32);
+    Ptr<SliceRecord> record_item = record_base.offset_by(1);
+    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const record_item, record(), 4);
+    if (tail.position().region != record_item.position().region || tail.source_range().length != 64) return 8;
+    Ptr<Vec<signed char>> vector_field = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const record_item, record(), 8);
+    Ptr<signed char> through_field = c2tc_vec_decay<signed char>(&_Const vector_field);
+    Ptr<signed char> direct = c2tc_record_elements<SliceRecord, signed char>(
+        &_Const record_item, record(), 8, FieldVec);
+    if (!through_field.eq(&_Const direct) || direct.source_range().length != 2 ||
+        direct.position().region == tail.position().region) return 9;
+    Ptr<signed char> record_start = tail.offset_by(-4);
+    Ptr<SliceRecord> recovered = c2tc_reinterpret_cast<signed char, SliceRecord>(&_Const record_start);
+    if (!c2tc_position_equal(recovered.position(), record_item.position())) return 10;
+
+    unsigned stable_weaks = owner.weak_ref_count();
+    for (int i = 0; i < 200; ++i) {
+        Ptr<int> repeated = c2tc_vec_decay<int>(&_Const rows);
+        if (!repeated.eq(&_Const first)) return 11;
+    }
+    if (owner.weak_ref_count() != stable_weaks || owner.strong_ref_count() != 1) return 12;
+    {
+        RefMut<Vec<Vec<int>>> guard = owner.deref()->borrow_mut();
+        Ptr<int> under_guard = c2tc_vec_decay<int>(&_Const rows);
+        if (!under_guard.eq(&_Const first)) return 13;
+        if (argc == 3) { int invalid = first.read(); }
+        if (argc == 9) { struct C2TCPointerRange invalid = first.source_range(); }
+    }
+    {
+        RefImmut<Vec<Vec<int>>> guard = owner.deref()->borrow_immut();
+        if (argc == 4) first.write(0);
+    }
+
+    // Region entries retain only weak roots; sweeping releases metadata after expiration.
+    ValueWeak<Vec<Vec<int>>> observed = ValueWeak<Vec<Vec<int>>>::empty();
+    Ptr<int> stale = Ptr<int>::null();
+    {
+        Value<Vec<Vec<int>>> local = c2tc_value_new<Vec<Vec<int>>>(matrix(41));
+        ValueWeak<Vec<Vec<int>>> weak = ValueWeak<Vec<Vec<int>>>::new(&_Const local);
+        safe_swap<ValueWeak<Vec<Vec<int>>> >(&_Mut observed, &_Mut weak);
+        Ptr<Vec<int>> local_rows = elements<Vec<int>>(&_Const local);
+        Ptr<int> local_first = c2tc_vec_decay<int>(&_Const local_rows);
+        if (local.strong_ref_count() != 1) return 14;
+        safe_swap<Ptr<int>>(&_Mut stale, &_Mut local_first);
+    }
+    if (observed.strong_ref_count() != 0) return 15;
+    if (argc == 8) { struct C2TCPointerRange invalid = stale.source_range(); }
+    Ptr<int> empty = Ptr<int>::null(); safe_swap<Ptr<int>>(&_Mut stale, &_Mut empty);
+    c2tc_discard<Ptr<int>>(empty);
+    if (first.to_int() != address) return 16;
+    _Unsafe if (c2tc_test_weak_count<RefCell<Vec<Vec<int>>>>(observed.identity()) != 1) return 17;
+
+    Ptr<Vec<int>> heap_owner = Ptr<Vec<int>>::alloc(numbers(51));
+    Ptr<int> heap = c2tc_vec_decay<int>(&_Const heap_owner);
+    Ptr<unsigned char> heap_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const heap);
+    if (!same_range(heap.source_range(), heap_bytes.source_range())) return 18;
+    heap.delete();
+    if (argc == 2) { int invalid = first.read_at(2); }
+    if (argc == 5) { int invalid = heap_bytes.read(); }
+    if (argc == 6) first.delete();
+    if (argc == 7) { Ptr<int> invalid = Ptr<int>::from_int(range.begin.region); int result = invalid.read(); return result; }
+    _Unsafe {
+        pthread_t thread;
+        if (pthread_create(&thread, nullptr, thread_body, nullptr) != 0 || pthread_join(thread, nullptr) != 0) return 21;
+        size_t previous = thread_region;
+        if (previous == 0 || previous == range.begin.region) return 22;
+        if (pthread_create(&thread, nullptr, thread_body, nullptr) != 0 || pthread_join(thread, nullptr) != 0) return 23;
+        if (thread_region == previous) return 24;
+    }
+    return argc > 1 ? 90 : 0;
+}

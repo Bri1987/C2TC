@@ -1,0 +1,64 @@
+#include "time_basic.th"
+#include <string.h>
+
+typedef __typeof__(((Timespec *)0)->tv_nsec) NativeNanos;
+
+_Safe int time_basic(void);
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 2 || argc == 3) {
+        {
+            unsigned char bytes[sizeof(struct tm)] = {0};
+            __typeof(c2tc_tm_byte_repr()) repr = c2tc_tm_byte_repr();
+            if (argc == 2) {
+                Tm value = (Tm){.tm_zone = Ptr<char>::null()};
+                c2tc_byte_repr_to<Tm>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+            } else {
+                Tm value = c2tc_byte_repr_from<Tm>(&_Const repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+            }
+        }
+        return 1;
+    }
+    if (argc == 4) {
+        Ptr<Timespec> root = Ptr<Timespec>::alloc((Timespec){0});
+        size_t offset = offsetof(struct timespec, tv_nsec);
+        Ptr<NativeNanos> nanos = c2tc_field_ptr<Timespec, NativeNanos>(&_Const root, Timespec::record(), offset);
+        root.delete(); NativeNanos value = nanos.read(); return (int)value;
+    }
+    int result = time_basic(); if (result) return result;
+    {
+        struct timeval native_tv = { .tv_sec = -17, .tv_usec = 999999 };
+        unsigned char tv_bytes[sizeof(struct timeval)]; memcpy(tv_bytes, &native_tv, sizeof(native_tv));
+        __typeof(c2tc_timeval_byte_repr()) tv_repr = c2tc_timeval_byte_repr();
+        Timeval tv = c2tc_byte_repr_from<Timeval>(&_Const tv_repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&tv_bytes[0], sizeof(tv_bytes)));
+        if (tv_repr.byte_size != sizeof(native_tv) || tv.tv_sec != -17 || tv.tv_usec != 999999) return 14;
+        tv.tv_usec = 123;
+        c2tc_byte_repr_to<Timeval>(&_Const tv_repr, &_Const tv, SliceMut<unsigned char>::new((unsigned char *_Borrow)&tv_bytes[0], sizeof(tv_bytes)));
+        struct timeval encoded_tv; memcpy(&encoded_tv, tv_bytes, sizeof(encoded_tv));
+        if (encoded_tv.tv_sec != -17 || encoded_tv.tv_usec != 123) return 15;
+
+        struct timespec native_ts = { .tv_sec = -19, .tv_nsec = 999999999 };
+        unsigned char ts_bytes[sizeof(struct timespec)]; memcpy(ts_bytes, &native_ts, sizeof(native_ts));
+        __typeof(c2tc_timespec_byte_repr()) ts_repr = c2tc_timespec_byte_repr();
+        Timespec ts = c2tc_byte_repr_from<Timespec>(&_Const ts_repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&ts_bytes[0], sizeof(ts_bytes)));
+        if (ts_repr.byte_size != sizeof(native_ts) || ts.tv_sec != -19 || ts.tv_nsec != 999999999) return 16;
+        Value<Timespec> owner = Value<Timespec>::new(RefCell<Timespec>::new(ts));
+        Ptr<Timespec> root = Ptr<Timespec>::from_stack_single(&_Const owner);
+        Ptr<NativeNanos> nanos = c2tc_field_ptr<Timespec, NativeNanos>(&_Const root, Timespec::record(), offsetof(struct timespec, tv_nsec));
+        nanos.write(321); Timespec updated = root.read();
+        c2tc_byte_repr_to<Timespec>(&_Const ts_repr, &_Const updated, SliceMut<unsigned char>::new((unsigned char *_Borrow)&ts_bytes[0], sizeof(ts_bytes)));
+        struct timespec encoded_ts; memcpy(&encoded_ts, ts_bytes, sizeof(encoded_ts));
+        if (encoded_ts.tv_sec != -19 || encoded_ts.tv_nsec != 321) return 17;
+
+        Value<Tm> tm_owner = Value<Tm>::new(RefCell<Tm>::new((Tm){.tm_zone = Ptr<char>::null()}));
+        Ptr<Tm> tm_root = Ptr<Tm>::from_stack_single(&_Const tm_owner);
+        Ptr<int32_t> year = c2tc_field_ptr<Tm, int32_t>(&_Const tm_root, Tm::record(), offsetof(struct tm, tm_year));
+        year.write(124); Tm tm_copy = tm_root.read();
+        __typeof(c2tc_tm_byte_repr()) tm_repr = c2tc_tm_byte_repr();
+        if (tm_copy.tm_year != 124 || tm_repr.byte_size != sizeof(struct tm)) return 18;
+    }
+    return 0;
+
+    }
+}

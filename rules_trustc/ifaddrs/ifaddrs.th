@@ -1,0 +1,9 @@
+#ifndef C2TC_RULE_IFADDRS_H
+#define C2TC_RULE_IFADDRS_H
+#include "ifaddrs/shim.th"
+#include <ifaddrs.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+_Safe int refcount_getifaddrs(Ptr<Ptr<Ifaddrs>> a0);
+_Safe void refcount_freeifaddrs(Ptr<Ifaddrs> a0);
+#endif

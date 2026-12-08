@@ -1,0 +1,59 @@
+#include "libc2tc.th"
+
+_Safe FixedArray<T> bytes<T>(size_t length) {
+    Vec<T> values = Vec<T>::new();
+    for (size_t i = 0; i < length; ++i) values.push((T)(i + 1));
+    return FixedArray<T>::from_vec(values);
+}
+_Safe int check(void) {
+    Ptr<unsigned char> source = Ptr<unsigned char>::alloc_array(bytes<unsigned char>(5));
+    Ptr<unsigned char> target = Ptr<unsigned char>::alloc_array(bytes<unsigned char>(5));
+    target.memset(9, 5);
+    target.memcpy(&_Const source, 3);
+    if (target.read_at(0) != 1 || target.read_at(2) != 3 || target.read_at(3) != 9) return 1;
+    source.delete();
+    if (target.read_at(1) != 2) return 2;
+    target.delete();
+
+    Vec<signed char> values = Vec<signed char>::new(); values.push(-1); values.push(-128); values.push(3);
+    Value<Vec<signed char>> input = Value<Vec<signed char>>::new(RefCell<Vec<signed char>>::new(values));
+    Value<FixedArray<signed char>> output = Value<FixedArray<signed char>>::new(
+        RefCell<FixedArray<signed char>>::new(bytes<signed char>(3)));
+    Ptr<Vec<signed char>> vector = Ptr<Vec<signed char>>::from_stack_single(&_Const input);
+    Ptr<signed char> src = c2tc_vec_decay<signed char>(&_Const vector);
+    Ptr<signed char> dst = Ptr<signed char>::from_stack_array(&_Const output);
+    {
+        RefImmut<Vec<signed char>> reader = input.deref()->borrow_immut();
+        dst.memcpy(&_Const src, 3);
+        if (*reader.deref()->get(0) != -1 || dst.read_at(0) != -1 || dst.read_at(1) != -128) return 3;
+    }
+    // 复制结束必须释放两个根的原生借用和临时强引用。
+    RefMut<Vec<signed char>> src_guard = input.deref()->borrow_mut();
+    RefMut<FixedArray<signed char>> dst_guard = output.deref()->borrow_mut();
+    if (input.strong_ref_count() != 1 || output.strong_ref_count() != 1) return 4;
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) return check();
+    char scenario;
+    _Unsafe scenario = argv[1][0];
+    Value<FixedArray<unsigned char>> input = Value<FixedArray<unsigned char>>::new(
+        RefCell<FixedArray<unsigned char>>::new(bytes<unsigned char>(scenario == 's' ? 3 : 5)));
+    Value<FixedArray<unsigned char>> output = Value<FixedArray<unsigned char>>::new(
+        RefCell<FixedArray<unsigned char>>::new(bytes<unsigned char>(scenario == 'd' ? 3 : 5)));
+    Ptr<unsigned char> src = Ptr<unsigned char>::from_stack_array(&_Const input);
+    Ptr<unsigned char> dst = Ptr<unsigned char>::from_stack_array(&_Const output);
+    if (scenario == 'r') {
+        RefMut<FixedArray<unsigned char>> guard = input.deref()->borrow_mut();
+        dst.memcpy(&_Const src, 1);
+    } else if (scenario == 'w') {
+        RefImmut<FixedArray<unsigned char>> guard = output.deref()->borrow_immut();
+        dst.memcpy(&_Const src, 1);
+    } else if (scenario == 'u' || scenario == 'v') {
+        Ptr<unsigned char> expired = Ptr<unsigned char>::alloc_array(bytes<unsigned char>(5));
+        expired.delete();
+        if (scenario == 'u') dst.memcpy(&_Const expired, 1);
+        else expired.memcpy(&_Const src, 1);
+    } else dst.memcpy(&_Const src, 4);
+    return 0;
+}

@@ -1,0 +1,55 @@
+#include "termios_basic.th"
+
+_Static_assert(__builtin_types_compatible_p(Winsize, struct winsize), "Winsize uses the native C type");
+
+_Safe int check_termios(void) {
+    Termios item = Termios::from_libc(&_Const (struct termios){0});
+    if (item.c_iflag != 0 ||
+        item.c_line != 0)
+        return 4;
+    {
+        item.c_iflag = 123;
+        item.c_ispeed = 9600;
+        *item.c_cc.get_mut(31) = 5;
+    }
+    if (termios_check_other(&_Const item) != 0) return 5;
+    Termios copy = item.clone();
+    {
+        item.c_iflag = 77;
+        *item.c_cc.get_mut(31) = 9;
+    }
+    if (termios_check_other(&_Const copy) != 0) return 6;
+    Value<Termios> owner = Value<Termios>::new(
+        RefCell<Termios>::new(copy.clone()));
+    Ptr<Termios> ptr = Ptr<Termios>::from_stack_single(&_Const owner);
+    {
+        StrongPtr<Termios> guard_root = ptr.upgrade();
+        BorrowRef<Termios> guard = guard_root.borrow();
+        if (termios_check_other(guard.deref()) != 0) return 7;
+    }
+    return 0;
+}
+
+_Safe int check_winsize(void) {
+    Winsize size = (Winsize){0};
+    if (size.ws_row != 0 ||
+        size.ws_col != 0)
+        return 8;
+    {
+        size.ws_row = 24;
+    }
+    Winsize copy = size;
+    {
+        size.ws_row = 40;
+    }
+    if (copy.ws_row != 24 ||
+        size.ws_row != 40)
+        return 9;
+    return 0;
+}
+
+_Safe int termios_basic(void) {
+    int result = check_termios();
+    if (result != 0) return result;
+    result = check_winsize(); return result;
+}

@@ -1,0 +1,4 @@
+#include "common/bindings.th"
+#include "eventfd/eventfd.th"
+
+C2TC_RULE(f4, refcount_eventfd)

@@ -1,0 +1,263 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "cstring.th"
+#include <ctype.h>
+#include <string.h>
+
+// 原生错误消息保留 C 字节；实际缓冲写入仍由 f28 的受检 guard 完成。
+_Safe static Vec<unsigned char> c2tc_cstring_error_bytes(int error) {
+    char storage[512] = {0};
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+    char *message = _Unsafe(strerror_r(error, storage, sizeof(storage)));
+#else
+    char *message = _Unsafe(strerror_r(error, storage, sizeof(storage)) == 0 ? storage : NULL);
+#endif
+    if (message == nullptr) c2tc_fail("strerror_r failure");
+    Vec<unsigned char> bytes = Vec<unsigned char>::new();
+    for (size_t i = 0; ; ++i) {
+        unsigned char byte = _Unsafe((unsigned char)message[i]);
+        if (byte == 0) break;
+        bytes.push(byte);
+    }
+    return bytes;
+}
+
+// 对应 CStringIterator 的单字符读取；每次访问仍检查 Ptr 的失效和越界。
+_Safe static unsigned char c2tc_cstring_byte(const Ptr<char> *_Borrow text,
+                                          size_t offset) {
+    char value = text->read_at((ptrdiff_t)offset);
+    return (unsigned char)value;
+}
+
+// 对应 f8/f9/f27 的迭代比较；strcasecmp 按原生 locale 折叠字符。
+// 返回 unsigned char 的差，不限定结果为 -1/0/1。
+_Safe static int c2tc_cstring_compare(const Ptr<char> *_Borrow left,
+                                    const Ptr<char> *_Borrow right,
+                                    size_t count, _Bool bounded, _Bool fold) {
+    for (size_t i = 0; !bounded || i < count; ++i) {
+        unsigned char a = c2tc_cstring_byte(left, i);
+        unsigned char b = c2tc_cstring_byte(right, i);
+        if (fold) _Unsafe {
+            a = (unsigned char)(tolower)((int)a);
+            b = (unsigned char)(tolower)((int)b);
+        }
+        if (a != b) return (int)a - (int)b;
+        if (a == 0) return 0;
+    }
+    return 0;
+}
+
+// 对应 f16/f17/f21 的 Iterator::any；终止符不属于待搜索的字符集合。
+_Safe static _Bool c2tc_cstring_contains(const Ptr<char> *_Borrow set,
+                                      unsigned char value) {
+    for (size_t i = 0;; ++i) {
+        unsigned char current = c2tc_cstring_byte(set, i);
+        if (current == 0) return false;
+        if (current == value) return true;
+    }
+}
+
+// memcpy 和 memmove 共用受检复制。
+// memcpy/memmove 共用运行库的受检复制；保留其快照和重叠写回规则。
+_Safe AnyPtr refcount_memcpy(AnyPtr dst, AnyPtr src, size_t count) {
+    dst.memcpy(&_Const src, count);
+    return dst;
+}
+
+_Safe AnyPtr refcount_memmove(AnyPtr dst, AnyPtr src, size_t count) {
+    return refcount_memcpy(dst, src, count);
+}
+
+// 沿用源 C int 形参，写入时截断低字节。
+_Safe AnyPtr refcount_memset(AnyPtr dst, int value, size_t count) {
+    dst.memset((unsigned char)value, count);
+    return dst;
+}
+
+_Safe int refcount_memcmp(AnyPtr left, AnyPtr right, size_t count) {
+    int result = left.memcmp(&_Const right, count);
+    return result;
+}
+
+// 搜索 NUL 时返回终止符位置。
+_Safe Ptr<char> refcount_strchr(Ptr<char> text, int value) {
+    for (size_t i = 0;; ++i) {
+        unsigned char current = c2tc_cstring_byte(&_Const text, i);
+        if (current == (unsigned char)value) {
+            Ptr<char> result = text.offset_by((ptrdiff_t)i);
+            return result;
+        }
+        if (current == 0) return Ptr<char>::null();
+    }
+}
+
+// 为头文件中的 inline 定义提供唯一的外部符号，供跨翻译单元取址。
+#ifdef C2TC_RUNTIME_V1
+extern _Safe size_t refcount_strlen_borrowed(const Ptr<char> *_Borrow text);
+#endif
+extern _Safe size_t refcount_strlen(Ptr<char> text);
+
+// TrustC 适配：先完成比较再退出，保留参数拥有的投影元数据到读取结束。
+_Safe int refcount_strcmp(Ptr<char> left, Ptr<char> right) {
+    int result = c2tc_cstring_compare(&_Const left, &_Const right, 0, false, false);
+    return result;
+}
+
+_Safe int refcount_strcmp_borrowed(const Ptr<char> *_Borrow left, const Ptr<char> *_Borrow right) {
+    int result = c2tc_cstring_compare(left, right, 0, false, false);
+    return result;
+}
+
+_Safe int refcount_strncmp(Ptr<char> left, Ptr<char> right, size_t count) {
+    int result = c2tc_cstring_compare(&_Const left, &_Const right, count, true, false);
+    return result;
+}
+
+// 命中时返回同一源分配的弱别名，未命中时返回空指针。
+_Safe AnyPtr refcount_memchr(AnyPtr text, int value, size_t count) {
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const text);
+    for (size_t i = 0; i < count; ++i) {
+        if (bytes.read_at((ptrdiff_t)i) == (unsigned char)value) {
+            Ptr<unsigned char> item = bytes.offset_by((ptrdiff_t)i);
+            AnyPtr result = item.to_any();
+            return result;
+        }
+    }
+    Ptr<unsigned char> missing = Ptr<unsigned char>::null();
+    AnyPtr result = missing.to_any();
+    return result;
+}
+
+// 继续扫描到终止符，确定最后一次出现；NUL 本身也可被搜索。
+_Safe Ptr<char> refcount_strrchr(Ptr<char> text, int value) {
+    size_t last = 0;
+    _Bool found = false;
+    for (size_t i = 0;; ++i) {
+        unsigned char current = c2tc_cstring_byte(&_Const text, i);
+        if (current == (unsigned char)value) { last = i; found = true; }
+        if (current == 0) break;
+    }
+    if (!found) return Ptr<char>::null();
+    Ptr<char> result = text.offset_by((ptrdiff_t)last);
+    return result;
+}
+
+// 空集合返回整个字符串的长度。
+_Safe size_t refcount_strcspn(Ptr<char> text, Ptr<char> set) {
+    size_t i = 0;
+    for (;; ++i) {
+        unsigned char current = c2tc_cstring_byte(&_Const text, i);
+        if (current == 0 || c2tc_cstring_contains(&_Const set, current)) return i;
+    }
+}
+
+// 空集合返回零。
+_Safe size_t refcount_strspn(Ptr<char> text, Ptr<char> set) {
+    size_t i = 0;
+    for (;; ++i) {
+        unsigned char current = c2tc_cstring_byte(&_Const text, i);
+        if (current == 0 || !c2tc_cstring_contains(&_Const set, current)) return i;
+    }
+}
+
+// 空 needle 返回原指针；匹配失败时不会越过字符串末尾继续读取。
+_Safe Ptr<char> refcount_strstr(Ptr<char> text, Ptr<char> needle) {
+    for (size_t i = 0;; ++i) {
+        for (size_t j = 0;; ++j) {
+            unsigned char wanted = c2tc_cstring_byte(&_Const needle, j);
+            if (wanted == 0) {
+                Ptr<char> result = text.offset_by((ptrdiff_t)i);
+                return result;
+            }
+            unsigned char current = c2tc_cstring_byte(&_Const text, i + j);
+            if (current != wanted) break;
+        }
+        if (c2tc_cstring_byte(&_Const text, i) == 0) return Ptr<char>::null();
+    }
+}
+
+_Safe Ptr<char> refcount_strpbrk(Ptr<char> text, Ptr<char> set) {
+    for (size_t i = 0;; ++i) {
+        unsigned char current = c2tc_cstring_byte(&_Const text, i);
+        if (current == 0) return Ptr<char>::null();
+        if (c2tc_cstring_contains(&_Const set, current)) {
+            Ptr<char> result = text.offset_by((ptrdiff_t)i);
+            return result;
+        }
+    }
+}
+
+_Safe AnyPtr refcount_memrchr(AnyPtr text, int value, size_t count) {
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const text);
+    for (size_t i = count; i > 0; --i) {
+        if (bytes.read_at((ptrdiff_t)(i - 1)) == (unsigned char)value) {
+            Ptr<unsigned char> item = bytes.offset_by((ptrdiff_t)(i - 1));
+            AnyPtr result = item.to_any();
+            return result;
+        }
+    }
+    Ptr<unsigned char> missing = Ptr<unsigned char>::null();
+    AnyPtr result = missing.to_any();
+    return result;
+}
+
+_Safe int refcount_strcasecmp(Ptr<char> left, Ptr<char> right) {
+    int result = c2tc_cstring_compare(&_Const left, &_Const right, 0, false, true);
+    return result;
+}
+
+_Safe int refcount_strncasecmp(Ptr<char> left, Ptr<char> right, size_t count) {
+    return c2tc_cstring_compare(&_Const left, &_Const right, count, true, true);
+}
+
+// 只借用实际写入的前缀；guard 继续负责重解释快照的写回和借用结束。
+_Safe Ptr<char> refcount_strerror_r(int error, Ptr<char> buffer, size_t count) {
+    if (count == 0) return buffer;
+    Vec<unsigned char> message = c2tc_cstring_error_bytes(error);
+    size_t length = message.length();
+    if (length >= count) length = count - 1;
+    {
+        StrongPtr<char> guard_root = buffer.upgrade();
+    ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const guard_root, length + 1, 1, 0);
+        _Unsafe {
+            char *target = (char *)guard.write_data();
+            for (size_t i = 0; i < length; ++i) target[i] = (char)*message.get(i);
+            target[length] = 0;
+        }
+    }
+    return buffer;
+}
+
+
+// 对应 rules_trustc/cstring/src.c f29；复制到 NUL，每次读写都检查实际容量。
+_Safe Ptr<char> refcount_strcpy(Ptr<char> dst, Ptr<char> src) {
+    size_t index = 0;
+    while (true) {
+        char value = src.read_at((ptrdiff_t)index);
+        dst.write_at((ptrdiff_t)index, value);
+        if (value == 0) break;
+        index = index + 1;
+    }
+    return dst;
+}
+
+// strcat 复用受检 strlen/strcpy，返回原目标别名，不复制原生返回的字符串。
+_Safe Ptr<char> refcount_strncpy(Ptr<char> dst, Ptr<char> src, size_t count) {
+    _Bool terminated = false;
+    for (size_t i = 0; i < count; ++i) {
+        char value = 0;
+        if (!terminated) value = src.read_at((ptrdiff_t)i);
+        dst.write_at((ptrdiff_t)i, value);
+        terminated |= value == 0;
+    }
+    return dst;
+}
+
+_Safe Ptr<char> refcount_strcat(Ptr<char> dst, Ptr<char> src) {
+    size_t length = refcount_strlen(dst.clone());
+    if (length > PTRDIFF_MAX) c2tc_fail("ub: invalid string offset");
+    Ptr<char> tail = dst.offset_by((ptrdiff_t)length);
+    c2tc_discard<Ptr<char>>(refcount_strcpy(tail, src));
+    return dst;
+}

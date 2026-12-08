@@ -1,0 +1,8 @@
+#ifndef C2TC_RULE_PWD_H
+#define C2TC_RULE_PWD_H
+#include "pwd/shim.th"
+#include "void.th"
+#include <pwd.h>
+_Safe int refcount_getpwuid_r(uid_t a0, Ptr<Passwd> a1, Ptr<char> a2, size_t a3, Ptr<Ptr<Passwd>> a4);
+_Safe Ptr<Passwd> refcount_getpwuid(uid_t a0);
+#endif

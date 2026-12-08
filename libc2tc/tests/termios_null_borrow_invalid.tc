@@ -1,0 +1,8 @@
+#include "termios/shim.th"
+
+// Safe 调用由原生借用契约拒绝空指针，不依赖转换函数手写 null 检查。
+_Safe int main(void) {
+    Termios value = Termios::from_libc(nullptr);
+    int result = value.c_line;
+    return result;
+}

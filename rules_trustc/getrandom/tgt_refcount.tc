@@ -1,0 +1,13 @@
+#if defined(__linux__)
+#include "getrandom.th"
+#include "common/native_buffer.th"
+
+_Safe ssize_t refcount_getrandom(AnyPtr buffer, size_t count, unsigned int flags) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure;
+    ssize_t result;
+    C2TC_NATIVE_BUFFER_CORE(getrandom, (), &_Const buffer, count, OUT, previous, result, failure, flags);
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}
+#endif

@@ -1,0 +1,5 @@
+#include "common/bindings.th"
+#include "dirent/dirent.th"
+
+// unsafe 模型保留原生 DIR 指针和 dirent 值。
+C2TC_OPAQUE_TYPE_RULE(t3, DIR)

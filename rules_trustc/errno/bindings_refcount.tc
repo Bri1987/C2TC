@@ -1,0 +1,4 @@
+#include "common/bindings.th"
+#include "compat.th"
+
+C2TC_RULE(f1, cpp2rust_errno)

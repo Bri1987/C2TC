@@ -1,0 +1,20 @@
+#include "pwd/shim.th"
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_PASSWD_FIELDS(F, C) \
+    F(C, Pointer, (char), pw_name, offsetof(struct passwd, pw_name), 0) \
+    F(C, Pointer, (char), pw_passwd, offsetof(struct passwd, pw_passwd), 0) \
+    F(C, Value, (uid_t), pw_uid, offsetof(struct passwd, pw_uid), 0) \
+    F(C, Value, (gid_t), pw_gid, offsetof(struct passwd, pw_gid), 0) \
+    F(C, Pointer, (char), pw_gecos, offsetof(struct passwd, pw_gecos), 0) \
+    F(C, Pointer, (char), pw_dir, offsetof(struct passwd, pw_dir), 0) \
+    F(C, Pointer, (char), pw_shell, offsetof(struct passwd, pw_shell), 0)
+
+// 对应 derive(Clone)；内联标量复制，Ptr 克隆仍共享目标。
+C2TC_DEFINE_NATIVE_CLONE(Passwd, C2TC_PASSWD_FIELDS)
+
+// 对应 Record 派生；使用源字段偏移，原生 _Impl 在本模块只定义一次。
+C2TC_DEFINE_NATIVE_RECORD(Passwd, sizeof(struct passwd), C2TC_PASSWD_FIELDS)
+
+// Ptr 字段沿用默认字节表示，编码入口会拒绝这类指针。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Passwd, sizeof(struct passwd), c2tc_passwd, C2TC_PASSWD_FIELDS)

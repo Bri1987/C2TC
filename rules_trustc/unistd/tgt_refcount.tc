@@ -1,0 +1,76 @@
+#include "unistd.th"
+#include "common/native_buffer.th"
+
+// 原生 close/lseek 保留系统返回值和 errno。
+_Safe int refcount_close(int fd) {
+    int result = _Unsafe(close(fd));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe off_t refcount_lseek(int fd, off_t offset, int whence) {
+    off_t result = _Unsafe(lseek(fd, offset, whence));
+    if (result == (off_t)-1) c2tc_rule_capture_errno();
+    return result;
+}
+
+C2TC_NATIVE_BYTES3(refcount_read, read, OUT)
+
+_Safe int refcount_unlink(Ptr<char> a0) {
+    Vec<unsigned char> path = c2tc_rule_c_string(a0);
+    const unsigned char *_Borrow data = path.get(0);
+    int result = _Unsafe(unlink((const char *)(const unsigned char *)data));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+// 原生描述符写回仍走 Ptr 的受检存储。
+_Safe int refcount_pipe(Ptr<int> a0) {
+    int descriptors[2];
+    if (_Unsafe(pipe(descriptors)) < 0) { c2tc_rule_capture_errno(); return -1; }
+    a0.write(descriptors[0]);
+    Ptr<int> next = a0.offset_by(1);
+    next.write(descriptors[1]);
+    return 0;
+}
+
+// fd 错误由原生 API 返回。
+_Safe int refcount_ftruncate(int fd, off_t length) {
+    int result = _Unsafe(ftruncate(fd, length));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe int refcount_isatty(int fd) {
+    int result = _Unsafe(isatty(fd));
+    if (result == 0) c2tc_rule_capture_errno();
+    return result;
+}
+// 借用调用者缓冲，沿用 C 的长度和错误行为。
+_Safe int refcount_gethostname(Ptr<char> a0, size_t a1) {
+    if (a1 == 0) {
+        char empty = 0;
+        int result = _Unsafe(gethostname(&empty, 0));
+        if (result < 0) c2tc_rule_capture_errno();
+        return result;
+    }
+    int result, error;
+    {
+        StrongPtr<char> guard_root = a0.upgrade();
+        ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const guard_root, a1, true, 0);
+        _Unsafe {
+            char *data = (char *)guard.write_data();
+            result = gethostname(data, a1);
+            error = errno;
+        }
+    }
+    if (result < 0) c2tc_rule_set_errno(error);
+    return result;
+}
+
+C2TC_NATIVE_BYTES3(refcount_write, write, IN)
+_Safe int refcount_rmdir(Ptr<char> a0) {
+    Vec<unsigned char> path = c2tc_rule_c_string(a0);
+    const unsigned char *_Borrow data = path.get(0);
+    int result = _Unsafe(rmdir((const char *)(const unsigned char *)data));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}

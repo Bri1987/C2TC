@@ -1,0 +1,28 @@
+#include "va_args.th"
+#include "libc2tc_macros.th"
+#if defined(RAW_POINTER) || defined(OWNED_RAW_POINTER)
+// 原生地址打包不允许通过模板擦除借用或拥有型指针。
+#ifdef OWNED_RAW_POINTER
+_Safe VaArg cannot_erase(int *_Owned pointer) {
+    return c2tc_va_from_raw<int *_Owned>(pointer);
+}
+#else
+_Safe VaArg cannot_erase(int *_Borrow pointer) {
+    return c2tc_va_from_raw<int *_Borrow>(pointer);
+}
+#endif
+#elif defined(CURSOR_ESCAPE)
+_Safe const VaArg *_Borrow return_arg(const VaArg *_Borrow value) { return value; }
+_Safe const VaArg *_Borrow escape(const Ptr<VaArg> *_Borrow cursor) {
+    const VaArg *_Borrow result = c2tc_va_peek<const VaArg *_Borrow>(cursor, return_arg); return result;
+}
+#else
+typedef struct BorrowRecord {
+#ifdef DIRECT_BORROW
+    const int *_Borrow reference;
+#else
+    Slice<int> slice;
+#endif
+} BorrowRecord;
+C2TC_DECLARE_VA_ARG(BorrowRecord)
+#endif

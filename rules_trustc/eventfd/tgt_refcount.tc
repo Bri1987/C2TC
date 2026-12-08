@@ -1,0 +1,11 @@
+#include "eventfd.th"
+#include "common/native.th"
+
+// flags 交原生 API，返回实际 int 描述符。
+_Safe int refcount_eventfd(unsigned int a0, int a1) {
+    _Unsafe {
+        int result = eventfd(a0, a1);
+        if (result < 0) { c2tc_rule_capture_errno(); return -1; }
+        return result;
+    }
+}

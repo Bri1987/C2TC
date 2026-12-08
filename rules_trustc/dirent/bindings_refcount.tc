@@ -1,0 +1,8 @@
+#include "common/bindings.th"
+#include "dirent/dirent.th"
+
+C2TC_TYPE_RULE(t1, (Ptr<CDir>), Ptr<CDir>::null())
+C2TC_TYPE_RULE(t2, (Dirent), (Dirent){0})
+C2TC_RULE(f1, refcount_opendir)
+C2TC_RULE(f2, refcount_readdir)
+C2TC_RULE(f3, refcount_closedir)

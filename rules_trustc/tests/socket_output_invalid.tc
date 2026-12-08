@@ -1,0 +1,27 @@
+#include "socket/socket.th"
+#include "compat.th"
+#include <errno.h>
+
+_Safe int main(int argc, char **argv) {
+    Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc(42);
+    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const bytes, &_Const c2tc_sockaddr_repr);
+    Ptr<uint32_t> length = Ptr<uint32_t>::alloc(argc == 5 || argc == 6 ? 0 : argc == 3 || argc == 8 ? 2 : 1);
+    ssize_t result;
+    if (argc == 2 || argc == 5 || argc == 7 || argc == 11) bytes.delete();
+    if (argc == 10) length.delete();
+    if (argc == 4 || argc == 6 || argc == 9) {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        BorrowRef<unsigned char> held = root.borrow();
+        if (argc == 9) result = refcount_recvfrom(-1, c2tc_any_null(), 0, 0, address.clone(), length.clone());
+        else result = refcount_getsockname(-1, address.clone(), length.clone());
+        if (*held.deref() != 42) return 2;
+    } else if (argc == 10 || argc == 11) {
+        result = refcount_recvfrom(-1, bytes.to_any(), 0, 0, Ptr<Sockaddr>::null(), length.clone());
+    } else if (argc >= 7) {
+        result = refcount_recvfrom(-1, c2tc_any_null(), 0, 0, address.clone(), length.clone());
+    } else {
+        result = refcount_getsockname(-1, address.clone(), length.clone());
+    }
+    Ptr<int> error = cpp2rust_errno(); int saved = error.read();
+    return result == -1 && saved == EBADF ? 0 : 3;
+}

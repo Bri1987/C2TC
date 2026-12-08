@@ -1,0 +1,12 @@
+#ifndef C2TC_RULE_CCTYPE_H
+#define C2TC_RULE_CCTYPE_H
+
+#include <ctype.h>
+
+_Safe int refcount_toupper(int c);
+_Safe int refcount_tolower(int c);
+#ifdef __GLIBC__
+_Safe int refcount_ctype_test(int c, int mask);
+#endif
+
+#endif

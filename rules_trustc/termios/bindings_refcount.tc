@@ -1,0 +1,7 @@
+#include "common/bindings.th"
+#include "termios/termios.th"
+
+C2TC_TYPE_RULE(t1, (Termios), Termios::from_libc(&_Const (struct termios){0}))
+C2TC_TYPE_RULE(t2, (Winsize), (Winsize){0})
+C2TC_RULE(f1, refcount_tcsetattr)
+C2TC_RULE(f2, refcount_tcgetattr)

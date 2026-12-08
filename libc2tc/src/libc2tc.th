@@ -1,0 +1,21 @@
+#ifndef C2TC_LIBC2TC_H
+#define C2TC_LIBC2TC_H
+
+#include "rc.th"
+#include "field.th"
+#include "reinterpret.th"
+#include "void.th"
+#include "static_storage.th"
+#include "cstr.th"
+#include "extern.th"
+#include "alloc.th"
+#include "va_args.th"
+#include "inc.th"
+#include "dec.th"
+#include "compat.th"
+#include "io.th"
+#include "entry.th"
+
+#include "rule_shims.th"
+
+#endif

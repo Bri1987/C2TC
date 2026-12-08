@@ -1,0 +1,100 @@
+#include "builtin/builtin.th"
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
+
+_Safe int check_bits(void) {
+    // 原生内建只在必要的 Unsafe 边界调用；ctz/clz 的零输入不属于 C 定义域。
+    _Unsafe {
+        if (__builtin_ctz(8u) != 3 || __builtin_clz(1u) != 31) return 1;
+        if (__builtin_bswap16(0x1234) != 0x3412) return 3;
+        if (__builtin_bswap32(0x12345678u) != 0x78563412u) return 4;
+        if (__builtin_bswap64(0x0123456789abcdefull) != 0xefcdab8967452301ull) return 5;
+        if (__builtin_ctzl(16ul) != 4 || __builtin_popcountl(0x101ul) != 2) return 6;
+        if (__builtin_clzl(1ul) != (int)(sizeof(long) * 8 - 1)) return 8;
+#if defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#endif
+        float inf = __builtin_inff();
+        float nan = __builtin_nanf("");
+        if (!(inf > 0) || !isinf(inf) || !isnan(nan)) return 9;
+    }
+    return 0;
+}
+
+_Safe int check_overflow(void) {
+    Value<long> owner = c2tc_value_new<long>(0);
+    Ptr<long> slot = Ptr<long>::from_stack_single(&_Const owner);
+    _Bool overflow = refcount___builtin_mul_overflow<long, long, long>(7, 9, slot.clone());
+    if (overflow || slot.read() != 63) return 10;
+    overflow = refcount___builtin_mul_overflow<long, long, long>(LONG_MAX, 2, slot.clone());
+    if (!overflow || slot.read() != -2) return 11;
+    Value<long long> wide = c2tc_value_new<long long>(0);
+    Ptr<long long> wide_slot = Ptr<long long>::from_stack_single(&_Const wide);
+    overflow = refcount___builtin_mul_overflow<long long, long long, long long>(-7, 9, wide_slot.clone());
+    if (overflow || wide_slot.read() != -63) return 12;
+    overflow = refcount___builtin_mul_overflow<long long, long long, long long>(LLONG_MIN, -1, wide_slot.clone());
+    if (!overflow || wide_slot.read() != LLONG_MIN) return 13;
+    _Unsafe {
+        long value = 0;
+        if (__builtin_mul_overflow(3L, 7L, &value) || value != 21) return 14;
+        if (!__builtin_mul_overflow(LONG_MIN, -1L, &value) || value != LONG_MIN) return 15;
+        long long wide_value = 0;
+        if (__builtin_mul_overflow(LLONG_MIN, 1LL, &wide_value) || wide_value != LLONG_MIN) return 16;
+        if (!__builtin_mul_overflow(LLONG_MAX, 2LL, &wide_value) || wide_value != -2) return 17;
+    }
+    return 0;
+}
+
+_Safe Ptr<unsigned char> builtin_bytes(unsigned char first) {
+    Vec<unsigned char> bytes = Vec<unsigned char>::new();
+    bytes.push(first); bytes.push(2); bytes.push(3); bytes.push(4);
+    FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(bytes);
+    Ptr<unsigned char> result = Ptr<unsigned char>::alloc_array(array);
+    return result;
+}
+
+_Safe int check_copy(void) {
+    Ptr<unsigned char> dst = builtin_bytes(0);
+    Ptr<unsigned char> src = builtin_bytes(9);
+    AnyPtr dest = dst.to_any();
+    AnyPtr source = src.to_any();
+    AnyPtr result = refcount___builtin_memcpy(dest.clone(), source.clone(), 4);
+    int status = 0;
+    if (!result.eq(&_Const dest) || dst.read() != 9 || dst.read_at(3) != 4) status = 18;
+    dst.delete(); src.delete();
+    AnyPtr zero = c2tc_any_null();
+    AnyPtr empty = refcount___builtin_memcpy(zero.clone(), zero.clone(), 0);
+    if (!empty.is_null()) status = 19;
+    _Unsafe {
+        unsigned char raw_dst[4] = {0};
+        unsigned char raw_src[4] = {7, 8, 9, 10};
+        void *copied = __builtin_memcpy(raw_dst, raw_src, 4);
+        if (copied != raw_dst || raw_dst[0] != 7 || raw_dst[3] != 10) status = 20;
+        if (__builtin_memcpy(raw_dst, raw_src, 0) != raw_dst) status = 21;
+    }
+    return status;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 2) { _Unsafe abort(); return 30; }
+    if (argc == 3) {
+        Ptr<long> missing = Ptr<long>::null();
+        _Bool overflow = refcount___builtin_mul_overflow<long, long, long>(1, 2, missing);
+        return overflow;
+    }
+    if (argc == 4) {
+        AnyPtr missing = c2tc_any_null();
+        AnyPtr result = refcount___builtin_memcpy(missing.clone(), missing.clone(), 1);
+        _Bool null = result.is_null(); return null;
+    }
+    if (argc == 5) {
+        Ptr<char> stale = Ptr<char>::alloc(0);
+        stale.delete();
+        float nan = refcount___builtin_nanf(stale);
+        return nan == nan;
+    }
+    int status = check_bits(); if (status) return status;
+    status = check_overflow(); if (status) return status;
+    status = check_copy(); return status;
+}

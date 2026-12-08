@@ -1,0 +1,8 @@
+#ifndef C2TC_TEST_SELECT_BASIC_H
+#define C2TC_TEST_SELECT_BASIC_H
+
+#include "select/select.th"
+
+_Safe int select_check_other(const fd_set * _Borrow set);
+
+#endif

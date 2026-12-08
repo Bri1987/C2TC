@@ -1,0 +1,82 @@
+#include "libc2tc.th"
+#include "libc2tc_macros.th"
+
+typedef IntPointerRepr = C2TCPointerByteRepr<int, C2TCScalarByteRepr<int>>;
+#define ITEM_FIELDS(F) \
+    F((int), number, 0, 4, (0), (this->number), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>())) \
+    F((Ptr<int>), pointer, 8, 8, (Ptr<int>::null()), (this->pointer.clone()), Leaf, (c2tc_byte_repr_ops<IntPointerRepr>()))
+_Owned struct Item { _Public: int number; Ptr<int> pointer; ~Item(Item this) {} };
+C2TC_DEFINE_BYTE_REPR((Item), 16, ITEM_FIELDS)
+C2TC_DEFINE_BYTE_SIZE(TwoPointers, 16)
+
+_Safe int check(void) {
+    Value<int> owner = c2tc_value_new<int>(19);
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    C2TCByteRepr<Ptr<int>> repr = c2tc_byte_repr_ops<IntPointerRepr>();
+    {
+        C2TCObjectBytes encoded = C2TCObjectBytes::zeroed(8);
+        c2tc_byte_repr_to<Ptr<int>>(&_Const repr, &_Const pointer, encoded.view_mut());
+        C2TCObjectBytes copied = C2TCObjectBytes::zeroed(8);
+        // Reassembly in reverse order still recovers the original weak handle.
+        copied.view_mut().sub_mut(3, 8).copy_from(encoded.view().sub(3, 8));
+        copied.view_mut().sub_mut(0, 3).copy_from(encoded.view().sub(0, 3));
+        Ptr<int> restored = c2tc_byte_repr_from<Ptr<int>>(&_Const repr, copied.view());
+        if (!restored.eq(&_Const pointer) || restored.read() != 19) return 1;
+        C2TCObjectBytes zero = C2TCObjectBytes::zeroed(8);
+        copied.view_mut().copy_from(zero.view());
+        Ptr<int> null = c2tc_byte_repr_from<Ptr<int>>(&_Const repr, copied.view());
+        if (!null.is_null()) return 2;
+    }
+    // The live pointer and its identity entry each hold one weak handle.
+    if (owner.weak_ref_count() != 2 || owner.strong_ref_count() != 1) return 3;
+    {
+        Item source = { .number = 7, .pointer = pointer.clone() };
+        C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(16);
+        C2TCByteRepr<Item> item_repr = Item::byte_repr();
+        c2tc_byte_repr_to<Item>(&_Const item_repr, &_Const source, bytes.view_mut());
+        Item copy = c2tc_byte_repr_from<Item>(&_Const item_repr, bytes.view());
+        if (copy.number != 7 || !copy.pointer.eq(&_Const pointer)) return 4;
+    }
+    {
+        Vec<Ptr<int>> values = Vec<Ptr<int>>::new();
+        values.push(pointer.clone()); values.push(Ptr<int>::null());
+        FixedArray<Ptr<int>> source = FixedArray<Ptr<int>>::from_vec(values);
+        C2TCByteRepr<FixedArray<Ptr<int>>> array_repr =
+            c2tc_byte_repr_ops<C2TCArrayByteRepr<Ptr<int>, IntPointerRepr, TwoPointers>>();
+        C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(16);
+        c2tc_byte_repr_to<FixedArray<Ptr<int>>>(&_Const array_repr, &_Const source, bytes.view_mut());
+        FixedArray<Ptr<int>> copied = c2tc_byte_repr_from<FixedArray<Ptr<int>>>(&_Const array_repr, bytes.view());
+        if (!copied.get(0)->eq(&_Const pointer) || !copied.get(1)->is_null()) return 5;
+    }
+    C2TCObjectBytes empty = C2TCObjectBytes::zeroed(0);
+    if (!empty.view().is_empty() || owner.weak_ref_count() != 2) return 6;
+    return 0;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) return check();
+    C2TCByteRepr<Ptr<int>> repr = c2tc_byte_repr_ops<IntPointerRepr>();
+    C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(8);
+    Ptr<int> pointer = Ptr<int>::alloc(11);
+    c2tc_byte_repr_to<Ptr<int>>(&_Const repr, &_Const pointer, bytes.view_mut());
+    if (argc == 2) {
+        bytes.view_mut().sub_mut(0, 1).clear();
+    } else if (argc == 3) {
+        C2TCObjectBytes wrong = C2TCObjectBytes::zeroed(8);
+        Ptr<int> other = Ptr<int>::alloc(13);
+        c2tc_byte_repr_to<Ptr<int>>(&_Const repr, &_Const other, wrong.view_mut());
+        bytes.view_mut().sub_mut(0, 4).copy_from(wrong.view().sub(0, 4));
+        other.delete();
+    } else if (argc == 4) {
+        pointer.delete();
+    } else if (argc == 5) {
+        bytes.view_mut().clear();
+    } else {
+        Ptr<int> unproven = repr.from_bytes(bytes.view().data);
+        int value = unproven.read(); return value;
+    }
+    Ptr<int> restored = c2tc_byte_repr_from<Ptr<int>>(&_Const repr, bytes.view());
+    int value = restored.read();
+    pointer.delete();
+    return value;
+}

@@ -1,0 +1,24 @@
+#ifndef C2TC_MACROS_H
+#define C2TC_MACROS_H
+
+#ifndef C2TC_FORCE_INLINE_GENERATED
+#define C2TC_FORCE_INLINE_GENERATED __attribute__((always_inline))
+#endif
+
+// 此头只提供宏定义；展开前由调用者包含所需的运行库类型声明。
+// 独立 include 目录避免宏模块与运行库同名头互相遮蔽。
+#include "../src/va_arg.th"
+#include "../src/clone.th"
+#include "../src/default.th"
+#include "../src/record.th"
+#include "../src/field.th"
+#include "../src/array_field_v4.th"
+#include "../src/rc.th"
+#include "../src/byte_repr.th"
+#include "../src/derive.th"
+
+// GNU 语句表达式里的普通块可能漏析构。用 if 分支让 TrustC 接上清理后的块，
+// 同时保留外层循环的 break / continue 目标。
+#define C2TC_EXPR_SCOPE if (1)
+
+#endif

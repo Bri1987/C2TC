@@ -1,0 +1,44 @@
+#include "poll_basic.th"
+#include <string.h>
+
+_Safe int poll_basic(void);
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    // 源布局字段与整记录共享借用状态，沿用普通 Ptr 的错误路径。
+    if (argc > 1) {
+        Ptr<Pollfd> root = Ptr<Pollfd>::alloc((Pollfd){0});
+        size_t offset = offsetof(struct pollfd, fd);
+        Ptr<int32_t> fd = c2tc_field_ptr<Pollfd, int32_t>(&_Const root, Pollfd::record(), offset);
+        if (argc == 2) { root.delete(); int32_t value = fd.read(); return value; }
+        if (argc == 3) { StrongPtr<Pollfd> guard_root = root.upgrade(); BorrowMut<Pollfd> guard = guard_root.borrow_mut(); int32_t value = fd.read(); return value; }
+        return 9;
+    }
+    int result = poll_basic();
+    if (result != 0) return result;
+    {
+        struct pollfd native = { .fd = -17, .events = POLLIN | POLLOUT, .revents = POLLHUP };
+        unsigned char bytes[sizeof(struct pollfd)] = {0};
+        unsigned char output[sizeof(struct pollfd)] = {0};
+        memcpy(bytes, &native, sizeof(native));
+        __typeof(c2tc_pollfd_byte_repr()) repr = c2tc_pollfd_byte_repr();
+        Pollfd value = c2tc_byte_repr_from<Pollfd>(&_Const repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+        if (repr.byte_size != sizeof(native) || value.fd != -17 || value.events != (POLLIN | POLLOUT) || value.revents != POLLHUP) return 10;
+        c2tc_byte_repr_to<Pollfd>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&output[0], sizeof(output)));
+        struct pollfd encoded = {0}; memcpy(&encoded, output, sizeof(encoded));
+        if (encoded.fd != native.fd || encoded.events != native.events || encoded.revents != native.revents) return 11;
+
+        Value<Pollfd> owner = Value<Pollfd>::new(RefCell<Pollfd>::new(value));
+        Ptr<Pollfd> root = Ptr<Pollfd>::from_stack_single(&_Const owner);
+        Ptr<int16_t> events = c2tc_field_ptr<Pollfd, int16_t>(&_Const root, Pollfd::record(), offsetof(struct pollfd, events));
+        events.write(POLLPRI);
+        Pollfd copy = root.read(); if (copy.events != POLLPRI || copy.fd != -17) return 12;
+        Ptr<unsigned char> view = c2tc_reinterpret_cast_with_source<Pollfd, unsigned char>(&_Const root, &_Const repr);
+        // 修改视图后，由源字段投影观察写回；其余字段保持原值。
+        for (size_t i = 0; i < sizeof(int16_t); ++i) view.write_at(offsetof(struct pollfd, events) + i, bytes[offsetof(struct pollfd, events) + i]);
+        if (events.read() != native.events) return 13;
+    }
+    return 0;
+
+    }
+}

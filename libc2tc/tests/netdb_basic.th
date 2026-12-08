@@ -1,0 +1,8 @@
+#ifndef C2TC_TEST_NETDB_BASIC_H
+#define C2TC_TEST_NETDB_BASIC_H
+
+#include "netdb/shim.th"
+
+_Safe int c2tc_test_netdb_other(const Addrinfo * _Borrow info);
+
+#endif

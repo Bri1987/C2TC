@@ -1,0 +1,84 @@
+#include "void.th"
+
+// 对应 d2eeabe4 的 Box<[T]> 按值字节大小与 ErasedPtr::memcpy_values。
+// 长度不相同的行不能用某个固定 Shape 代替，复制后目标行长度保持不变。
+typedef RowRepr = C2TCVariableArrayByteRepr<int, C2TCScalarByteRepr<int>>;
+typedef RowsRepr = C2TCVariableArrayByteRepr<FixedArray<int>, RowRepr>;
+_Safe FixedArray<int> variable_row(int first, size_t length) {
+    Vec<int> values = Vec<int>::new();
+    for (size_t i = 0; i < length; ++i) values.push(first + (int)i);
+    FixedArray<int> result = FixedArray<int>::from_vec(values); return result;
+}
+_Safe FixedArray<FixedArray<int>> variable_rows(int first) {
+    Vec<FixedArray<int>> rows = Vec<FixedArray<int>>::new();
+    rows.push(variable_row(first, 2)); rows.push(variable_row(first + 2, 3));
+    FixedArray<FixedArray<int>> result = FixedArray<FixedArray<int>>::from_vec(rows); return result;
+}
+_Safe int empty_row_copy(void) {
+    Vec<FixedArray<int>> source_rows = Vec<FixedArray<int>>::new();
+    source_rows.push(variable_row(0, 0)); source_rows.push(variable_row(27, 1));
+    Vec<FixedArray<int>> target_rows = Vec<FixedArray<int>>::new();
+    target_rows.push(variable_row(0, 0)); target_rows.push(variable_row(99, 1));
+    Value<FixedArray<FixedArray<int>>> source_owner = Value<FixedArray<FixedArray<int>>>::new(
+        RefCell<FixedArray<FixedArray<int>>>::new(FixedArray<FixedArray<int>>::from_vec(source_rows)));
+    Value<FixedArray<FixedArray<int>>> target_owner = Value<FixedArray<FixedArray<int>>>::new(
+        RefCell<FixedArray<FixedArray<int>>>::new(FixedArray<FixedArray<int>>::from_vec(target_rows)));
+    Ptr<FixedArray<int>> source = Ptr<FixedArray<int>>::from_stack_array(&_Const source_owner);
+    Ptr<FixedArray<int>> target = Ptr<FixedArray<int>>::from_stack_array(&_Const target_owner);
+    C2TCByteRepr<FixedArray<int>> repr = c2tc_byte_repr_ops<RowRepr>();
+    AnyPtr erased_source = source.to_any_with_repr(&_Const repr);
+    AnyPtr erased_target = target.to_any_with_repr(&_Const repr);
+    erased_target.memcpy(&_Const erased_source, sizeof(int));
+    StrongPtr<FixedArray<int>> root = target.upgrade_at(1);
+    BorrowRef<FixedArray<int>> value = root.borrow();
+    int result = *value.deref()->get(0); return result != 27;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1 && empty_row_copy() != 0) return 10;
+    C2TCByteRepr<FixedArray<int>> row_repr = c2tc_byte_repr_ops<RowRepr>();
+    C2TCByteRepr<FixedArray<FixedArray<int>>> rows_repr = c2tc_byte_repr_ops<RowsRepr>();
+    FixedArray<FixedArray<int>> initial = variable_rows(1);
+    if (!row_repr.variable_size || row_repr.has_fixed_size ||
+        c2tc_byte_repr_value_size<FixedArray<FixedArray<int>>>(&_Const rows_repr, &_Const initial) != 5 * sizeof(int)) return 1;
+    unsigned char bytes[5 * sizeof(int)] = {0};
+    _Unsafe SliceMut<unsigned char> output = SliceMut<unsigned char>::new(&_Mut bytes[0], sizeof(bytes));
+    c2tc_byte_repr_to<FixedArray<FixedArray<int>>>(&_Const rows_repr, &_Const initial,
+        output);
+    int values[5] = {0};
+    _Unsafe memcpy(values, bytes, sizeof(bytes));
+    if (values[0] != 1 || values[4] != 5) return 2;
+    int next[5] = {11, 12, 13, 14, 15};
+    _Unsafe memcpy(bytes, next, sizeof(bytes));
+    _Unsafe Slice<unsigned char> input = Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes));
+    c2tc_byte_repr_assign<FixedArray<FixedArray<int>>>(&_Const rows_repr, &_Mut initial,
+        input);
+    if (initial.length() != 2 || initial.get(0)->length() != 2 || initial.get(1)->length() != 3 ||
+        *initial.get(0)->get(1) != 12 || *initial.get(1)->get(2) != 15) return 3;
+    Value<FixedArray<FixedArray<int>>> source_owner = Value<FixedArray<FixedArray<int>>>::new(
+        RefCell<FixedArray<FixedArray<int>>>::new(initial));
+    Value<FixedArray<FixedArray<int>>> target_owner = Value<FixedArray<FixedArray<int>>>::new(
+        RefCell<FixedArray<FixedArray<int>>>::new(variable_rows(90)));
+    Ptr<FixedArray<int>> source = Ptr<FixedArray<int>>::from_stack_array(&_Const source_owner);
+    Ptr<FixedArray<int>> target = Ptr<FixedArray<int>>::from_stack_array(&_Const target_owner);
+    AnyPtr erased_source = source.to_any_with_repr(&_Const row_repr);
+    AnyPtr erased_target = target.to_any_with_repr(&_Const row_repr);
+    Ptr<FixedArray<int>> recovered = c2tc_ptr_from_any<FixedArray<int>>(
+        &_Const erased_source, &_Const row_repr);
+    if (!recovered.eq(&_Const source)) return 7;
+    erased_target.memcpy(&_Const erased_source, argc == 1 ? sizeof(bytes) : sizeof(int));
+    erased_target.memcpy(&_Const erased_target, sizeof(bytes)); // 同根先读后写，不重叠持有 guard。
+    erased_target.memcpy(&_Const erased_source, 0);
+    {
+        StrongPtr<FixedArray<int>> first_root = target.upgrade();
+        BorrowRef<FixedArray<int>> first = first_root.borrow();
+        if (first.deref()->length() != 2 || *first.deref()->get(0) != 11) return 4;
+    }
+    {
+        StrongPtr<FixedArray<int>> second_root = target.upgrade_at(1);
+        BorrowRef<FixedArray<int>> second = second_root.borrow();
+        if (second.deref()->length() != 3 || *second.deref()->get(2) != 15) return 5;
+    }
+    _Unsafe if (source_owner.strong_ref_count() != 1 || target_owner.strong_ref_count() != 1 ||
+        source_owner.deref()->borrow_count.get() != 0 || target_owner.deref()->borrow_count.get() != 0) return 6;
+    return 0;
+}

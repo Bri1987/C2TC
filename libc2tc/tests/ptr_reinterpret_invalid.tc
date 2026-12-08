@@ -1,0 +1,61 @@
+#include "libc2tc.th"
+
+_Safe int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    char scenario;
+    _Unsafe scenario = argv[1][0];
+    if (scenario == 'd') {
+        Ptr<int> source = Ptr<int>::null();
+        {
+            Value<int> owner = Value<int>::new(RefCell<int>::new(7));
+            ValueWeak<int> weak = ValueWeak<int>::new(&_Const owner);
+            source = Ptr<int>::from_kind(PtrKind<int>::stack_single(weak));
+        }
+        Ptr<unsigned char> bytes =
+            c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
+        StrongPtr<unsigned char> strong = bytes.upgrade();
+        BorrowRef<unsigned char> ref = strong.borrow();
+    } else if (scenario == 'o') {
+        Ptr<int> source = Ptr<int>::alloc(7);
+        Ptr<unsigned char> bytes =
+            c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
+        Ptr<unsigned char> past_end = bytes.offset_by(sizeof(int));
+        StrongPtr<unsigned char> strong = past_end.upgrade();
+        BorrowRef<unsigned char> ref = strong.borrow();
+    } else if (scenario == 'm') {
+        Value<int> owner = Value<int>::new(RefCell<int>::new(7));
+        ValueWeak<int> weak = ValueWeak<int>::new(&_Const owner);
+        Ptr<int> source = Ptr<int>::from_kind(PtrKind<int>::stack_single(weak));
+        Ptr<unsigned char> bytes =
+            c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
+        RefImmut<int> guard = owner.deref()->borrow_immut();
+        bytes.write(1);
+    } else if (scenario == 's') {
+        Value<int> owner = Value<int>::new(RefCell<int>::new(7));
+        ValueWeak<int> weak = ValueWeak<int>::new(&_Const owner);
+        Ptr<int> source = Ptr<int>::from_kind(PtrKind<int>::stack_single(weak));
+        Ptr<unsigned char> bytes =
+            c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
+        bytes.delete();
+    } else if (scenario == 'h') {
+        Ptr<int> source = Ptr<int>::alloc(7);
+        Ptr<unsigned char> bytes =
+            c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
+        source.delete();
+        StrongPtr<unsigned char> strong = bytes.upgrade();
+        BorrowRef<unsigned char> ref = strong.borrow();
+    } else if (scenario == 'i') {
+        Ptr<int> source = Ptr<int>::alloc(7);
+        Ptr<unsigned char> bytes =
+            c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
+        Ptr<unsigned char> interior = bytes.offset_by(1);
+        interior.delete();
+    } else if (scenario == 'f') {
+        Ptr<int> source = Ptr<int>::alloc(7);
+        Ptr<unsigned char> bytes =
+            c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
+        bytes.delete();
+        bytes.delete();
+    }
+    return 0;
+}

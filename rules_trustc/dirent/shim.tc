@@ -1,0 +1,73 @@
+#include "dirent/shim.th"
+#include "extern.th"
+
+// macOS 使用 d_seekoff，Linux 使用 d_off。
+#if defined(__APPLE__)
+#define C2TC_DIRENT_OFFSET_FIELD d_seekoff
+#else
+#define C2TC_DIRENT_OFFSET_FIELD d_off
+#endif
+
+typedef __typeof__(((Dirent *)nullptr)->d_ino) C2TCDirentIno;
+typedef __typeof__(((Dirent *)nullptr)->C2TC_DIRENT_OFFSET_FIELD) C2TCDirentOff;
+typedef __typeof__(((Dirent *)nullptr)->d_reclen) C2TCDirentReclen;
+typedef __typeof__(((Dirent *)nullptr)->d_type) C2TCDirentType;
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_DIRENT_FIELDS(F, C) \
+    F(C, Value, (C2TCDirentIno), d_ino, offsetof(struct dirent, d_ino), 0) \
+    F(C, Value, (C2TCDirentOff), C2TC_DIRENT_OFFSET_FIELD, offsetof(struct dirent, C2TC_DIRENT_OFFSET_FIELD), 0) \
+    F(C, Value, (C2TCDirentReclen), d_reclen, offsetof(struct dirent, d_reclen), 0) \
+    F(C, Value, (C2TCDirentType), d_type, offsetof(struct dirent, d_type), 0) \
+    F(C, CArray, (char), d_name, offsetof(struct dirent, d_name), sizeof(((struct dirent){0}).d_name))
+
+// _Impl 需要方法体且生成全局表，集中在此定义，避免多编译单元重复。
+C2TC_DEFINE_NATIVE_RECORD(Dirent, sizeof(struct dirent), C2TC_DIRENT_FIELDS)
+
+// 对应 ByteRepr 派生宏：各字段写入 libc dirent 的偏移，未声明的 padding 保持不变。
+// readdir 的实际记录可能短于 sizeof(struct dirent)；只转换切片中真实存在的字段。
+_Safe static void c2tc_dirent_to_bytes(const Dirent *_Borrow value, SliceMut<unsigned char> output) {
+    size_t length = output.length();
+    c2tc_byte_repr_encode<C2TCDirentIno>(nullptr, &_Const value->d_ino, output.sub_mut(offsetof(struct dirent, d_ino), length));
+    c2tc_byte_repr_encode<C2TCDirentOff>(nullptr, &_Const value->C2TC_DIRENT_OFFSET_FIELD, output.sub_mut(offsetof(struct dirent, C2TC_DIRENT_OFFSET_FIELD), length));
+    c2tc_byte_repr_encode<C2TCDirentReclen>(nullptr, &_Const value->d_reclen, output.sub_mut(offsetof(struct dirent, d_reclen), length));
+    c2tc_byte_repr_encode<C2TCDirentType>(nullptr, &_Const value->d_type, output.sub_mut(offsetof(struct dirent, d_type), length));
+    size_t end = offsetof(struct dirent, d_name) + sizeof(((struct dirent){0}).d_name);
+    if (end > length) end = length;
+    SliceMut<unsigned char> name = output.sub_mut(offsetof(struct dirent, d_name), end);
+    for (size_t i = 0; i < name.length(); ++i) *name.get_mut(i) = (unsigned char)value->d_name[i];
+}
+_Safe static Dirent c2tc_dirent_from_bytes(Slice<unsigned char> input) {
+    Dirent value = {0};
+    value.d_ino = c2tc_byte_repr_decode<C2TCDirentIno>(nullptr, input.sub(offsetof(struct dirent, d_ino), input.length()));
+    value.C2TC_DIRENT_OFFSET_FIELD = c2tc_byte_repr_decode<C2TCDirentOff>(nullptr, input.sub(offsetof(struct dirent, C2TC_DIRENT_OFFSET_FIELD), input.length()));
+    value.d_reclen = c2tc_byte_repr_decode<C2TCDirentReclen>(nullptr, input.sub(offsetof(struct dirent, d_reclen), input.length()));
+    value.d_type = c2tc_byte_repr_decode<C2TCDirentType>(nullptr, input.sub(offsetof(struct dirent, d_type), input.length()));
+    size_t end = offsetof(struct dirent, d_name) + sizeof(value.d_name);
+    if (end > input.length()) end = input.length();
+    Slice<unsigned char> name = input.sub(offsetof(struct dirent, d_name), end);
+    for (size_t i = 0; i < name.length(); ++i) value.d_name[i] = (char)*name.get(i);
+    return value;
+}
+C2TC_DEFINE_NATIVE_BYTE_REPR_OPS(Dirent, sizeof(struct dirent), c2tc_dirent)
+
+// 将原生句柄接入受检指针；closedir 由源调用显式执行。
+_Unsafe CDir CDir::adopt(DIR *opened) {
+    CDir dir = { .owner = c2tc_value_new<DIR *>(opened) };
+    return dir;
+}
+_Unsafe DIR *CDir::raw_dir(const This *_Borrow this) {
+    RefMut<DIR *> guard = this->owner.deref()->borrow_mut();
+    DIR *raw = *guard.deref(); return raw;
+}
+
+// 显式关闭消耗流身份；原生强根仍在访问缓冲区时不得释放其实际存储。
+_Unsafe DIR *CDir::closing_raw(const This *_Borrow this) {
+    if (this->owner.strong_ref_count() != 1) c2tc_ptr_fail("ub: delete borrowed directory");
+    DIR *raw = this->raw_dir(); return raw;
+}
+_Unsafe Ptr<unsigned char> CDir::entry_bytes(const This *_Borrow this, struct dirent *entry) {
+    Ptr<DIR *> root = Ptr<DIR *>::from_stack_single(&_Const this->owner);
+    struct C2TCNativeSpan span = { .data = (unsigned char *)entry, .length = entry->d_reclen };
+    return c2tc_native_span<DIR *>(&_Const root, span);
+}

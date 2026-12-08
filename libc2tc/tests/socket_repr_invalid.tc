@@ -1,0 +1,15 @@
+#include "socket/shim.th"
+
+_Safe int wrong_socket_repr(void) {
+    _Unsafe {
+
+    SockaddrIn addr = (SockaddrIn){ .sin_family = 0, .sin_port = 0, .sin_addr = (InAddr){0}, .sin_zero = c2tc_socket_zero_bytes<unsigned char>(8) };
+    unsigned char bytes[16];
+    {
+        C2TCByteReprOps erased = c2tc_erase_byte_repr<Sockaddr>(&_Const c2tc_sockaddr_repr);
+        c2tc_erased_byte_repr_encode<SockaddrIn>(&_Const erased, &_Const addr, SliceMut<unsigned char>::new((unsigned char * _Borrow)&bytes[0], sizeof(bytes)));
+    }
+    return 0;
+
+    }
+}

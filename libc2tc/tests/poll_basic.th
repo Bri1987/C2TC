@@ -1,0 +1,8 @@
+#ifndef C2TC_TEST_POLL_BASIC_H
+#define C2TC_TEST_POLL_BASIC_H
+
+#include "poll/shim.th"
+
+_Safe int poll_check_other(const Pollfd * _Borrow item);
+
+#endif

@@ -1,0 +1,27 @@
+#include "stat.th"
+#include "common/native.th"
+
+// 原生 stat 完整值写回；不截断字段，不重建中间记录。
+_Safe int refcount_stat(Ptr<char> a0, Ptr<Stat> a1) {
+    Vec<unsigned char> path = c2tc_rule_c_string(a0);
+    struct stat native;
+    const unsigned char *_Borrow data = path.get(0);
+    int result = _Unsafe(stat((const char *)(const unsigned char *)data, &native));
+    if (result < 0) { c2tc_rule_capture_errno(); return result; }
+    a1.write(native); return 0;
+}
+// 先获取原生快照，再受检写回。
+_Safe int refcount_fstat(int a0, Ptr<Stat> a1) {
+    struct stat native;
+    int result = _Unsafe(fstat(a0, &native));
+    if (result < 0) { c2tc_rule_capture_errno(); return result; }
+    a1.write(native); return 0;
+}
+// mode 交给原生 mkdir。
+_Safe int refcount_mkdir(Ptr<char> a0, mode_t a1) {
+    Vec<unsigned char> path = c2tc_rule_c_string(a0);
+    const unsigned char *_Borrow data = path.get(0);
+    int result = _Unsafe(mkdir((const char *)(const unsigned char *)data, a1));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}

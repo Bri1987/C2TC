@@ -1,0 +1,10 @@
+#include "netdb_basic.th"
+
+_Safe int c2tc_test_netdb_other(const Addrinfo * _Borrow info) {
+    if (info->ai_flags != 17) return 1;
+    const Ptr<Addrinfo> *_Borrow next = &_Const info->ai_next;
+    if (next->is_null()) return 2;
+    Addrinfo child = next->read();
+    if (child.ai_family != 23) return 3;
+    return 0;
+}

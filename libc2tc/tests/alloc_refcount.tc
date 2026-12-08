@@ -1,0 +1,83 @@
+#include "libc2tc.th"
+#include <stdlib.h>
+#include <string.h>
+
+_Safe int check_malloc_and_free(void) {
+    AnyPtr empty = refcount_malloc(0);
+    if (empty.is_null()) return 1;
+    Ptr<unsigned char> empty_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const empty);
+    if (empty_bytes.length() != 0) return 2;
+    refcount_free(empty);
+
+    AnyPtr memory = refcount_malloc(3);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+    if (bytes.length() != 3 || bytes.read() != 0) return 3;
+    Ptr<unsigned char> second = bytes.offset_by(1);
+    if (second.read() != 0) return 4;
+    second.write(17);
+    if (second.read() != 17) return 5;
+    refcount_free(memory);
+
+    AnyPtr null_ptr = AnyPtr::default_ptr();
+    refcount_free(null_ptr);
+    return 0;
+}
+
+_Safe int check_realloc_and_calloc(void) {
+    AnyPtr null_ptr = AnyPtr::default_ptr();
+    AnyPtr memory = refcount_realloc(null_ptr, 2);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+    bytes.write(9);
+    Ptr<unsigned char> second = bytes.offset_by(1);
+    second.write(8);
+
+    AnyPtr grown = refcount_realloc(memory, 4);
+    Ptr<unsigned char> grown_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const grown);
+    Ptr<unsigned char> grown_second = grown_bytes.offset_by(1);
+    Ptr<unsigned char> grown_third = grown_bytes.offset_by(2);
+    Ptr<unsigned char> grown_fourth = grown_bytes.offset_by(3);
+    if (grown_bytes.read() != 9 || grown_second.read() != 8 ||
+        grown_third.read() != 0 || grown_fourth.read() != 0)
+        return 6;
+
+    AnyPtr shrunk = refcount_realloc(grown, 1);
+    Ptr<unsigned char> shrunk_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const shrunk);
+    if (shrunk_bytes.length() != 1 || shrunk_bytes.read() != 9) return 7;
+    refcount_free(shrunk);
+
+    AnyPtr zeroed = refcount_calloc(2, 3);
+    Ptr<unsigned char> zeroed_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const zeroed);
+    Ptr<unsigned char> zeroed_last = zeroed_bytes.offset_by(5);
+    if (zeroed_bytes.length() != 6 || zeroed_last.read() != 0) return 8;
+    refcount_free(zeroed);
+    return 0;
+}
+
+_Safe int check_native_alloc(void) {
+    _Unsafe {
+        unsigned char *ptr = (unsigned char *)malloc(2);
+        if (ptr == NULL) return 10;
+        ptr[0] = 3;
+        ptr = (unsigned char *)realloc(ptr, 4);
+        if (ptr == NULL) return 11;
+        if (ptr[0] != 3) return 12;
+        free(ptr);
+        unsigned char *zeroed = (unsigned char *)calloc(2, 1);
+        if (zeroed == NULL) return 13;
+        int result = zeroed[0] == 0 && zeroed[1] == 0 ? 0 : 14;
+        free(zeroed);
+        char *text = strdup("ok");
+        if (text == NULL) return 15;
+        if (text[0] != 'o' || text[1] != 'k' || text[2] != 0) result = 16;
+        free(text);
+        return result;
+    }
+}
+
+_Safe int main(void) {
+    int status = check_malloc_and_free();
+    if (status != 0) return status;
+    status = check_realloc_and_calloc();
+    if (status != 0) return status;
+    return check_native_alloc();
+}

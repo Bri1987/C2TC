@@ -1,0 +1,126 @@
+#include "cstdlib/cstdlib.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "void.th"
+/* T02 from c-kernel-cache-lab.
+ * journal.c: kc_journal_submit_checkpoint (line 226) consumes and frees checkpoint->data.
+ * reclaim.c: kc_reclaim_discard_checkpoint (line 108) frees the same buffer again
+ *            under the old ownership contract.
+ * bug_harness.c: kclab_bug_double_free (line 110) drives submit -> discard.
+ * struct kc_checkpoint_buffer comes from include/kc_journal.h (lines 13-17).
+ * The C program has undefined behavior and must not be run without a checker. */
+#include <errno.h>
+#include <stddef.h>
+#include <stdlib.h>
+
+_Owned struct kc_checkpoint_buffer {
+  _Public : Ptr<unsigned char> data;
+  unsigned long bytes;
+  unsigned int submitted;
+  __attribute__((always_inline)) ~kc_checkpoint_buffer(kc_checkpoint_buffer this) {}
+};
+
+#define __c2tc_field_kc_checkpoint_buffer_data(F)                                              \
+  F((Ptr<unsigned char>), data, 0, 8, (Ptr<unsigned char>::null()),                            \
+    (c2tc_clone<Ptr<unsigned char>>(&_Const this->data)), Leaf, ())
+#define __c2tc_field_kc_checkpoint_buffer_bytes(F)                                             \
+  F((unsigned long), bytes, 8, 8, (((unsigned long)0)), (this->bytes), Leaf, ())
+#define __c2tc_field_kc_checkpoint_buffer_submitted(F)                                         \
+  F((unsigned int), submitted, 16, 4, (((unsigned int)0)), (this->submitted), Leaf, ())
+#define __c2tc_fields_kc_checkpoint_buffer(F)                                                  \
+  __c2tc_field_kc_checkpoint_buffer_data(F) __c2tc_field_kc_checkpoint_buffer_bytes(F)         \
+      __c2tc_field_kc_checkpoint_buffer_submitted(F)
+#define __c2tc_fields_kc_checkpoint_buffer_search(F)                                           \
+  __c2tc_field_kc_checkpoint_buffer_submitted(F) __c2tc_field_kc_checkpoint_buffer_bytes(F)    \
+      __c2tc_field_kc_checkpoint_buffer_data(F)
+C2TC_DEFINE_DEFAULT((kc_checkpoint_buffer), __c2tc_fields_kc_checkpoint_buffer)
+C2TC_DEFINE_CLONE((kc_checkpoint_buffer), __c2tc_fields_kc_checkpoint_buffer)
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_checkpoint_buffer_560_data, (kc_checkpoint_buffer),
+                        (Ptr<unsigned char>), data)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_checkpoint_buffer_560_bytes, (kc_checkpoint_buffer),
+                        (unsigned long), bytes)
+_Safe int kc_journal_submit_checkpoint(Ptr<kc_checkpoint_buffer> checkpoint) {
+  if ((checkpoint).is_null() ||
+      c2tc_ptr_is_null_owned<Ptr<unsigned char>>(
+          __c2tc_field_kc_checkpoint_buffer_560_data_read(&_Const(checkpoint))) ||
+      __c2tc_field_kc_checkpoint_buffer_560_bytes_read(&_Const(checkpoint)) == 0) {
+    int __c2tc_return_0 = -22;
+    return __c2tc_return_0;
+  }
+
+  /*
+   * 提交层接管临时序列化缓冲区，并在复制到日志后释放它。
+   * 旧接口没有把“已消费”体现在参数类型中，也没有清空调用者保存的地址。
+   */
+  {
+    unsigned int __c2tc_rhs = 1;
+    C2TC_WITH_MUT((kc_checkpoint_buffer), &_Const(checkpoint), __c2tc_record, {
+      unsigned int *_Borrow __c2tc_slot = &_Mut __c2tc_record->submitted;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  c2tc_free_typed<unsigned char>(
+      __c2tc_field_kc_checkpoint_buffer_560_data_read(&_Const(checkpoint)));
+  int __c2tc_return_1 = 0;
+  return __c2tc_return_1;
+}
+
+_Safe void kc_reclaim_discard_checkpoint(Ptr<kc_checkpoint_buffer> checkpoint) {
+  if ((checkpoint).is_null() ||
+      c2tc_ptr_is_null_owned<Ptr<unsigned char>>(
+          __c2tc_field_kc_checkpoint_buffer_560_data_read(&_Const(checkpoint)))) {
+    return;
+  }
+
+  /* 回收层认为 data 仍由调用者持有，因此在统一回滚路径中释放它。 */
+  c2tc_free_typed<unsigned char>(
+      __c2tc_field_kc_checkpoint_buffer_560_data_read(&_Const(checkpoint)));
+  {
+    Ptr<unsigned char> __c2tc_rhs = Ptr<unsigned char>::null();
+    C2TC_WITH_MUT((kc_checkpoint_buffer), &_Const(checkpoint), __c2tc_record, {
+      Ptr<unsigned char> *_Borrow __c2tc_slot = &_Mut __c2tc_record->data;
+      safe_swap<Ptr<unsigned char>>(__c2tc_slot, &_Mut __c2tc_rhs);
+      c2tc_discard<Ptr<unsigned char>>(__c2tc_rhs);
+    });
+  }
+  {
+    unsigned long __c2tc_rhs = 0;
+    C2TC_WITH_MUT((kc_checkpoint_buffer), &_Const(checkpoint), __c2tc_record, {
+      unsigned long *_Borrow __c2tc_slot = &_Mut __c2tc_record->bytes;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+}
+
+_Safe void kclab_bug_double_free(void) {
+  Value<kc_checkpoint_buffer> checkpoint =
+      c2tc_value_new<kc_checkpoint_buffer>(((kc_checkpoint_buffer){
+          .data = c2tc_ptr_from_any_default_owned<unsigned char>(refcount_malloc(32)),
+          .bytes = 32,
+          .submitted = 0,
+      }));
+  if (c2tc_ptr_is_null_owned<Ptr<unsigned char>>(
+          __c2tc_field_kc_checkpoint_buffer_560_data_read(&_Const(checkpoint)))) {
+    return;
+  }
+
+  /* journal 模块在提交成功时已经消费并释放 data。 */
+  int rc = kc_journal_submit_checkpoint(c2tc_ptr_with_source_size<kc_checkpoint_buffer>(
+      Ptr<kc_checkpoint_buffer>::from_stack_single(&_Const(checkpoint)), 24));
+
+  /*
+   * 调用者沿用旧的统一清理习惯。reclaim 模块看不到 journal 的所有权转移，
+   * 因而在成功路径再次释放 checkpoint.data。
+   */
+  if (rc == 0 && C2TC_READ_VALUE_FIELD(checkpoint, submitted)) {
+
+    kc_reclaim_discard_checkpoint(c2tc_ptr_with_source_size<kc_checkpoint_buffer>(
+        Ptr<kc_checkpoint_buffer>::from_stack_single(&_Const(checkpoint)), 24));
+  }
+}
+
+_Safe int main(void) {
+  kclab_bug_double_free();
+  return 0;
+}

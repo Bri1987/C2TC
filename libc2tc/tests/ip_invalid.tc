@@ -1,0 +1,37 @@
+#include "ip_basic.th"
+_Safe Ptr<unsigned char> expired_ipv6(void) {
+    In6Addr value = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) };
+    Value<In6Addr> owner = Value<In6Addr>::new(RefCell<In6Addr>::new(value));
+    Ptr<In6Addr> pointer = Ptr<In6Addr>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr); return bytes;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 2) {
+        Vec<unsigned char> bytes = Vec<unsigned char>::new(); for (size_t i = 0; i < 17; ++i) bytes.push(0);
+        In6Addr oversized = { .s6_addr_bytes = FixedArray<unsigned char>::from_vec(bytes) };
+        unsigned char out[16]; __typeof(c2tc_in6addr_repr) repr = c2tc_in6addr_repr;
+        c2tc_byte_repr_to<In6Addr>(&_Const repr, &_Const oversized, SliceMut<unsigned char>::new(&_Mut out[0], sizeof(out)));
+    }
+    if (argc == 3) {
+        InAddr value = (InAddr){0}; unsigned char out[16]; __typeof(c2tc_in6addr_repr) repr = c2tc_in6addr_repr;
+        C2TCByteReprOps erased = c2tc_erase_byte_repr<In6Addr>(&_Const repr);
+        c2tc_erased_byte_repr_encode<InAddr>(&_Const erased, &_Const value, SliceMut<unsigned char>::new(&_Mut out[0], sizeof(out)));
+    }
+    if (argc == 4) { Ptr<unsigned char> bytes = expired_ipv6(); int value = bytes.read(); return value; }
+    In6Addr value = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) };
+    Value<In6Addr> owner = Value<In6Addr>::new(RefCell<In6Addr>::new(value));
+    Ptr<In6Addr> pointer = Ptr<In6Addr>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr);
+    if (argc == 5) { StrongPtr<In6Addr> held_root = pointer.upgrade(); BorrowRef<In6Addr> held = held_root.borrow(); bytes.write(1); }
+    if (argc == 6) { StrongPtr<In6Addr> held_root = pointer.upgrade(); BorrowMut<In6Addr> held = held_root.borrow_mut(); int result = bytes.read(); return result; }
+    if (argc == 7) { int result = bytes.read_at(16); return result; }
+    if (argc == 8) {
+        Ptr<unsigned char> field = c2tc_array_field_ptr<In6Addr, unsigned char>(&_Const pointer, In6Addr::record(), 0);
+        field.delete();
+    }
+    return 2;
+
+    }
+}

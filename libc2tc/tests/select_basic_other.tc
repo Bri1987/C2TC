@@ -1,0 +1,7 @@
+#include "select_basic.th"
+
+_Safe int select_check_other(const fd_set * _Borrow set) {
+    if (!FD_ISSET(4, set)) return 1;
+    if (FD_ISSET(5, set)) return 2;
+    return 0;
+}

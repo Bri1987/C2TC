@@ -1,0 +1,18 @@
+#include "rc.th"
+
+// 对应 Rust with 的回调不能返回根借用；拒绝由 Native _Borrow 生命周期完成。
+#ifndef C2TC_MUT_ESCAPE
+typedef CallbackBorrowedInt = const int *_Borrow;
+_Safe CallbackBorrowedInt callback_identity(const int *_Borrow value, int *_Borrow context) { return value; }
+_Safe CallbackBorrowedInt callback_escape(const Ptr<int> *_Borrow pointer, int *_Borrow context) {
+    CallbackBorrowedInt result = c2tc_ptr_with<int, CallbackBorrowedInt, int>(pointer, callback_identity, context);
+    return result;
+}
+#else
+typedef CallbackBorrowedMutInt = int *_Borrow;
+_Safe CallbackBorrowedMutInt callback_mut_identity(int *_Borrow value, int *_Borrow context) { return value; }
+_Safe CallbackBorrowedMutInt callback_mut_escape(const Ptr<int> *_Borrow pointer, int *_Borrow context) {
+    CallbackBorrowedMutInt result = c2tc_ptr_with_mut<int, CallbackBorrowedMutInt, int>(pointer, callback_mut_identity, context);
+    return result;
+}
+#endif

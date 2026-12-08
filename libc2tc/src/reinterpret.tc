@@ -1,0 +1,20 @@
+#include "reinterpret.th"
+
+_Safe void c2tc_original_check_range(size_t total, size_t offset,
+                                        size_t length, const char *operation) {
+    if (offset > total || length > total - offset) c2tc_fail(operation);
+}
+
+_Safe Vec<unsigned char> c2tc_zeroed_bytes(size_t length) {
+    if (length == 0) return Vec<unsigned char>::new();
+    Vec<unsigned char> bytes = c2tc_vec_with_capacity<unsigned char>(length);
+    // Vec 已分配 length 个字节。初始化全部字节后再公布长度。
+    _Unsafe {
+        memset((void *)bytes.buf.ptr, 0, length);
+        bytes.len = length;
+    }
+    return bytes;
+}
+
+// Generated v1 code references this symbol to check the linked runtime archive.
+_Safe void c2tc_link_runtime_v1(void) {}

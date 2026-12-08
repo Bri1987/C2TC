@@ -1,0 +1,52 @@
+#include "stat/shim.th"
+
+// 字段定位使用原生声明类型和 offsetof；字节表示独立于字段枚举。
+#if defined(__APPLE__) && defined(st_atime)
+#define C2TC_STAT_TIME_FIELDS(F, C) \
+    F(C, Record, (Timespec), st_atimespec, offsetof(Stat, st_atimespec), sizeof(Timespec)) \
+    F(C, Record, (Timespec), st_mtimespec, offsetof(Stat, st_mtimespec), sizeof(Timespec)) \
+    F(C, Record, (Timespec), st_ctimespec, offsetof(Stat, st_ctimespec), sizeof(Timespec))
+#elif !defined(st_atime)
+#define C2TC_STAT_TIME_FIELDS(F, C) \
+    F(C, Value, (__typeof__(((Stat){0}).st_atime)), st_atime, offsetof(Stat, st_atime), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_atimensec)), st_atimensec, offsetof(Stat, st_atimensec), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_mtime)), st_mtime, offsetof(Stat, st_mtime), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_mtimensec)), st_mtimensec, offsetof(Stat, st_mtimensec), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_ctime)), st_ctime, offsetof(Stat, st_ctime), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_ctimensec)), st_ctimensec, offsetof(Stat, st_ctimensec), 0)
+#else
+#define C2TC_STAT_TIME_FIELDS(F, C) \
+    F(C, Record, (Timespec), st_atim, offsetof(Stat, st_atim), sizeof(Timespec)) \
+    F(C, Record, (Timespec), st_mtim, offsetof(Stat, st_mtim), sizeof(Timespec)) \
+    F(C, Record, (Timespec), st_ctim, offsetof(Stat, st_ctim), sizeof(Timespec))
+#endif
+
+#define C2TC_STAT_FIELDS(F, C) \
+    F(C, Value, (__typeof__(((Stat){0}).st_dev)), st_dev, offsetof(Stat, st_dev), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_ino)), st_ino, offsetof(Stat, st_ino), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_nlink)), st_nlink, offsetof(Stat, st_nlink), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_mode)), st_mode, offsetof(Stat, st_mode), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_uid)), st_uid, offsetof(Stat, st_uid), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_gid)), st_gid, offsetof(Stat, st_gid), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_rdev)), st_rdev, offsetof(Stat, st_rdev), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_size)), st_size, offsetof(Stat, st_size), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_blksize)), st_blksize, offsetof(Stat, st_blksize), 0) \
+    F(C, Value, (__typeof__(((Stat){0}).st_blocks)), st_blocks, offsetof(Stat, st_blocks), 0) \
+    C2TC_STAT_TIME_FIELDS(F, C)
+
+C2TC_DEFINE_NATIVE_RECORD(Stat, sizeof(Stat), C2TC_STAT_FIELDS)
+
+// Stat 就是原生对象：所有字段均为整数或整数记录/数组，无拥有字段或指针。
+// 位转换保留原生对象字节，切片提供目标容量。
+_Safe static void c2tc_stat_to_bytes(const Stat *_Borrow value, SliceMut<unsigned char> output) {
+    output = output.sub_mut(0, sizeof(Stat));
+    struct { unsigned char data[sizeof(Stat)]; } bytes = __builtin_bit_cast(__typeof__(bytes), *value);
+    for (size_t i = 0; i < sizeof(Stat); ++i) *output.get_mut(i) = bytes.data[i];
+}
+_Safe static Stat c2tc_stat_from_bytes(Slice<unsigned char> input) {
+    input = input.sub(0, sizeof(Stat));
+    struct { unsigned char data[sizeof(Stat)]; } bytes = {0};
+    for (size_t i = 0; i < sizeof(Stat); ++i) bytes.data[i] = *input.get(i);
+    return __builtin_bit_cast(Stat, bytes);
+}
+C2TC_DEFINE_NATIVE_BYTE_REPR_OPS(Stat, sizeof(Stat), c2tc_stat)

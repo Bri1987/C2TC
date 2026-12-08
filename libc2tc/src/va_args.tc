@@ -1,0 +1,60 @@
+#include "va_args.th"
+
+// 未选中的拥有型分支保持 None。
+_Safe VaArg VaArg::empty(enum C2TCVaArgKind kind) {
+    VaArg result = { .kind = kind, .signed_value = 0, .unsigned_value = 0, .float_value = 0,
+        .raw = nullptr, .pointer = Option<AnyPtr>::None(), .record = Option<C2TCSliceStrong>::None(), .function = Option<C2TCByteValue>::None() };
+    return result;
+}
+_Safe VaArg VaArg::from_int(int32_t value) { VaArg result = VaArg::empty(VaInt); result.signed_value = value; return result; }
+_Safe VaArg VaArg::from_uint(uint32_t value) { VaArg result = VaArg::empty(VaUInt); result.unsigned_value = value; return result; }
+_Safe VaArg VaArg::from_long(int64_t value) { VaArg result = VaArg::empty(VaLong); result.signed_value = value; return result; }
+_Safe VaArg VaArg::from_ulong(uint64_t value) { VaArg result = VaArg::empty(VaULong); result.unsigned_value = value; return result; }
+_Safe VaArg VaArg::from_float(long double value) { VaArg result = VaArg::empty(VaFloat); result.float_value = value; return result; }
+_Safe VaArg VaArg::from_raw(void *value) { VaArg result = VaArg::empty(VaRawPtr); result.raw = value; return result; }
+_Safe VaArg VaArg::from_any(AnyPtr value) {
+    VaArg result = { .kind = VaPtr, .signed_value = 0, .unsigned_value = 0, .float_value = 0,
+        .raw = nullptr, .pointer = Option<AnyPtr>::Some(value), .record = Option<C2TCSliceStrong>::None(), .function = Option<C2TCByteValue>::None() };
+    return result;
+}
+_Safe VaArg VaArg::from_record(C2TCSliceStrong value) {
+    VaArg result = { .kind = VaRecord, .signed_value = 0, .unsigned_value = 0, .float_value = 0,
+        .raw = nullptr, .pointer = Option<AnyPtr>::None(), .record = Option<C2TCSliceStrong>::Some(value), .function = Option<C2TCByteValue>::None() };
+    return result;
+}
+
+// 记录负载共享原生 Rc，不提前 Clone 具体记录。
+_Safe VaArg VaArg::clone(const This *_Borrow this) {
+    if (this->kind == VaPtr) {
+        AnyPtr pointer = c2tc_va_get_any(this);
+        VaArg result = VaArg::from_any(pointer); return result;
+    }
+    if (this->kind == VaRecord) {
+        C2TCSliceStrong copy = this->record_state()->clone();
+        VaArg result = VaArg::from_record(copy); return result;
+    }
+    if (this->kind == VaFunction) return VaArg::from_function(this->function_value());
+    VaArg result = VaArg::empty(this->kind);
+    result.signed_value = this->signed_value; result.unsigned_value = this->unsigned_value;
+    result.float_value = this->float_value;
+    result.raw = this->raw_pointer();
+    return result;
+}
+// 只复制 AnyPtr 的 Rc，内部 Ptr 仍为弱访问。
+_Safe AnyPtr VaArg::pointer_value(const This *_Borrow this) {
+    // 种类不符是源 C 的 va_arg UB；按空指针负载返回，后续访问仍由受检 Ptr 拒绝。
+    if (this->kind != VaPtr || this->pointer.is_none())
+        return AnyPtr::default_ptr();
+    const AnyPtr *_Borrow pointer = c2tc_option_ref<AnyPtr>(&_Const this->pointer);
+    AnyPtr result = pointer->clone(); return result;
+}
+
+_Safe AnyPtr c2tc_va_get_any(const VaArg *_Borrow value) {
+    return value->pointer_value();
+}
+_Safe VaArg VaArg::from_function(C2TCByteValue value) {
+    VaArg result = { .kind = VaFunction, .signed_value = 0, .unsigned_value = 0, .float_value = 0,
+        .raw = nullptr, .pointer = Option<AnyPtr>::None(), .record = Option<C2TCSliceStrong>::None(),
+        .function = Option<C2TCByteValue>::Some(value) };
+    return result;
+}

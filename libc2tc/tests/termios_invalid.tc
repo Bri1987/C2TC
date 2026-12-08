@@ -1,0 +1,7 @@
+#include "termios/shim.th"
+
+_Safe int termios_bad_index(void) {
+    Termios value = Termios::from_libc(&_Const (struct termios){0});
+    *value.c_cc.get_mut(32) = 1;
+    return 0;
+}

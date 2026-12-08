@@ -1,0 +1,32 @@
+#ifndef C2TC_RULE_SHIM_IP_H
+#define C2TC_RULE_SHIM_IP_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include <netinet/in.h>
+#include "libc2tc_macros.th"
+
+// 网络序数值沿用原生 C 布局和按值复制。
+typedef struct in_addr InAddr;
+// IPv6 地址字节存放在记录内的固定数组中。
+_Owned struct In6Addr {
+_Public:
+    // Linux C 头文件将 s6_addr 定义为宏，目标字段用独立名字避免宏展开。
+    FixedArray<unsigned char> s6_addr_bytes;
+    ~In6Addr(In6Addr this) {}
+};
+_Safe In6Addr In6Addr::clone(const This *_Borrow this);
+// 临时Ptr经真实调用域析构，字节视图继续沿用原分配身份。
+_Safe Ptr<unsigned char> In6Addr::s6_addr_ptr(Ptr<In6Addr> pointer);
+
+// 对应 derive(Record/ByteRepr)，源布局固定为 4/16 字节；_Impl 只在 shim.tc 中定义。
+C2TC_DECLARE_NATIVE_RECORD(InAddr)
+C2TC_DECLARE_NATIVE_RECORD(In6Addr)
+extern const C2TCByteRepr<InAddr> c2tc_inaddr_repr;
+extern const C2TCByteRepr<In6Addr> c2tc_in6addr_repr;
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(InAddr, c2tc_inaddr_repr)
+C2TC_DEFINE_BYTE_REPR_PROVIDER(In6Addr, c2tc_in6addr_repr)
+
+#endif

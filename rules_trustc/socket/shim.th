@@ -1,0 +1,101 @@
+#ifndef C2TC_RULE_SHIM_SOCKET_H
+#define C2TC_RULE_SHIM_SOCKET_H
+
+#include "ip/shim.th"
+#include "void.th"
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <netinet/in.h>
+#include "libc2tc_macros.th"
+
+_Static_assert(sizeof(uint16_t) == 2 && sizeof(uint32_t) == 4,
+               "socket byte representations require 16/32-bit integers");
+
+// C 布局字节表示另由 c2tc_sockaddr_repr 定义。
+_Owned struct Sockaddr {
+_Public:
+    uint16_t sa_family;
+    FixedArray<char> sa_data;
+
+    ~Sockaddr(Sockaddr this) {
+    }
+};
+
+_Owned struct SockaddrIn {
+_Public:
+    uint16_t sin_family;
+    uint16_t sin_port;
+    InAddr sin_addr;
+    FixedArray<unsigned char> sin_zero;
+
+    ~SockaddrIn(SockaddrIn this) {
+    }
+};
+
+_Owned struct SockaddrIn6 {
+_Public:
+    uint16_t sin6_family;
+    uint16_t sin6_port;
+    uint32_t sin6_flowinfo;
+    In6Addr sin6_addr;
+    uint32_t sin6_scope_id;
+
+    ~SockaddrIn6(SockaddrIn6 this) {
+    }
+};
+
+_Owned struct SockaddrUn {
+_Public:
+    uint16_t sun_family;
+    FixedArray<char> sun_path;
+
+    ~SockaddrUn(SockaddrUn this) {
+    }
+};
+
+_Owned struct SockaddrStorage {
+_Public:
+    uint16_t ss_family;
+    FixedArray<unsigned char> __pad;
+
+    ~SockaddrStorage(SockaddrStorage this) {
+    }
+};
+
+
+_Safe static FixedArray<T> c2tc_socket_zero_bytes<T>(
+    size_t length) {
+    Vec<T> bytes = Vec<T>::new();
+    for (size_t i = 0; i < length; ++i) bytes.push(0);
+    return FixedArray<T>::from_vec(bytes);
+}
+
+
+_Safe Sockaddr Sockaddr::clone(const This * _Borrow this);
+_Safe SockaddrIn SockaddrIn::clone(const This * _Borrow this);
+_Safe SockaddrIn6 SockaddrIn6::clone(const This * _Borrow this);
+_Safe SockaddrUn SockaddrUn::clone(const This * _Borrow this);
+_Safe SockaddrStorage SockaddrStorage::clone(const This * _Borrow this);
+
+// 字节表示使用源 C 布局定义的宽度。
+extern const C2TCByteRepr<Sockaddr> c2tc_sockaddr_repr;
+extern const C2TCByteRepr<SockaddrIn> c2tc_sockaddr_in_repr;
+extern const C2TCByteRepr<SockaddrIn6> c2tc_sockaddr_in6_repr;
+extern const C2TCByteRepr<SockaddrUn> c2tc_sockaddr_un_repr;
+extern const C2TCByteRepr<SockaddrStorage> c2tc_sockaddr_storage_repr;
+
+// 对应 Record 派生；源布局固定，头文件不重复生成原生方法表。
+C2TC_DECLARE_NATIVE_RECORD(Sockaddr)
+C2TC_DECLARE_NATIVE_RECORD(SockaddrIn)
+C2TC_DECLARE_NATIVE_RECORD(SockaddrIn6)
+C2TC_DECLARE_NATIVE_RECORD(SockaddrUn)
+C2TC_DECLARE_NATIVE_RECORD(SockaddrStorage)
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Sockaddr, c2tc_sockaddr_repr)
+C2TC_DEFINE_BYTE_REPR_PROVIDER(SockaddrIn, c2tc_sockaddr_in_repr)
+C2TC_DEFINE_BYTE_REPR_PROVIDER(SockaddrIn6, c2tc_sockaddr_in6_repr)
+C2TC_DEFINE_BYTE_REPR_PROVIDER(SockaddrUn, c2tc_sockaddr_un_repr)
+C2TC_DEFINE_BYTE_REPR_PROVIDER(SockaddrStorage, c2tc_sockaddr_storage_repr)
+
+#endif

@@ -1,0 +1,48 @@
+# CMake
+build/
+/build-*/
+Cargo.lock
+target/
+
+# Python
+*.py[cod]
+__pycache__
+
+# Local editor settings
+.vscode/
+.idea/
+
+# Clangd
+.cache/
+
+tmp
+*.swp
+.DS_Store
+acceptance/out/
+docs/
+
+# Generated build and test outputs
+/trustc-build/
+/aggregate/
+/cjson-O2/
+/cjson-smaller-O2/
+/compile_commands.json
+/c2trustc.zip
+/libc2tc.zip
+
+# Historical runtime and local work
+/libc2tc4/
+/rules_trustc2/
+/cmake/libc2tc4-runtime.cmake
+/cmake/trustc-rules2.cmake
+/.cleanup-archive/
+/experiments/
+/logs/
+/tests/translation-review/
+
+# Markdown notes
+*.[mM][dD]
+![Rr][Ee][Aa][Dd][Mm][Ee].[Mm][Dd]
+
+# Track project docs
+!docs/**/*.md

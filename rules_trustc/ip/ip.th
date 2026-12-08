@@ -1,0 +1,6 @@
+#ifndef C2TC_RULE_IP_H
+#define C2TC_RULE_IP_H
+#include "socket/shim.th"
+#include "ip/ip_abi.h"
+#include <netinet/tcp.h>
+#endif

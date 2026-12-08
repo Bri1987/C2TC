@@ -1,0 +1,86 @@
+#include "slice_record.th"
+#include "libc2tc_macros.th"
+
+_Safe signed char same_char(signed char value) { return value; }
+
+_Owned struct Holder {
+_Public:
+    FixedArray<SliceRecord> rows;
+    ~Holder(Holder this) {}
+};
+#define HOLDER_FIELDS(F) F((FixedArray<SliceRecord>), rows, 0, 64, (), (), Array, ())
+C2TC_DEFINE_RECORD((Holder), 64, HOLDER_FIELDS)
+
+// 独立缓冲的 owner 只提供寿命，不能通过恢复请求取得 owner 的访问权。
+_Safe int check_nonparents(void) {
+    Vec<SliceRecord> rows = Vec<SliceRecord>::new(); rows.push(make_record()); rows.push(make_record());
+    Holder value = { .rows = FixedArray<SliceRecord>::from_vec(rows) };
+    Value<Holder> owner = c2tc_value_new<Holder>(value);
+    Ptr<SliceRecord> elements = c2tc_value_array_field_ptr<Holder, SliceRecord>(&_Const owner, Holder::record(), 0);
+    elements.set_source_size(32);
+    Ptr<SliceRecord> second = elements.offset_by(1);
+    Ptr<Vec<signed char>> vector = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const second, record(), 8);
+    Ptr<signed char> data = c2tc_vec_decay<signed char>(&_Const vector);
+    if (data.read() != 4 || data.source_range().length != 2 ||
+        data.position().region == second.position().region) return 6;
+    unsigned char buffer[32] = {0};
+    _Unsafe Ptr<unsigned char> native = c2tc_native_span<SliceRecord>(
+        &_Const second, (struct C2TCNativeSpan){ buffer, sizeof(buffer) });
+    _Unsafe {
+        struct PtrParentRequest request = { c2tc_field_type_token<SliceRecord>, second.position(), 32 };
+        struct PtrStorage result = {0};
+        if (data.recover_parent(&_Const request, &_Mut result) || native.recover_parent(&_Const request, &_Mut result)) return 7;
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const data);
+        if (bytes.recover_parent(&_Const request, &_Mut result)) return 8;
+    }
+    return 0;
+}
+
+_Safe int main(int argc, char **argv) {
+    Value<SliceRecord> owner = c2tc_value_new<SliceRecord>(make_record());
+    Ptr<signed char> field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const owner, record(), 4);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const field);
+    Ptr<unsigned char> begin = bytes.offset_by(-4);
+    Ptr<SliceRecord> parent = c2tc_reinterpret_cast<unsigned char, SliceRecord>(&_Const begin);
+    if (parent.element_size() != 32) return 1;
+    Ptr<signed char> first = c2tc_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 0);
+    if (first.read() != 7) return 2;
+
+    // Pointer conversion only inspects metadata, including through a value view.
+    Ptr<signed char> view = c2tc_value_view_cast<signed char, signed char>(&_Const field, same_char, same_char);
+    AnyPtr erased = view.to_any();
+    Ptr<unsigned char> layered = c2tc_ptr_from_any_default<unsigned char>(&_Const erased);
+    Ptr<unsigned char> layered_begin = layered.offset_by(-4);
+    {
+        RefMut<SliceRecord> guard = owner.deref()->borrow_mut();
+        Ptr<SliceRecord> converted = c2tc_reinterpret_cast<unsigned char, SliceRecord>(&_Const layered_begin);
+        if (!c2tc_position_equal(converted.position(), parent.position())) return 3;
+        guard.deref()->first = 13;
+    }
+    if (first.read() != 13) return 4;
+
+    Ptr<SliceRecord> stale = Ptr<SliceRecord>::null();
+    {
+        Value<SliceRecord> local = c2tc_value_new<SliceRecord>(make_record());
+        Ptr<signed char> local_field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const local, record(), 0);
+        Ptr<SliceRecord> next = c2tc_reinterpret_cast<signed char, SliceRecord>(&_Const local_field);
+        safe_swap<Ptr<SliceRecord>>(&_Mut stale, &_Mut next);
+    }
+    if (record_drops != 1 || stale.is_alive()) return 5;
+    if (argc == 2) {
+        RefImmut<SliceRecord> guard = owner.deref()->borrow_immut();
+        first.write(17);
+    }
+    if (argc == 3) {
+        RefMut<SliceRecord> guard = owner.deref()->borrow_mut();
+        signed char invalid = first.read();
+    }
+    if (argc == 4) {
+        Ptr<signed char> invalid = c2tc_field_ptr<SliceRecord, signed char>(&_Const stale, record(), 0);
+        signed char value = invalid.read();
+    }
+    if (argc == 5) parent.delete();
+    if (argc == 6) { unsigned char invalid = bytes.read_at(-4); }
+    if (argc > 1) return 90;
+    return check_nonparents();
+}

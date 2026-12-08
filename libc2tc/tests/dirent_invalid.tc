@@ -1,0 +1,28 @@
+#include "dirent_basic.th"
+_Safe int main(int argc, char **argv) {
+    Dirent item = {0}; size_t capacity = sizeof(item.d_name); Ptr<Dirent> root = Ptr<Dirent>::alloc(item);
+    size_t name_offset = offsetof(struct dirent, d_name);
+    Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const root, Dirent::record(), name_offset);
+    if (argc == 2) { int missing = name.read_at((ptrdiff_t)capacity); return missing; }
+    if (argc == 3) { root.delete(); int value = name.read(); return value; }
+    if (argc == 4) { StrongPtr<Dirent> held_root = root.upgrade(); BorrowRef<Dirent> held = held_root.borrow(); name.write(1); }
+    if (argc == 5) { StrongPtr<Dirent> held_root = root.upgrade(); BorrowMut<Dirent> held = held_root.borrow_mut(); int value = name.read(); return value; }
+    if (argc == 6) { Ptr<uint32_t> wrong = c2tc_field_ptr<Dirent, uint32_t>(&_Const root, Dirent::record(), 0); uint32_t value = wrong.read(); return (int)value; }
+    if (argc == 7) {
+        unsigned char bytes[offsetof(struct dirent, d_type)] = {0};
+        C2TCByteRepr<Dirent> repr = c2tc_dirent_byte_repr();
+        _Unsafe Slice<unsigned char> input = Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes));
+        Dirent missing = c2tc_byte_repr_from<Dirent>(&_Const repr, input);
+        return missing.d_type;
+    }
+    if (argc == 8) name.delete();
+    if (argc == 9) {
+        _Unsafe CDir dir = CDir::adopt((DIR *)0);
+        Value<CDir> owner = Value<CDir>::new(RefCell<CDir>::new(dir));
+        Ptr<CDir> pointer = Ptr<CDir>::from_stack_single(&_Const owner);
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<CDir, unsigned char>(&_Const pointer);
+        int value = bytes.read(); return value;
+    }
+    return 2;
+
+}

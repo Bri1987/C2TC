@@ -1,0 +1,12 @@
+#include "libc2tc.th"
+
+_Safe Slice<unsigned char> return_slice(Slice<unsigned char> bytes, int *_Borrow context) { return bytes; }
+_Safe int main(void) {
+    Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(65));
+    Ptr<unsigned int> ptr = Ptr<unsigned int>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> text = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const ptr);
+    int context = 0;
+    Slice<unsigned char> escaped = c2tc_ptr_with_c_str<unsigned char, Slice<unsigned char>, int>(
+        &_Const text, return_slice, &_Mut context);
+    return *escaped.get(0);
+}

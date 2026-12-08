@@ -1,0 +1,491 @@
+#include "stdio.th"
+#include "common/native.th"
+#include <ctype.h>
+#include <inttypes.h>
+#include <wchar.h>
+
+// fopen/fdopen/tmpfile 共用原生结果接入；失败时先保存 errno。
+_Safe static Ptr<CFile> c2tc_stdio_open_result(FILE *raw) {
+    if (raw == nullptr) { c2tc_rule_capture_errno(); return Ptr<CFile>::null(); }
+    CFile file = { .raw = raw };
+    Ptr<CFile> result = Ptr<CFile>::alloc(file); return result;
+}
+
+_Safe Ptr<CFile> refcount_fopen(Ptr<char> path, Ptr<char> mode) {
+    Vec<unsigned char> pathname = c2tc_rule_c_string(path);
+    Vec<unsigned char> flags_text = c2tc_rule_c_string(mode);
+    const unsigned char *_Borrow path_data = pathname.get(0);
+    const unsigned char *_Borrow mode_data = flags_text.get(0);
+    FILE *raw = _Unsafe(fopen((const char *)(const unsigned char *)path_data,
+                               (const char *)(const unsigned char *)mode_data));
+    Ptr<CFile> result = c2tc_stdio_open_result(raw);
+    return result;
+}
+_Safe int refcount_fclose(Ptr<CFile> stream) {
+    int result;
+    {
+        StrongPtr<CFile> stream_root = stream.upgrade();
+        BorrowMut<CFile> stream_guard = stream_root.borrow_mut();
+        CFile *_Borrow file = stream_guard.deref();
+        FILE *raw = c2tc_stdio_live_file(&_Const *file);
+        result = _Unsafe(fclose(raw));
+        if (result != 0) c2tc_rule_capture_errno();
+        file->raw = nullptr;
+    }
+    // 静态流的根由运行库持有，关闭后通过空 raw 标记失效。
+    _Unsafe _Bool release_wrapper = stream.storage().tag != PtrStackSingle;
+    if (release_wrapper) stream.delete();
+    return result;
+}
+_Safe int64_t refcount_ftell(Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int64_t result = _Unsafe((int64_t)ftell(raw));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+// 返回原生 seek 结果，不在成功后额外执行 ftell。
+_Safe int refcount_fseek(Ptr<CFile> stream, int64_t offset, int whence) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int result = _Unsafe(fseek(raw, (long)offset, whence));
+    if (result != 0) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe int refcount_fseeko(Ptr<CFile> stream, int64_t offset, int whence) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int result = _Unsafe(fseeko(raw, (off_t)offset, whence));
+    if (result != 0) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe int refcount_fflush(Ptr<CFile> stream) {
+    if (stream.is_null()) {
+        int result = _Unsafe(fflush(nullptr));
+        if (result != 0) c2tc_rule_capture_errno();
+        return result;
+    }
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int result = _Unsafe(fflush(raw));
+    if (result != 0) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe int refcount_fputc(int value, Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int result = _Unsafe(fputc(value, raw));
+    if (result == EOF) c2tc_rule_capture_errno();
+    return result;
+}
+// 原生 fputs，C 字符串借用覆盖调用。
+_Safe int refcount_fputs(Ptr<char> text, Ptr<CFile> stream) {
+    Vec<unsigned char> bytes = c2tc_rule_c_string(text);
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    const unsigned char *_Borrow data = bytes.get(0);
+    int result = _Unsafe(fputs((const char *)(const unsigned char *)data, raw));
+    if (result == EOF) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe int refcount_puts(Ptr<char> text) {
+    Vec<unsigned char> bytes = c2tc_rule_c_string(text);
+    const unsigned char *_Borrow data = bytes.get(0);
+    int result = _Unsafe(puts((const char *)(const unsigned char *)data));
+    if (result == EOF) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe int refcount_fileno(Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    _Unsafe { return fileno(raw); }
+}
+_Safe int refcount_ferror(Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    _Unsafe { return ferror(raw); }
+}
+_Safe int refcount_feof(Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    _Unsafe { return feof(raw); }
+}
+
+// 原生 fgets 写入受检缓冲借用。
+// size=1 仍借用实际一个字节，原生 libc 决定是否写 NUL/返回缓冲。
+_Safe Ptr<char> refcount_fgets(Ptr<char> buffer, int size, Ptr<CFile> stream) {
+    if (size <= 0) return Ptr<char>::null();
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    Ptr<int> error_slot = cpp2rust_errno();
+    int previous = error_slot.read(), current;
+    bool success;
+    {
+        StrongPtr<char> guard_root = buffer.upgrade();
+        ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const guard_root, (size_t)size, 1, 0);
+        _Unsafe {
+            char *data = (char *)guard.write_data();
+            errno = previous;
+            success = fgets(data, size, raw) != NULL;
+            current = errno;
+        }
+    }
+    error_slot.write(current);
+    if (!success) return Ptr<char>::null();
+    return buffer;
+}
+// Reader callbacks carry the stream as void * in C.
+_Safe Ptr<char> refcount_fgets_reader(Ptr<char> buffer, int size, AnyPtr stream) {
+    const AnyPtrState *_Borrow _Nullable state = stream.borrow_state();
+    if (state == nullptr || !state->matches_type_token(c2tc_any_type_token<CFile>))
+        c2tc_fail("ub: fgets reader requires a FILE stream");
+    Ptr<CFile> file = c2tc_ptr_from_any_default<CFile>(&_Const stream);
+    Ptr<char> result = refcount_fgets(buffer, size, file);
+    return result;
+}
+
+// 原生 freopen 直接复用流对象。
+_Safe Ptr<CFile> refcount_freopen(Ptr<char> path, Ptr<char> mode, Ptr<CFile> stream) {
+    Vec<unsigned char> pathname = c2tc_rule_c_string(path);
+    Vec<unsigned char> flags_text = c2tc_rule_c_string(mode);
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowMut<CFile> stream_guard = stream_root.borrow_mut();
+    CFile *_Borrow file = stream_guard.deref();
+    FILE *previous = c2tc_stdio_live_file(&_Const *file);
+    const unsigned char *_Borrow path_data = pathname.get(0);
+    const unsigned char *_Borrow mode_data = flags_text.get(0);
+    FILE *result = _Unsafe(freopen((const char *)(const unsigned char *)path_data, (const char *)(const unsigned char *)mode_data, previous));
+    file->raw = result;
+    if (result == nullptr) { c2tc_rule_capture_errno(); return Ptr<CFile>::null(); }
+    return stream;
+}
+// 原生 fdopen 接管描述符。
+_Safe Ptr<CFile> refcount_fdopen(int fd, Ptr<char> mode) {
+    Vec<unsigned char> flags_text = c2tc_rule_c_string(mode);
+    const unsigned char *_Borrow mode_data = flags_text.get(0);
+    FILE *raw = _Unsafe(fdopen(fd, (const char *)(const unsigned char *)mode_data));
+    Ptr<CFile> result = c2tc_stdio_open_result(raw);
+    return result;
+}
+// rename 调用后立即保存 errno。
+_Safe int refcount_rename(Ptr<char> old_path, Ptr<char> new_path) {
+    Vec<unsigned char> old_name = c2tc_rule_c_string(old_path);
+    Vec<unsigned char> next_name = c2tc_rule_c_string(new_path);
+    const unsigned char *_Borrow old_data = old_name.get(0);
+    const unsigned char *_Borrow next_data = next_name.get(0);
+    int result = _Unsafe(rename((const char *)(const unsigned char *)old_data, (const char *)(const unsigned char *)next_data));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+_Safe int refcount_getc(Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int result = _Unsafe(getc(raw));
+    if (result == EOF && _Unsafe(ferror(raw))) c2tc_rule_capture_errno();
+    return result;
+}
+// 原生 setvbuf 保留用户缓冲地址到流关闭；调用者须保持该存储和独占访问。
+// ByteSliceBorrow 仅覆盖本次调用；Unsafe 调用者还须证明返回地址非临时快照、
+// 不会随容器移动/重分配失效，且流关闭前不冲突访问，不能仅证明 Ptr 所有者活着。
+_Unsafe int refcount_setvbuf(Ptr<CFile> stream, Ptr<char> buffer, int mode, size_t size) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    if (buffer.is_null()) {
+        return setvbuf(raw, NULL, mode, size);
+    }
+    StrongPtr<char> guard_root = buffer.upgrade();
+    ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const guard_root, size, 1, 0);
+    int result = setvbuf(raw, (char *)guard.write_data(), mode, size);
+    return result;
+}
+
+enum C2TCScanLength { ScanDefault, ScanHH, ScanH, ScanL, ScanLL, ScanJ, ScanZ, ScanT, ScanBigL };
+struct C2TCScanSpec {
+    size_t end, width;
+    enum C2TCScanLength length;
+    unsigned char conversion;
+    _Bool suppress;
+};
+_Owned struct C2TCScanInput {
+    FILE *stream;
+_Public:
+    ~C2TCScanInput(C2TCScanInput this) {
+        if (this.stream != nullptr) _Unsafe fclose(this.stream);
+    }
+    _Unsafe C2TCScanInput new(void *bytes, size_t length) {
+        // 部分 libc 拒绝 size=0；调用者总保留一个终止零，可建立长度为零的 w+ 流。
+        C2TCScanInput result = { .stream = fmemopen(bytes, length ? length : 1,
+                                                   length ? "r" : "w+") }; return result;
+    }
+    _Safe FILE *get(const This *_Borrow this) { return _Unsafe(this->stream); }
+};
+
+// 只识别指令边界和输出类型；数字、浮点、扫描集和 locale 的匹配交给 libc。
+_Safe static struct C2TCScanSpec c2tc_scan_spec(
+    const Vec<unsigned char> *_Borrow format, size_t start) {
+    struct C2TCScanSpec spec = { .end = start + 1 };
+    size_t at = spec.end;
+    if (*format->get(at) == '*') { spec.suppress = true; ++at; }
+    _Bool has_width = false;
+    unsigned char digit_byte = *format->get(at);
+    while (digit_byte >= '0' && digit_byte <= '9') {
+        has_width = true;
+        size_t digit = (size_t)(digit_byte - '0');
+        if (spec.width > (SIZE_MAX - digit) / 10) c2tc_fail("sscanf field width overflow");
+        spec.width = spec.width * 10 + digit;
+        ++at;
+        digit_byte = *format->get(at);
+    }
+    if (has_width && spec.width == 0) c2tc_fail("sscanf requires a positive field width");
+    switch (*format->get(at)) {
+        case 'h': ++at; spec.length = ScanH;
+            if (*format->get(at) == 'h') { ++at; spec.length = ScanHH; } break;
+        case 'l': ++at; spec.length = ScanL;
+            if (*format->get(at) == 'l') { ++at; spec.length = ScanLL; } break;
+        case 'j': ++at; spec.length = ScanJ; break;
+        case 'z': ++at; spec.length = ScanZ; break;
+        case 't': ++at; spec.length = ScanT; break;
+        case 'L': ++at; spec.length = ScanBigL; break;
+    }
+    spec.conversion = *format->get(at);
+    if (spec.conversion == 0) c2tc_fail("incomplete sscanf conversion");
+    ++at;
+    if (spec.conversion == '[') {
+        if (*format->get(at) == '^') ++at;
+        if (*format->get(at) == ']') ++at;
+        unsigned char byte = *format->get(at);
+        while (byte != 0 && byte != ']') { ++at; byte = *format->get(at); }
+        if (byte != ']') c2tc_fail("unterminated sscanf scanset");
+        ++at;
+    }
+    switch (spec.conversion) {
+        case 'd': case 'i': case 'o': case 'u': case 'x': case 'X': case 'n':
+            if (spec.length == ScanBigL) c2tc_fail("invalid sscanf integer length");
+            if (spec.conversion == 'n' && (spec.width != 0 || spec.suppress))
+                c2tc_fail("invalid sscanf count conversion");
+            break;
+        case 'a': case 'A': case 'e': case 'E': case 'f': case 'F': case 'g': case 'G':
+            if (spec.length != ScanDefault && spec.length != ScanL && spec.length != ScanBigL)
+                c2tc_fail("invalid sscanf floating length");
+            break;
+        case 'c': case 's': case '[':
+            if (spec.length != ScanDefault && spec.length != ScanL)
+                c2tc_fail("invalid sscanf character length");
+            break;
+        case 'p':
+            if (spec.length != ScanDefault) c2tc_fail("invalid sscanf pointer length");
+            break;
+        case '%':
+            if (spec.length != ScanDefault || spec.width != 0 || spec.suppress)
+                c2tc_fail("invalid sscanf percent conversion");
+            break;
+        default: c2tc_fail("[C2TC-UNSUPPORTED] sscanf conversion specifier is not supported.");
+    }
+    spec.end = at; return spec;
+}
+
+// 向 libc 传入调用者的 errno，再回写结果，包括 libc 清零的情况。
+_Unsafe static int c2tc_scan_native(FILE *stream, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    Ptr<int> error_slot = cpp2rust_errno();
+    errno = error_slot.read();
+    int result = vfscanf(stream, format, args);
+    int error = errno;
+    va_end(args);
+    error_slot.write(error);
+    return result;
+}
+// 原生临时量具有格式要求的精确类型；只有成功匹配后才写入受检目标。
+_Safe static int c2tc_scan_scalar<T>(FILE *stream, const char *format,
+    const VaArg *_Borrow arg, intmax_t *_Borrow consumed, _Bool count, size_t position) {
+    T value = (T)0;
+    int result = 1;
+    if (count) { value = (T)position; *consumed = 0; }
+    else _Unsafe result = c2tc_scan_native(stream, format, &value, (intmax_t *)consumed);
+    if (result == 1) {
+        Ptr<T> output = c2tc_va_get_ptr<T>(arg);
+        output.write(value);
+    }
+    return result;
+}
+
+// z/t 使用 size_t/ptrdiff_t 对应的符号类型，不假设它们等同于 long。
+typedef C2TCScanSignedSize = conditional<is_same<size_t, unsigned int>(), int,
+    conditional<is_same<size_t, unsigned long>(), long, long long>>;
+typedef C2TCScanUnsignedDiff = conditional<is_same<ptrdiff_t, int>(), unsigned int,
+    conditional<is_same<ptrdiff_t, long>(), unsigned long, unsigned long long>>;
+_Static_assert(sizeof(C2TCScanSignedSize) == sizeof(size_t) &&
+    sizeof(C2TCScanUnsignedDiff) == sizeof(ptrdiff_t), "[C2TC-UNSUPPORTED] unsupported scanf integer layout");
+
+_Safe static int c2tc_scan_integer<_Bool Signed>(struct C2TCScanSpec spec,
+    FILE *stream, const char *format, const VaArg *_Borrow arg,
+    intmax_t *_Borrow consumed, size_t position) {
+    _Bool count = spec.conversion == 'n';
+    switch (spec.length) {
+        case ScanDefault: return c2tc_scan_scalar<conditional<Signed, int, unsigned int>>(stream, format, arg, consumed, count, position);
+        case ScanHH: return c2tc_scan_scalar<conditional<Signed, signed char, unsigned char>>(stream, format, arg, consumed, count, position);
+        case ScanH: return c2tc_scan_scalar<conditional<Signed, short, unsigned short>>(stream, format, arg, consumed, count, position);
+        case ScanL: return c2tc_scan_scalar<conditional<Signed, long, unsigned long>>(stream, format, arg, consumed, count, position);
+        case ScanLL: return c2tc_scan_scalar<conditional<Signed, long long, unsigned long long>>(stream, format, arg, consumed, count, position);
+        case ScanJ: return c2tc_scan_scalar<conditional<Signed, intmax_t, uintmax_t>>(stream, format, arg, consumed, count, position);
+        case ScanZ: return c2tc_scan_scalar<conditional<Signed, C2TCScanSignedSize, size_t>>(stream, format, arg, consumed, count, position);
+        case ScanT: return c2tc_scan_scalar<conditional<Signed, ptrdiff_t, C2TCScanUnsignedDiff>>(stream, format, arg, consumed, count, position);
+        default: c2tc_fail("invalid sscanf integer length");
+    }
+}
+
+// 缓冲上界取输入长度和字段宽度；原生调用不能接触未经检查的输出地址。
+// 宽字符编码失败也可能已写入前缀，使用不属于有效字符的 WEOF 识别该前缀。
+_Safe static int c2tc_scan_characters<T>(struct C2TCScanSpec spec,
+    FILE *stream, size_t remaining, const char *format,
+    const VaArg *_Borrow arg, intmax_t *_Borrow consumed) {
+    size_t limit = spec.width;
+    if (limit == 0) limit = spec.conversion == 'c' ? 1 : remaining;
+    // libc 的字段宽度通常以 int 保存；超出该范围时仍按整个输入建立安全上界。
+    if (limit > INT_MAX) limit = remaining;
+    if (limit > remaining) limit = remaining;
+    if (limit == SIZE_MAX) c2tc_fail("sscanf input too large");
+    T sentinel = (T)0;
+    if constexpr (is_same<T, wchar_t>()) {
+        _Static_assert(sizeof(wchar_t) == sizeof(wint_t), "[C2TC-UNSUPPORTED] unsupported scanf wide character layout");
+        sentinel = (T)WEOF;
+    }
+    Vec<T> buffer = c2tc_rule_vec_with_capacity<T>(limit + 1);
+    for (size_t i = 0; i <= limit; ++i) buffer.push(sentinel);
+    int result;
+    _Unsafe result = c2tc_scan_native(stream, format, c2tc_rule_vec_data<T>(&_Const buffer), (intmax_t *)consumed);
+    size_t written = 0;
+    while (written < buffer.length() && *buffer.get(written) != sentinel) ++written;
+    if constexpr (is_same<T, char>()) {
+        if (result == 1 && spec.conversion != 'c') ++written;
+    }
+    if (written != 0) {
+        Ptr<T> output = c2tc_va_get_ptr<T>(arg);
+        PtrSliceBorrow<T> guard = PtrSliceBorrow<T>::new(&_Const output, written, true);
+        SliceMut<T> target = guard.slice_mut();
+        for (size_t i = 0; i < written; ++i) *target.get_mut(i) = *buffer.get(i);
+    }
+    return result;
+}
+
+// 对应 src.c f30；按原顺序提交输出，同址参数自然共享最后一次实际写入。
+_Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va) {
+    Vec<unsigned char> input = c2tc_rule_c_string(text);
+    Vec<unsigned char> format = c2tc_rule_c_string(fmt);
+    size_t input_length = input.length() - 1;
+    _Unsafe C2TCScanInput source = C2TCScanInput::new(c2tc_rule_vec_data<unsigned char>(&_Const input), input_length);
+    FILE *stream = source.get();
+    if (stream == nullptr) c2tc_fail("sscanf cannot open input stream");
+    size_t at = 0, position = 0, reported = 0, argument = 0;
+    int assigned = 0;
+    for (;;) {
+        unsigned char byte = *format.get(at);
+        if (byte == 0) break;
+        if (_Unsafe(isspace(byte))) {
+            ++at;
+            int ch = _Unsafe(fgetc(stream));
+            while (ch != EOF && _Unsafe(isspace(ch))) { ++position; ++reported; ch = _Unsafe(fgetc(stream)); }
+            if (ch != EOF) _Unsafe ungetc(ch, stream);
+            continue;
+        }
+        if (byte != '%') {
+            int ch = _Unsafe(fgetc(stream));
+            if (ch == EOF) return assigned ? assigned : EOF;
+            if (ch != byte) return assigned;
+            ++at; ++position; ++reported; continue;
+        }
+        struct C2TCScanSpec spec = c2tc_scan_spec(&_Const format, at);
+        Vec<unsigned char> directive = c2tc_rule_vec_with_capacity<unsigned char>(spec.end - at + 4);
+        for (size_t i = at; i < spec.end; ++i) directive.push(*format.get(i));
+        directive.push('%'); directive.push('j'); directive.push('n'); directive.push(0);
+        const char *one = _Unsafe((const char *)c2tc_rule_vec_data<unsigned char>(&_Const directive));
+        intmax_t consumed = -1;
+        int result = 0;
+        if (spec.suppress || spec.conversion == '%') {
+            result = _Unsafe(c2tc_scan_native(stream, one, &consumed));
+        } else {
+            const VaArg *_Borrow arg = va.get(argument);
+            ++argument;
+            switch (spec.conversion) {
+                case 'd': case 'i': case 'n':
+                    result = c2tc_scan_integer<true>(spec, stream, one, arg, &_Mut consumed, reported); break;
+                case 'o': case 'u': case 'x': case 'X':
+                    result = c2tc_scan_integer<false>(spec, stream, one, arg, &_Mut consumed, reported); break;
+                case 'a': case 'A': case 'e': case 'E': case 'f': case 'F': case 'g': case 'G':
+                    if (spec.length == ScanL) result = c2tc_scan_scalar<double>(stream, one, arg, &_Mut consumed, false, reported);
+                    else if (spec.length == ScanBigL) result = c2tc_scan_scalar<long double>(stream, one, arg, &_Mut consumed, false, reported);
+                    else result = c2tc_scan_scalar<float>(stream, one, arg, &_Mut consumed, false, reported);
+                    break;
+                case 'c': case 's': case '[':
+                    if (spec.length == ScanL) result = c2tc_scan_characters<wchar_t>(spec, stream, input_length - position, one, arg, &_Mut consumed);
+                    else result = c2tc_scan_characters<char>(spec, stream, input_length - position, one, arg, &_Mut consumed);
+                    break;
+                case 'p': {
+                    void *pointer = nullptr;
+                    result = _Unsafe(c2tc_scan_native(stream, one, &pointer, &consumed));
+                    if (result == 1) {
+                        Ptr<AnyPtr> output = c2tc_va_get_ptr<AnyPtr>(arg);
+                        output.write(AnyPtr::from_int(_Unsafe((size_t)pointer)));
+                    }
+                    break;
+                }
+                default: c2tc_fail("[C2TC-UNSUPPORTED] sscanf conversion specifier is not supported.");
+            }
+        }
+        if (consumed < 0) return result == EOF && assigned == 0 ? EOF : assigned;
+        // libc 的 %n 计数不是流位置（某些平台的宽扫描集计数有差异）。
+        // 位置用 ftello，用户 %n 则累计原生转换报告的计数。
+        off_t next = _Unsafe(ftello(stream));
+        if (next < 0 || (uintmax_t)next > (uintmax_t)input_length)
+            c2tc_fail("sscanf consumed outside input");
+        position = (size_t)next;
+        if ((uintmax_t)consumed > (uintmax_t)(SIZE_MAX - reported))
+            c2tc_fail("sscanf character count overflow");
+        reported += (size_t)consumed;
+        if (!spec.suppress && spec.conversion != '%' && spec.conversion != 'n') {
+            if (assigned == INT_MAX) c2tc_fail("sscanf assignment count overflow");
+            ++assigned;
+        }
+        at = spec.end;
+    }
+    return assigned;
+}
+
+// 返回的流沿用 CFile 的显式 fclose 协议。
+_Safe Ptr<CFile> refcount_tmpfile(void) {
+    FILE *raw = _Unsafe(tmpfile());
+    Ptr<CFile> result = c2tc_stdio_open_result(raw);
+    return result;
+}
+// rewind 同时清除 EOF 和错误标志；不能只替换为 fseek。
+_Safe void refcount_rewind(Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), current = previous;
+    _Unsafe { errno = previous; rewind(raw); current = errno; }
+    error.write(current);
+}
+
+_Safe int refcount_fgetc(Ptr<CFile> stream) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    int result = _Unsafe(fgetc(raw));
+    if (result == EOF && _Unsafe(ferror(raw))) c2tc_rule_capture_errno();
+    return result;
+}

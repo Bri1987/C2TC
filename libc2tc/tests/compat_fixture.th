@@ -1,0 +1,6 @@
+#ifndef C2TC_COMPAT_FIXTURE_H
+#define C2TC_COMPAT_FIXTURE_H
+#include "libc2tc.th"
+_Safe Ptr<int> compat_from_other(void);
+_Safe Ptr<int> compat_expired_worker(void);
+#endif

@@ -1,0 +1,13 @@
+#include "time_basic.th"
+
+_Safe int c2tc_test_time_other(const Tm * _Borrow tm,
+                              const Timeval * _Borrow tv,
+                              const Timespec * _Borrow ts) {
+    if (tm->tm_year != 124) return 1;
+    if (tm->tm_mon != 1) return 2;
+    if (tm->tm_gmtoff != 28800) return 3;
+    if (tv->tv_sec != 9) return 4;
+    if (ts->tv_nsec != 123) return 5;
+    if (tm->tm_zone.read() != 'G') return 6;
+    return 0;
+}

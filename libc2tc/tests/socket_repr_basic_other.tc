@@ -1,0 +1,23 @@
+#include "socket_repr_basic.th"
+
+_Safe int c2tc_socket_repr_other(const Sockaddr * _Borrow base,
+                                const SockaddrIn * _Borrow v4,
+                                const SockaddrIn6 * _Borrow v6,
+                                const SockaddrUn * _Borrow local,
+                                const SockaddrStorage * _Borrow storage) {
+    if (base->sa_family != 3)
+        return 1;
+    if (v4->sin_family != 2 ||
+        v4->sin_port != 0x3412)
+        return 2;
+    if (v6->sin6_family != 30 ||
+        v6->sin6_scope_id != 7)
+        return 3;
+    const FixedArray<char> *_Borrow path = &_Const local->sun_path;
+    if (path->length() != 108 ||
+        *path->get(0) != '/') return 4;
+    const FixedArray<unsigned char> *_Borrow pad = &_Const storage->__pad;
+    if (pad->length() != 126 ||
+        *pad->get(125) != 9) return 5;
+    return 0;
+}

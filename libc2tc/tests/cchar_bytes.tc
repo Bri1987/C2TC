@@ -1,0 +1,30 @@
+#include "libc2tc.th"
+
+_Safe int check_bytes<T>(void) {
+    Vec<T> input = Vec<T>::new();
+    input.push((T)0xff);
+    input.push((T)0);
+    input.push((T)'A');
+    input.push((T)0);
+    Ptr<T> text = Ptr<T>::alloc_array(FixedArray<T>::from_vec(input));
+
+    Vec<unsigned char> bytes = text.to_c_u8_bytes();
+    Ptr<T> nul = text.offset_by(1);
+    Vec<unsigned char> empty = nul.to_c_u8_bytes();
+    Ptr<T> suffix = text.offset_by(2);
+    Vec<unsigned char> rest = suffix.to_c_u8_bytes();
+    text.delete();
+
+    if (bytes.length() != 1 || bytes.capacity() != 2 || *bytes.get(0) != 0xff) return 1;
+    if (!empty.is_empty() || empty.capacity() != 1) return 2;
+    if (rest.length() != 1 || *rest.get(0) != 'A') return 3;
+    return 0;
+}
+
+_Safe int main(void) {
+    int status = check_bytes<char>();
+    if (status != 0) return status;
+    status = check_bytes<signed char>();
+    if (status != 0) return status;
+    return check_bytes<unsigned char>();
+}

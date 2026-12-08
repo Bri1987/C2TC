@@ -1,0 +1,30 @@
+#include "libc2tc.th"
+
+_Safe int main(void) {
+    Ptr<char> text = c2tc_from_literal(&_Const "abc");
+    if (text.length() != 4 || text.read_at(2) != 'c' || text.read_at(3) != 0) return 1;
+    Ptr<char> empty = c2tc_from_literal(&_Const "");
+    if (empty.length() != 1 || empty.read() != 0) return 2;
+    Ptr<char> bytes = c2tc_from_literal(&_Const "\377\0b");
+    if (bytes.length() != 4 || (unsigned char)bytes.read() != 255 ||
+        bytes.read_at(2) != 'b' || bytes.read_at(3) != 0) return 3;
+
+    // 与已有 unsigned-char 输入共用同一内容键，嵌入零不截断。
+    const unsigned char content[3] = {255, 0, 'b'};
+    _Unsafe Slice<unsigned char> units = Slice<unsigned char>::new(&_Const content[0], 3);
+    Ptr<char> same = c2tc_from_string_literal<char, unsigned char>(units);
+    if (!bytes.eq(&_Const same)) return 4;
+    for (int i = 0; i < 16; ++i) {
+        Ptr<char> repeated = c2tc_from_literal(&_Const "\377\0b");
+        if (!bytes.eq(&_Const repeated)) return 5;
+    }
+
+    Ptr<uint16_t> two = c2tc_from_literal(&_Const u"\U0001f642");
+    Ptr<uint32_t> four = c2tc_from_literal(&_Const U"\U0001f642");
+    Ptr<int32_t> wide = c2tc_from_literal(&_Const L"\u4e2d");
+    if (two.length() != 3 || two.read() != 0xd83d || two.read_at(1) != 0xde42 ||
+        two.read_at(2) != 0) return 6;
+    if (four.length() != 2 || four.read() != 0x1f642 || four.read_at(1) != 0) return 7;
+    if (wide.length() != 2 || wide.read() != 0x4e2d || wide.read_at(1) != 0) return 8;
+    return 0;
+}

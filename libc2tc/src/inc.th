@@ -1,0 +1,21 @@
+#ifndef C2TC_INC_H
+#define C2TC_INC_H
+
+#include <tc_type_traits.th>
+
+// Safe 区的 ++ 只产生副作用，结果另读；不额外继承 Rust 的有符号回绕策略。
+_Safe T c2tc_prefix_inc<T>(T * _Borrow value) {
+    _Static_assert((is_integral<T>() && !is_same<T, _Bool>()) ||
+                       is_floating_point<T>(),
+                   "prefix_inc requires a numeric type");
+    ++*value;
+    return *value;
+}
+
+_Safe T c2tc_postfix_inc<T>(T * _Borrow value) {
+    T old = *value;
+    c2tc_prefix_inc<T>(value);
+    return old;
+}
+
+#endif

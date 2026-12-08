@@ -1,0 +1,6 @@
+#ifndef C2TC_TEST_IP_BASIC_H
+#define C2TC_TEST_IP_BASIC_H
+#include <netinet/in.h>
+#include "ip/shim.th"
+_Safe int ip_check_other(Ptr<In6Addr> value);
+#endif

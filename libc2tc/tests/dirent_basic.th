@@ -1,0 +1,8 @@
+#ifndef C2TC_TEST_DIRENT_BASIC_H
+#define C2TC_TEST_DIRENT_BASIC_H
+
+#include "dirent/shim.th"
+
+_Safe int c2tc_test_dirent_other(const CDir * _Borrow dir);
+
+#endif

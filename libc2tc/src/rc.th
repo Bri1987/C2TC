@@ -1,0 +1,3158 @@
+#ifndef C2TC_RC_H
+#define C2TC_RC_H
+#define C2TC_RUNTIME_V1 1
+
+// The shared generators expand this at use time, even if their header was
+// included first. Let the optimizer decide which runtime helper calls to inline.
+#undef C2TC_FORCE_INLINE_GENERATED
+#define C2TC_FORCE_INLINE_GENERATED
+
+#include "rc_slot.th"
+#include <cell/cell.th>
+#include <vec/vec.th>
+#include "slice/slice.th"
+#include "trustc_safety/trustc_safety.th"
+#include <tc_type_traits.th>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <math.h>
+#include <string.h>
+
+// 三种原生字符都可借用为对象字节。
+#define C2TC_IS_CCHAR(...) \
+    (is_same<__VA_ARGS__, char>() || is_same<__VA_ARGS__, signed char>() || \
+     is_same<__VA_ARGS__, unsigned char>())
+
+// Keep the v1 capacity and initialization checks at its native boundary.
+_Safe Vec<T> c2tc_vec_with_capacity<T>(size_t capacity) {
+    if (capacity > SIZE_MAX / sizeof(T)) {
+        _Unsafe tc_bad_alloc_handler(SIZE_MAX);
+        c2tc_fail("ub: vector capacity overflow");
+    }
+    if (capacity == 0) return Vec<T>::new();
+    Vec<T> values = Vec<T>::with_capacity(capacity);
+    return values;
+}
+
+// Transfer a native allocation with the capacity published by its original owner.
+_Unsafe Vec<T> c2tc_vec_adopt<T>(T *data, size_t count, size_t capacity) {
+    if (count > capacity || capacity > SIZE_MAX / sizeof(T) || (data == nullptr && capacity != 0))
+        c2tc_fail("ub: invalid native vector storage");
+    RawVec<T> buffer = { .ptr = data, .cap = capacity };
+    Vec<T> result = { .buf = buffer, .len = count };
+    return result;
+}
+
+// Bridge borrowed access until upstream Option provides typed accessors.
+_Safe const T *_Borrow c2tc_option_ref<T>(const Option<T> *_Borrow option) {
+    if (option->is_none()) tc_unwrap_failed();
+    _Unsafe return (const T *_Borrow)(const void *)option->val;
+}
+
+// Address identity can be observed through an existing borrow.
+_Safe static uintptr_t c2tc_borrow_address<T>(const T *_Borrow value) {
+    _Static_assert(sizeof(uintptr_t) == sizeof(value), "borrow address width");
+    return __builtin_bit_cast(uintptr_t, value);
+}
+
+// 非 void 函数遗漏 return 的兜底；生成代码只调用 Safe 包装，诊断仍在库内。
+static _Safe _Noreturn void c2tc_missing_return(void) {
+    c2tc_fail("A non-void function reached its end without returning a value.");
+}
+
+// 将默认值写回原位置并返回旧负载。
+_Safe T c2tc_take_reset<T>(T *_Borrow slot, T fallback) {
+    safe_swap<T>(slot, &_Mut fallback);
+    return fallback;
+}
+
+// 原生数组整体赋值：长度来自数组类型，借用来经受检；仅用于无拥有型元素的原生数组。
+_Safe void c2tc_array_assign<T, size_t N>(T (*_Borrow dst)[N],
+                                           const T (*_Borrow src)[N]) {
+    for (size_t i = 0; i < N; ++i) {
+        if constexpr (is_array<T>()) c2tc_array_assign(&_Mut (*dst)[i], &_Const (*src)[i]);
+        else (*dst)[i] = (*src)[i];
+    }
+}
+
+// 原生借用与投影守卫
+
+// TrustC 适配：锚点嵌入实际强根；借用它只约束寿命，不持有任何 Rc; StrongPtr 存在，它的这个成员才存在
+struct C2TCBorrowAnchor { unsigned char reserved; };
+
+// 原生地址在 RefCell 借用守卫生存期间有效。
+_Owned struct C2TCNativeBorrow {
+_Private:
+    void *value;
+    void *context;
+    void (*release)(void *);
+    void *before_context;
+    void (*before_release)(void *);
+    _Bool writable;
+_Public:
+    _Safe C2TCNativeBorrow empty(void) {
+        C2TCNativeBorrow native = {0};
+        return native;
+    }
+    // The caller keeps the release context and the borrowed object alive.
+    _Unsafe C2TCNativeBorrow from_context(
+        void *value, _Bool writable, void *context, void (*release)(void *)) {
+        C2TCNativeBorrow native = { .value = value, .writable = writable,
+            .context = context, .release = release };
+        return native;
+    }
+    _Unsafe void before_finish(This *_Borrow this, void *context, void (*callback)(void *)) {
+        this->before_context = context;
+        this->before_release = callback;
+    }
+    // Cached views install a callback to release or write back the snapshot.
+    // A volatile lvalue must instead access the actual storage.
+    _Safe void require_live(const This *_Borrow this) {
+        if (this->before_release != nullptr)
+            c2tc_fail("ub: volatile access requires live storage");
+    }
+    _Safe void finish(This *_Borrow this) {
+        this->value = nullptr;
+        this->writable = false;
+        _Unsafe {
+            if (this->before_release != nullptr) {
+                void (*callback)(void *) = this->before_release;
+                this->before_release = nullptr;
+                callback(this->before_context);
+            }
+            if (this->release != nullptr) {
+                void (*release)(void *) = this->release;
+                this->release = nullptr;
+                release(this->context);
+            }
+        }
+    }
+    ~C2TCNativeBorrow(C2TCNativeBorrow this) {
+        this.finish();
+    }
+    // The raw address is valid for the lifetime of this borrow.
+    _Unsafe void *address(const This *_Borrow this) {
+        return this->value;
+    }
+    // Rebind access to a projection under this same lease.
+    _Unsafe void retarget(This *_Borrow this, void *target) {
+        this->value = target;
+    }
+    _Safe _Bool can_access(const This *_Borrow this, _Bool writable) {
+        return this->value != nullptr && (!writable || this->writable);
+    }
+    _Safe const void *_Borrow read(const This *_Borrow this) {
+        if (this->value == nullptr) c2tc_fail("ub: missing borrowed address");
+        _Unsafe return (const void *_Borrow)this->value;
+    }
+    _Safe void *_Borrow write(This *_Borrow this) {
+        if (!this->writable || this->value == nullptr) c2tc_fail("ub: immutable borrow");
+        _Unsafe return (void *_Borrow)this->value;
+    }
+};
+
+// The erased context owns the original typed guard. Its destructor returns
+// the borrow using libtc without accessing or updating the counter here.
+_Safe static void *c2tc_hold_native_guard<G>(G guard) {
+    G *_Owned _Nonnull box = safe_malloc<G>(guard);
+    _Unsafe void *context = (void *)__move_to_raw(box);
+    return context;
+}
+
+_Unsafe static void c2tc_drop_native_guard<G>(void *context) {
+    G *_Owned _Nonnull box = __take_from_raw((G *_Nonnull)context);
+    _Safe {
+        _TC_UNUSED G guard = *box;
+        safe_free((void *_Owned)box);
+    }
+}
+
+// The caller keeps the borrowed cell's owner alive until the erased guard drops.
+_Unsafe C2TCNativeBorrow c2tc_native_borrow_cell<C>(const RefCell<C> *_Borrow cell, _Bool mut) {
+    _Safe {
+        if (mut) {
+            RefMut<C> guard = cell->borrow_mut();
+            _Unsafe {
+                void *address = (void *)guard.deref();
+                void *context = c2tc_hold_native_guard<RefMut<C>>(guard);
+                return C2TCNativeBorrow::from_context(address, true, context, c2tc_drop_native_guard<RefMut<C>>);
+            }
+        }
+        RefImmut<C> guard = cell->borrow_immut();
+        _Unsafe {
+            void *address = (void *)(const void *)guard.deref();
+            void *context = c2tc_hold_native_guard<RefImmut<C>>(guard);
+            return C2TCNativeBorrow::from_context(address, false, context, c2tc_drop_native_guard<RefImmut<C>>);
+        }
+    }
+}
+
+typedef PtrAccessTarget<T, _Bool Write> = __conditional(Write, T, const T);
+typedef ProjectionBorrow<T, _Bool Write> = PtrAccessTarget<T, Write> *_Borrow;
+
+// 对应 Ref::map/RefMut::map 的投影结果；只有借用资源，没有根强引用。
+_Owned struct BorrowRef<T> {
+_Private:
+    const struct C2TCBorrowAnchor *_Borrow anchor;
+    C2TCNativeBorrow native;
+    const T *_Borrow target;
+_Public:
+    _Safe const T *_Borrow deref(const This *_Borrow this);
+    _Safe void require_live(const This *_Borrow this) {
+        this->native.require_live();
+    }
+    _Safe BorrowRef<T> make(const struct C2TCBorrowAnchor *_Borrow anchor, C2TCNativeBorrow native, const T *_Borrow target);
+    _Unsafe const struct C2TCBorrowAnchor *take_loan(
+        This this, C2TCNativeBorrow *_Borrow native) {
+        safe_swap<C2TCNativeBorrow>(native, &_Mut this.native);
+        return (const struct C2TCBorrowAnchor *)this.anchor;
+    }
+    ~BorrowRef(BorrowRef<T> this) {
+        this.native.finish();
+    }
+};
+_Owned struct BorrowMut<T> {
+_Private:
+    const struct C2TCBorrowAnchor *_Borrow anchor;  // 让编译器约束借用不能超过强根的寿命
+    C2TCNativeBorrow native;    // 维持整个 Record 的原生可写借用
+    T *_Borrow target;      // 比如指向 int类型的Record.x 的地址, 让调用者实际访问这个整数
+_Public:
+    _Safe T *_Borrow deref(This *_Borrow this);
+    _Safe void require_live(const This *_Borrow this) {
+        this->native.require_live();
+    }
+    _Safe BorrowMut<T> make(const struct C2TCBorrowAnchor *_Borrow anchor, C2TCNativeBorrow native, T *_Borrow target);
+    _Unsafe const struct C2TCBorrowAnchor *take_loan(
+        This this, C2TCNativeBorrow *_Borrow native) {
+        safe_swap<C2TCNativeBorrow>(native, &_Mut this.native);
+        return (const struct C2TCBorrowAnchor *)this.anchor;
+    }
+    ~BorrowMut(BorrowMut<T> this) {
+        this.native.finish();
+    }
+};
+_Safe const T *_Borrow BorrowRef<T>::deref(const This *_Borrow this) {
+    return &_Const *this->target;
+}
+_Safe T *_Borrow BorrowMut<T>::deref(This *_Borrow this) {
+    return &_Mut *this->target;
+}
+_Safe BorrowRef<T> BorrowRef<T>::make(const struct C2TCBorrowAnchor *_Borrow anchor,
+    C2TCNativeBorrow native, const T *_Borrow target) {
+    BorrowRef<T> guard = { .anchor = anchor, .native = native, .target = target }; return guard;
+}
+_Safe BorrowMut<T> BorrowMut<T>::make(const struct C2TCBorrowAnchor *_Borrow anchor,
+    C2TCNativeBorrow native, T *_Borrow target) {
+    BorrowMut<T> guard = { .anchor = anchor, .native = native, .target = target }; return guard;
+}
+
+typedef BorrowGuard<T, _Bool Write> = __conditional(Write, BorrowMut<T>, BorrowRef<T>);
+typedef GuardProjection<S, T, C, _Bool Write> =
+    _Safe ProjectionBorrow<T, Write> (*)(ProjectionBorrow<S, Write>, C);
+
+_Safe static BorrowGuard<T, Write> c2tc_map_guard<S, T, C, _Bool Write>(
+    BorrowGuard<S, Write> guard, GuardProjection<S, T, C, Write> project, C context) {
+    ProjectionBorrow<T, Write> target = project(guard.deref(), context);
+    C2TCNativeBorrow native = C2TCNativeBorrow::empty();
+    _Unsafe {
+        PtrAccessTarget<T, Write> *address = (PtrAccessTarget<T, Write> *)target;
+        const struct C2TCBorrowAnchor *_Borrow anchor =
+            (const struct C2TCBorrowAnchor *_Borrow)guard.take_loan(&_Mut native);
+        BorrowGuard<T, Write> result = BorrowGuard<T, Write>::make(anchor, native, (ProjectionBorrow<T, Write>)address);
+        return result;
+    }
+}
+_Safe BorrowRef<T> c2tc_map_read<S, T, C>(
+    BorrowRef<S> guard, GuardProjection<S, T, C, false> project, C context) {
+    return c2tc_map_guard<S, T, C, false>(guard, project, context);
+}
+_Safe BorrowMut<T> c2tc_map_write<S, T, C>(
+    BorrowMut<S> guard, GuardProjection<S, T, C, true> project, C context) {
+    return c2tc_map_guard<S, T, C, true>(guard, project, context);
+}
+
+static inline _Safe void c2tc_assert(_Bool condition) {
+    if (!condition) c2tc_fail("assertion failed");
+}
+
+// 值的所有权与定长数组
+
+#include "value_owner.th"
+
+// 对应 Rc::new(RefCell::new(value))，接管调用者交来的值。
+_Safe Value<T> c2tc_value_new<T>(T value) {
+    Value<T> owner = Value<T>::new(RefCell<T>::new(value));
+    return owner;
+}
+
+// Qualify the existing lvalue without moving its storage or extending its borrow.
+static _Safe const volatile T *_Borrow c2tc_volatile_ref<T>(
+    const T *_Borrow slot) {
+    return __builtin_bit_cast(const volatile T *_Borrow, slot);
+}
+static _Safe volatile T *_Borrow c2tc_volatile_mut<T>(
+    T *_Borrow slot) {
+    return __builtin_bit_cast(volatile T *_Borrow, slot);
+}
+
+// 原生指针按位置复制；不让函数指针的拥有型参数经过泛型按值签名。
+_Safe void c2tc_pointer_copy_into<T>(const T *_Borrow source, T *_Borrow target) {
+    _Static_assert(is_pointer<T>(), "native pointer copy");
+    *target = *source;
+}
+_Safe Value<T> c2tc_value_from_pointer<T>(const T *_Borrow source) {
+    Value<T> owner = Value<T>::new(RefCell<T>::new(nullptr));
+    {
+        RefMut<T> guard = owner.deref()->borrow_mut();
+        c2tc_pointer_copy_into<T>(source, guard.deref());
+    }
+    return owner;
+}
+
+// Rust 的 Clone 对 Copy 类型也成立. TrustC 普通值直接复制,
+// 带所有权的值调用自己的 clone(), 例如 Ptr<char> 克隆弱句柄而非移动原指针.
+_Safe T c2tc_clone<T>(const T *_Borrow source) {
+    if constexpr (is_move_semantic<T>()) {
+        T value = source->clone();
+        return value;
+    } else {
+        T value = *source;
+        return value;
+    }
+}
+
+// Read an owning volatile slot once, then retain the snapshot's handle.
+struct __attribute__((may_alias)) C2TCVolatileBits<T> {
+    _Alignas(T) unsigned char data[sizeof(T)];
+};
+_Safe T c2tc_volatile_clone<T>(const volatile T *_Borrow slot) {
+    _Unsafe struct C2TCVolatileBits<T> bits =
+        *(const volatile struct C2TCVolatileBits<T> *)(const volatile void *)slot;
+    _Unsafe T snapshot = __builtin_bit_cast(T, bits);
+    T result = c2tc_clone<T>(&_Const snapshot);
+    _Unsafe forget<T>(snapshot);
+    return result;
+}
+
+typedef PtrAccessCallback<T, R, C, _Bool Write> =
+    _Safe R (*)(PtrAccessTarget<T, Write> *_Borrow, C *_Borrow);
+
+// 对应 read 的 Clone 闭包。结果为独立值，无状态回调共用只读上下文。
+static const int c2tc_read_context = 0;
+_Safe T c2tc_read_clone<T>(const T *_Borrow value, _TC_UNUSED const int *_Borrow context) {
+    T result = c2tc_clone<T>(value); return result;
+}
+
+// 对应 *value.borrow() 后的 Copy/Clone. guard 在取值完成后释放,
+// 返回的是独立值, 不是指向 guard 的借用, 也不是 Value<T> 本身的 Rc 克隆.
+_Safe T c2tc_value_read<T>(const Value<T> *_Borrow owner) {
+    RefImmut<T> guard = owner->deref()->borrow_immut();
+    T value = c2tc_clone<T>(guard.deref());
+    return value;
+}
+
+// 按值接住 getter 的临时 Rc；借用和析构均在普通函数作用域内结束。
+_Safe T c2tc_value_read_owned<T>(Value<T> owner) {
+    T value = c2tc_value_read<T>(&_Const owner);
+    return value;
+}
+
+// 已定位位置的通用写入策略；调用者负责根、借用和旧拥有型值的析构。
+_Safe void c2tc_store<T>(T *_Borrow value, T *_Borrow source) {
+    if constexpr (!is_move_semantic<T>() && is_trivial_data<T>()) *value = *source;
+    else safe_swap<T>(value, source);
+}
+// 拥有型负载交换后由 next 释放旧值，普通平凡值直接覆盖。
+_Safe void c2tc_value_write<T>(const Value<T> *_Borrow owner, T next) {
+    RefMut<T> guard = owner->deref()->borrow_mut();
+    c2tc_store<T>(guard.deref(), &_Mut next);
+}
+
+// 按值接收结果，使其在函数退出时析构。
+_Safe void c2tc_discard<T>(T value) {
+}
+
+#include "object_bytes.th"
+
+_Owned struct FixedArray<T> {
+_Private:
+    Vec<T> elements;
+    C2TCByteProvenance provenance;
+
+_Public:
+    _Unsafe T * raw_data(const This *_Borrow this);
+    _Safe FixedArray<T> from_vec(Vec<T> elements);
+    _Safe FixedArray<T> clone(const This *_Borrow this);
+    _Safe size_t length(const This * _Borrow this);
+    _Safe const T * _Borrow get(const This * _Borrow this, size_t index);
+    _Safe T * _Borrow get_mut(This * _Borrow this, size_t index);
+    _Safe C2TCObjectSlice object_bytes(const This *_Borrow this);
+    _Safe C2TCObjectSliceMut object_bytes_mut(This *_Borrow this);
+    _Safe void invalidate_bytes(This *_Borrow this, size_t offset, size_t length);
+    _Safe _Bool has_provenance(const This *_Borrow this);
+    _Unsafe struct C2TCByteStorage byte_storage(const This *_Borrow this);
+    ~FixedArray(FixedArray<T> this) {
+        // TrustC can omit Vec's field cleanup in a release-only translation
+        // unit. Release the elements and buffer, leaving a valid empty Vec.
+        _Safe {
+            if constexpr (is_move_semantic<T>()) this.elements.clear();
+            this.elements.len = 0;
+            this.elements.buf.shrink_to_fit(0);
+            // Drop the pointer fragments even when TrustC skips field cleanup.
+            C2TCByteProvenance released = C2TCByteProvenance::empty();
+            safe_swap<C2TCByteProvenance>(&_Mut this.provenance, &_Mut released);
+        }
+    }
+};
+
+_Safe FixedArray<T> FixedArray<T>::from_vec(Vec<T> elements) {
+    // 构造 Box<[T]> 不要求 T: Clone, 仅在实际调用 clone 时实例化默认复制路径.
+    FixedArray<T> array = { .elements = elements, .provenance = C2TCByteProvenance::empty() };
+    return array;
+}
+
+// 从借用的 C 数组复制到拥有型 FixedArray；元素类型必须是可复制的标量。
+// 供 converter 对常量标量数组初始化生成紧凑表达式。
+_Safe FixedArray<T> c2tc_fixed_array<T, size_t N>(
+    const T (*_Borrow data)[N]) {
+    Vec<T> elements = c2tc_vec_with_capacity<T>(N);
+    for (size_t i = 0; i < N; ++i) elements.push((*data)[i]);
+    return FixedArray<T>::from_vec(elements);
+}
+
+// The source bound is evaluated once, before the array becomes accessible.
+_Safe FixedArray<T> c2tc_variable_array<T, I>(I bound) {
+    if (bound <= (I)0) c2tc_fail("ub: variable array bound must be positive");
+    if constexpr (sizeof(I) > sizeof(size_t)) {
+        if (bound > (I)SIZE_MAX) c2tc_fail("ub: variable array bound overflow");
+    }
+    size_t length = (size_t)bound;
+    Vec<T> elements = c2tc_vec_with_capacity<T>(length);
+    for (size_t i = 0; i < length; ++i) elements.push((T)0);
+    return FixedArray<T>::from_vec(elements);
+}
+
+// 嵌套数组的默认行：首行移入，其余行独立 clone，避免共享同一行存储。
+_Safe FixedArray<T> c2tc_fixed_array_fill<T, size_t N>(T value) {
+    Vec<T> elements = c2tc_vec_with_capacity<T>(N);
+    elements.push(value);
+    for (size_t i = 1; i < N; ++i) {
+        T element = c2tc_clone<T>(elements.get(0));
+        elements.push(element);
+    }
+    return FixedArray<T>::from_vec(elements);
+}
+
+// 克隆数组时为新容器分配存储。
+// Copy 元素可以在一次分配后整段复制，
+// 避免 O0 下逐元素 get/clone/push 的调用开销。Vec 的公开 buffer/len 是
+// 当前 libtc 的实际接口；拥有型元素仍走逐元素 clone。
+_Safe FixedArray<T> FixedArray<T>::clone(const This *_Borrow this) {
+    size_t length = this->elements.length();
+    Vec<T> elements = c2tc_vec_with_capacity<T>(length);
+    if constexpr (!is_move_semantic<T>()) {
+        _Unsafe {
+            if (length != 0)
+                memcpy((void *)elements.buf.ptr, (const void *)this->elements.buf.ptr, length * sizeof(T));
+            elements.len = length;
+        }
+    } else {
+        for (size_t i = 0; i < length; ++i) {
+            if constexpr (is_pointer<T>()) {
+                elements.push(nullptr);
+                c2tc_pointer_copy_into<T>(this->elements.get(i), elements.get_mut(i));
+            } else {
+                T value = c2tc_clone<T>(this->elements.get(i));
+                elements.push(value);
+            }
+        }
+    }
+    FixedArray<T> array = FixedArray<T>::from_vec(elements);
+    C2TCByteProvenance copied = this->provenance.clone();
+    safe_swap<C2TCByteProvenance>(&_Mut array.provenance, &_Mut copied);
+    return array;
+}
+
+_Safe size_t FixedArray<T>::length(const This * _Borrow this) {
+    return this->elements.length();
+}
+
+_Safe const T * _Borrow FixedArray<T>::get(const This * _Borrow this, size_t index) {
+    return this->elements.get(index);
+}
+
+_Safe T * _Borrow FixedArray<T>::get_mut(This * _Borrow this, size_t index) {
+    T *_Borrow value = this->elements.get_mut(index);
+    if constexpr (is_integral<T>() || is_floating_point<T>())
+        c2tc_clear_byte_fragments(&_Mut this->provenance, index * sizeof(T), sizeof(T));
+    return value;
+}
+// 对象字节访问与 get_mut 分开；此入口在复制字节时同步复制来源。
+_Safe C2TCObjectSlice FixedArray<T>::object_bytes(const This *_Borrow this) {
+    _Static_assert((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>(), "object bytes require scalar storage without normalization");
+    size_t length = this->elements.length();
+    if (length > SIZE_MAX / sizeof(T)) c2tc_fail("ub: byte length overflow");
+    _Unsafe {
+        const unsigned char *data = length == 0
+            ? &c2tc_empty_object_byte : (const unsigned char *)this->elements.buf.ptr;
+        Slice<unsigned char> bytes = Slice<unsigned char>::new((const unsigned char *_Borrow)data, length * sizeof(T));
+        return (C2TCObjectSlice){ bytes, &_Const this->provenance, 0 };
+    }
+}
+_Safe C2TCObjectSliceMut FixedArray<T>::object_bytes_mut(This *_Borrow this) {
+    _Static_assert((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>(), "object bytes require scalar storage without normalization");
+    size_t length = this->elements.length();
+    if (length > SIZE_MAX / sizeof(T)) c2tc_fail("ub: byte length overflow");
+    _Unsafe {
+        unsigned char *data = length == 0 ? &c2tc_empty_object_byte : (unsigned char *)this->elements.buf.ptr;
+        SliceMut<unsigned char> bytes = SliceMut<unsigned char>::new((unsigned char *_Borrow)data, length * sizeof(T));
+        return (C2TCObjectSliceMut){ bytes, &_Mut this->provenance, 0 };
+    }
+}
+_Safe void FixedArray<T>::invalidate_bytes(This *_Borrow this, size_t offset, size_t length) {
+    if constexpr ((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>()) {
+        C2TCObjectSliceMut whole = this->object_bytes_mut();
+        size_t total = whole.length();
+        whole.sub_mut(offset, total).sub_mut(0, length).clear();
+    }
+}
+
+_Safe _Bool FixedArray<T>::has_provenance(const This *_Borrow this) {
+    return this->provenance.length() != 0;
+}
+_Unsafe struct C2TCByteStorage FixedArray<T>::byte_storage(const This *_Borrow this) {
+    if constexpr ((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>()) {
+        size_t length = this->elements.length();
+        if (length > SIZE_MAX / sizeof(T)) c2tc_fail("ub: byte length overflow");
+        return (struct C2TCByteStorage){ length == 0 ? &c2tc_empty_object_byte : (unsigned char *)this->elements.buf.ptr,
+            length * sizeof(T), (C2TCByteProvenance *)&this->provenance };
+    } else return (struct C2TCByteStorage){0};
+}
+
+_Safe T c2tc_value_read_at_owned<T>(Value<FixedArray<T>> owner, size_t index) {
+    RefImmut<FixedArray<T>> guard = owner.deref()->borrow_immut();
+    T value = c2tc_clone<T>(guard.deref()->get(index));
+    return value;
+}
+
+// 与单值写入共用存储策略；旧拥有型元素析构后，在返回前释放数组借用。
+_Safe void c2tc_value_write_at<T>(
+        const Value<FixedArray<T>> *_Borrow owner, size_t index, T next) {
+    RefMut<FixedArray<T>> guard = owner->deref()->borrow_mut();
+    c2tc_store<T>(guard.deref()->get_mut(index), &_Mut next);
+    c2tc_discard<T>(next);
+    c2tc_discard<RefMut<FixedArray<T>>>(guard);
+}
+_Safe void c2tc_value_write_at_owned<T>(
+        Value<FixedArray<T>> owner, size_t index, T next) {
+    c2tc_value_write_at<T>(&_Const owner, index, next);
+}
+
+_Safe Slice<T> c2tc_empty_native_slice<T>(void) {
+    _Alignas(T) static const unsigned char storage[sizeof(T) == 0 ? 1 : sizeof(T)];
+    _Unsafe return Slice<T>::new((const T *_Borrow)(const void *)storage, 0);
+}
+
+// 定长数组的整段视图：长度来自数组本身；空数组没有可借用的首元素，拒绝构造。
+_Safe Slice<T> c2tc_fixed_slice<T>(const FixedArray<T> *_Borrow array) {
+    size_t length = array->length();
+    if (length == 0) c2tc_fail("ub: empty fixed array");
+    const T *_Borrow start = array->get(0);
+    Slice<T> view = { .ptr = start, .len = length };
+    return view;
+}
+_Safe SliceMut<T> c2tc_fixed_slice_mut<T>(FixedArray<T> *_Borrow array) {
+    size_t length = array->length();
+    if (length == 0) c2tc_fail("ub: empty fixed array");
+    array->invalidate_bytes(0, length * sizeof(T));
+    T *_Borrow start = array->get_mut(0);
+    SliceMut<T> view = { .ptr = start, .len = length };
+    return view;
+}
+// 对应 unsafe 数组的 as_ptr/as_mut_ptr；只暴露已有连续存储，不转移拥有者。
+// 原始指针的存活及写入由 unsafe 调用方保证，受检模型仍使用 get/get_mut。
+_Unsafe T *FixedArray<T>::raw_data(const This *_Borrow this) {
+    return this->elements.buf.ptr;
+}
+
+// 指针坐标与来源根
+
+// Field 通过根对象定位，Nested 沿父投影定位，Reinterpreted 保留源字节视图。
+enum PtrTag {
+    PtrNull, PtrStackSingle, PtrStackArray, PtrStackVec,
+    PtrNested, PtrField, PtrReinterpreted, PtrValueView,
+    PtrHeapFlag = 1u << 3,
+    PtrHeapSingle = PtrStackSingle | PtrHeapFlag,
+    PtrHeapArray = PtrStackArray | PtrHeapFlag,
+    // A numeric sentinel has no allocation or access permission.
+    PtrAddress = 1u << 4
+};
+static inline _Safe enum PtrTag c2tc_storage_tag(enum PtrTag tag) {
+    return (enum PtrTag)((unsigned)tag & ~PtrHeapFlag);
+}
+
+typedef NativeContainer<T, unsigned Kind> =
+    __conditional(Kind == PtrStackSingle || Kind == PtrHeapSingle, T, FixedArray<T>);
+
+enum PtrOrdering { PtrLess = -1, PtrEqual = 0, PtrGreater = 1 };
+
+// 根身份和源 C 字节偏移必须分开比较：两个分配的 root + offset 可能碰巧相等。
+// 根由已有 Weak/投影保活；此值本身不拥有对象，也不能转换成可解引用的裸地址。
+struct C2TCPointerPosition {
+    size_t root;
+    size_t offset;
+    // C 的内联对象为零；Vec 元素和原生缓冲使用独立编号，不能与相邻字段合并。
+    size_t region;
+};
+// 原存储的源 C 字节范围，仅供身份/布局查询；不授予更大的访问范围。
+struct C2TCPointerRange {
+    struct C2TCPointerPosition begin;
+    size_t length;
+};
+static inline _Safe _Bool c2tc_position_equal(struct C2TCPointerPosition a, struct C2TCPointerPosition b) {
+    return a.root == b.root && a.region == b.region && a.offset == b.offset;
+}
+static inline _Safe enum PtrOrdering c2tc_position_order(struct C2TCPointerPosition a, struct C2TCPointerPosition b) {
+    if (a.root != b.root) return a.root < b.root ? PtrLess : PtrGreater;
+    if (a.region != b.region) return a.region < b.region ? PtrLess : PtrGreater;
+    if (a.offset == b.offset) return PtrEqual;
+    // Allocation-relative coordinates can represent negative displacements.
+    _Bool less = a.root == 0 ? a.offset < b.offset
+                            : (ptrdiff_t)a.offset < (ptrdiff_t)b.offset;
+    return less ? PtrLess : PtrGreater;
+}
+_Owned struct C2TCFieldRoot;
+_Safe static struct C2TCPointerPosition c2tc_field_origin(
+    const C2TCFieldRoot *_Borrow root, size_t field, _Bool separate);
+// A flat Vec buffer is the allocation's first separate region. Other
+// projections keep their registry-assigned regions.
+enum { C2TCVecRootRegion = 1 };
+static inline _Safe size_t c2tc_position_address(struct C2TCPointerPosition position) {
+    return position.root + (position.region ? position.region - 1 : 0) + position.offset;
+}
+
+typedef C2TCErasedVisit<T, _Bool Write> = _Unsafe void (*)(ProjectionBorrow<T, Write>, void *_Borrow);
+typedef C2TCErasedRead = C2TCErasedVisit<void, false>;
+typedef C2TCErasedWrite = C2TCErasedVisit<void, true>;
+
+typedef C2TCFieldType = _Safe void (*)(void);
+struct PtrStorage;
+struct PtrParentRequest {
+    C2TCFieldType type;
+    struct C2TCPointerPosition position;
+    size_t width;
+};
+// 查询源布局，不读取对象；record_at 返回指定起点/类型的记录宽度，零表示不存在。
+struct C2TCRecordLayout {
+    C2TCFieldType type_token;
+    size_t byte_size;
+    _Safe size_t (*record_at)(size_t, C2TCFieldType);
+};
+
+// 按值视图保存弱来源；只有 upgrade 产生的强状态持有源根和访问缓存。
+// 具体 S/T 及正反转换留在 value_view.th；此处只统一指针的存储操作。
+_Owned struct C2TCSliceStrong;
+struct C2TCValueViewOps {
+    _Safe struct C2TCPointerPosition (*origin)(const C2TCMetadataHeader *_Borrow);
+    _Safe struct C2TCPointerRange (*source_range)(const C2TCMetadataHeader *_Borrow);
+    _Safe _Bool (*recover_parent)(const C2TCMetadataHeader *_Borrow,
+        const struct PtrParentRequest *_Borrow, struct PtrStorage *_Borrow);
+    _Safe size_t (*length)(const C2TCMetadataHeader *_Borrow);
+    _Safe size_t (*storage_address)(const C2TCMetadataHeader *_Borrow, size_t);
+    _Safe void (*delete_at)(const C2TCMetadataHeader *_Borrow, size_t);
+    _Safe C2TCSliceStrong (*upgrade)(const C2TCMetadataHeader *_Borrow, size_t);
+    void (*read)(const C2TCMetadataHeader *_Borrow, size_t, C2TCErasedRead, void *_Borrow);
+    void (*edit)(const C2TCMetadataHeader *_Borrow, size_t, C2TCErasedWrite, void *_Borrow);
+    _Safe struct C2TCSliceRoot (*source_root)(const C2TCMetadataHeader *_Borrow);
+    size_t (*length_borrowed)(const C2TCMetadataHeader *_Borrow, const void *);
+    void (*read_borrowed)(const C2TCMetadataHeader *_Borrow, const void *_Borrow, size_t, C2TCErasedRead, void *_Borrow);
+    void (*write_borrowed)(const C2TCMetadataHeader *_Borrow, void *_Borrow, size_t, const void *_Borrow);
+};
+_Owned struct C2TCValueViewHeader {
+_Public:
+    C2TCMetadataHeader metadata;
+    const struct C2TCValueViewOps *_Nonnull ops;
+    size_t source_size;
+    ~C2TCValueViewHeader(C2TCValueViewHeader this) {}
+    _Safe const struct C2TCValueViewOps *_Borrow operations(const This *_Borrow this) {
+        return &_Const *this->ops;
+    }
+};
+_Owned struct C2TCSliceParent;
+
+// Single 的 field 是源字段起点，offset 是相对字节偏移。
+enum FieldShape { FieldSingle, FieldArray, FieldVec };
+
+// 不转移或克隆任何句柄。
+// 此擦除快照仅可在借用源 Ptr 的内部调用期间使用，不能独立承担生命周期。
+struct PtrStorage {
+    enum PtrTag tag;
+    void *control;
+    size_t offset;
+    size_t field;
+    enum FieldShape shape;
+    size_t source_size;
+    const struct C2TCSliceRootOps *root_ops;
+};
+
+_Safe void c2tc_field_type_token<T>(void);
+_Safe C2TCFieldType c2tc_scalar_field_token<T>(void) {
+    if constexpr (is_integral<T>() || is_floating_point<T>())
+        return c2tc_field_type_token<__typeof__((T)0)>;
+    else
+        return c2tc_field_type_token<T>;
+}
+_Safe C2TCFieldType c2tc_array_field_token<T>(void) {
+    if constexpr (is_integral<T>() || is_floating_point<T>())
+        return c2tc_field_type_token<FixedArray<__typeof__((T)0)>>;
+    else
+        return c2tc_field_type_token<FixedArray<T>>;
+}
+_Safe static struct C2TCPointerRange c2tc_field_source_range(const C2TCFieldRoot *_Borrow state);
+_Safe static _Bool c2tc_field_recover_parent(const C2TCFieldRoot *_Borrow root, size_t field, _Bool separate_region,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result);
+_Safe static size_t c2tc_field_length(const C2TCFieldRoot *_Borrow root, size_t field);
+_Unsafe static size_t c2tc_field_length_borrowed(const C2TCFieldRoot *_Borrow root,
+    const void *_Borrow value, size_t field);
+
+// 擦除具体父指针和投影闭包。
+// 根操作只作用于真实分配；定位沿已借用的根递归，不重复建立 RefCell 借用。
+typedef _Unsafe C2TCNativeBorrow (*C2TCSliceBorrowOp)(void *, _Bool);
+enum { C2TCMetadataOther, C2TCMetadataValueView, C2TCMetadataNested };
+
+struct C2TCSliceRootOps {
+    C2TCSliceBorrowOp borrow;
+    struct C2TCControlOps control;
+    C2TCFieldType type_token;
+    int metadata_kind;
+};
+
+// Identities keep the weak root header available without retaining projections.
+_Unsafe size_t c2tc_storage_region_from_root(struct C2TCPointerPosition place, size_t native_buffer,
+    struct C2TCSliceRoot root);
+
+_Unsafe static const struct C2TCControlOps *
+c2tc_slice_control_ops(struct C2TCSliceRoot root) {
+    return &root.ops->control;
+}
+
+_Unsafe static _Bool c2tc_slice_is_alive(struct C2TCSliceRoot root) {
+    return root.control != nullptr && c2tc_slice_control_ops(root)->strong_count(root.control) != 0;
+}
+
+_Owned struct C2TCSliceWeak {
+_Private:
+    struct C2TCSliceRoot root;
+_Public:
+    _Unsafe C2TCSliceWeak retain(struct C2TCSliceRoot root) {
+        c2tc_slice_retain_weak(root);
+        C2TCSliceWeak result = { .root = root };
+        return result;
+    }
+    ~C2TCSliceWeak(C2TCSliceWeak this) {
+        _Unsafe c2tc_slice_release_weak(this.root);
+    }
+    _Safe struct C2TCSliceRoot source_root(const This *_Borrow this) { return this->root; }
+    _Safe _Bool is_alive(const This *_Borrow this) {
+        _Unsafe return c2tc_slice_is_alive(this->root);
+    }
+}
+_NOT_SEND _NOT_SYNC;
+
+_Owned struct C2TCSliceStrong {
+_Private:
+    struct C2TCSliceRoot root;
+_Public:
+    _Safe C2TCSliceStrong empty(void) {
+        C2TCSliceStrong result = {0};
+        return result;
+    }
+    ~C2TCSliceStrong(C2TCSliceStrong this) {
+        if (this.root.control == nullptr) return;
+        _Unsafe c2tc_slice_release_strong(this.root);
+    }
+    _Safe void *identity(const This *_Borrow this) { return this->root.control; }
+    _Safe _Bool has_type(const This *_Borrow this, C2TCFieldType token) {
+        if (this->root.control == nullptr || this->root.ops == nullptr) return false;
+        const struct C2TCSliceRootOps *_Borrow ops = &_Const *this->root.ops;
+        return ops->type_token == token;
+    }
+    _Safe C2TCSliceStrong clone(const This *_Borrow this) {
+        if (this->root.control == nullptr) return C2TCSliceStrong::empty();
+        _Unsafe {
+            C2TCSliceStrong copy = C2TCSliceStrong::lock_source_root(this->root);
+            return copy;
+        }
+    }
+    // The caller transfers one existing strong count.
+    _Unsafe C2TCSliceStrong take_root(struct C2TCSliceRoot root) {
+        C2TCSliceStrong result = { .root = root };
+        return result;
+    }
+    _Unsafe C2TCSliceStrong lock_source_root(struct C2TCSliceRoot root) {
+        c2tc_slice_lock_strong(root);
+        C2TCSliceStrong result = { .root = root };
+        return result;
+    }
+    _Unsafe C2TCNativeBorrow native_borrow(const This *_Borrow this, _Bool mut) {
+        return this->root.ops->borrow(this->root.control, mut);
+    }
+}
+_NOT_SEND _NOT_SYNC;
+_Static_assert(sizeof(C2TCSliceStrong) == 2 * sizeof(void *), "slice strong handle width");
+
+_Safe static const C2TCFieldRoot *_Borrow c2tc_borrow_field_root<Tag>(const RcSlot<Tag> *_Borrow slot);
+_Safe static struct C2TCSliceRoot c2tc_field_source_root(const C2TCFieldRoot *_Borrow root);
+
+// The raw control block always uses the layout of its concrete Rc payload.
+_Unsafe static void c2tc_rc_retain_weak<R>(void *control) {
+    RcData<R> *block = (RcData<R> *)control;
+    c2tc_check_count(block->weak_count);
+    ++block->weak_count;
+}
+
+_Unsafe static void c2tc_rc_release_weak<R>(void *control) {
+    Weak<R> weak = { .ptr = (RcData<R> *)control };
+    c2tc_discard<Weak<R>>(weak);
+}
+
+_Unsafe static unsigned c2tc_rc_strong_count<R>(void *control) {
+    return ((const RcData<R> *)control)->strong_count;
+}
+
+_Unsafe static void c2tc_rc_lock_strong<R>(void *control) {
+    RcData<R> *block = (RcData<R> *)control;
+    if (block->strong_count == 0) c2tc_fail("The pointer refers to an object whose lifetime has ended.");
+    c2tc_check_count(block->strong_count);
+    ++block->strong_count;
+}
+
+_Unsafe static void c2tc_rc_release_strong<R>(void *control) {
+    _Safe {
+        _Unsafe Rc<R> owner = { .ptr = (RcData<R> *)control };
+        c2tc_drop_guarded_owner<R>(&_Mut owner);
+    }
+}
+
+_Unsafe static T *c2tc_rc_value<T>(void *control) {
+    return &((RcData<T> *)control)->data;
+}
+
+// The concrete operations prove the Rc payload type. The borrow is tied to the strong owner.
+_Safe static const T *_Borrow
+c2tc_borrow_root_value<T>(const C2TCSliceStrong *_Borrow owner) {
+    if (!owner->has_type(c2tc_field_type_token<T>)) rc_type_mismatch();
+    _Unsafe return (const T *_Borrow)c2tc_rc_value<T>(owner->identity());
+}
+
+_Unsafe static C2TCNativeBorrow c2tc_typed_borrow<T>(void *control, _Bool write) {
+    const RefCell<T> *_Borrow cell = (const RefCell<T> *_Borrow)c2tc_rc_value<RefCell<T>>(control);
+    return c2tc_native_borrow_cell<T>(cell, write);
+}
+
+#define C2TC_SLICE_ROOT_OPS(R, kind, ...) { \
+    .borrow = __VA_ARGS__, .type_token = c2tc_field_type_token<R>, .metadata_kind = kind, \
+    .control = { \
+        .retain_weak = c2tc_rc_retain_weak<R>, .release_weak = c2tc_rc_release_weak<R>, \
+        .strong_count = c2tc_rc_strong_count<R>, .lock_strong = c2tc_rc_lock_strong<R>, \
+        .release_strong = c2tc_rc_release_strong<R> \
+    } \
+}
+
+_Safe static const struct C2TCSliceRootOps *c2tc_typed_slice_ops<R, C2TCSliceBorrowOp borrow>(void) {
+    _Unsafe {
+        static const struct C2TCSliceRootOps ops = C2TC_SLICE_ROOT_OPS(R, C2TCMetadataOther, borrow);
+        return &ops;
+    }
+}
+
+_Safe static const struct C2TCSliceRootOps *c2tc_typed_cell_ops<T>(void) {
+    return c2tc_typed_slice_ops<RefCell<T>, c2tc_typed_borrow<T>>();
+}
+
+_Unsafe static C2TCSliceStrong c2tc_new_slice_owner<R>(R value, const struct C2TCSliceRootOps *ops) {
+    Rc<R> owner = Rc<R>::new(value);
+    void *control = c2tc_handle_into_raw<Rc<R>>(owner);
+    struct C2TCSliceRoot root = { control, ops };
+    return C2TCSliceStrong::take_root(root);
+}
+
+_Unsafe static C2TCNativeBorrow c2tc_metadata_borrow(void *control, _Bool write) {
+    c2tc_fail("ub: projection metadata has no native borrow");
+}
+
+_Unsafe static ErasedRc c2tc_new_metadata<T>(T value) {
+    _Static_assert(__builtin_offsetof(RcData<T>, data) == 0 &&
+        __builtin_offsetof(T, header) == 0, "projection header layout");
+    typedef Header = __typeof__(value.header);
+    constexpr int kind = is_same<Header, C2TCValueViewHeader>() ? C2TCMetadataValueView
+        : is_same<Header, C2TCSliceParent>() ? C2TCMetadataNested : C2TCMetadataOther;
+    static const struct C2TCSliceRootOps ops = C2TC_SLICE_ROOT_OPS(T, kind, c2tc_metadata_borrow);
+    if constexpr (is_same<Header, C2TCMetadataHeader>()) {
+        value.header.set_ops(&ops);
+    } else {
+        _Static_assert(__builtin_offsetof(Header, metadata) == 0, "projection operation prefix layout");
+        value.header.metadata.set_ops(&ops);
+    }
+    Rc<T> owner = Rc<T>::new(value);
+    void *control = c2tc_handle_into_raw<Rc<T>>(owner);
+    return ErasedRc::take_root(control);
+}
+
+// The slot's strong metadata reference keeps the typed payload alive.
+_Safe static const T *_Borrow c2tc_metadata_value<T>(const C2TCMetadataHeader *_Borrow header) {
+    const struct C2TCSliceRootOps *_Borrow _Nullable ops = header->operations();
+    if (ops == nullptr || ops->type_token != c2tc_field_type_token<T>) rc_type_mismatch();
+    _Unsafe return (const T *_Borrow)(const void *)header;
+}
+
+// Every concrete payload in a projection family starts with the same prefix.
+_Safe static const Prefix *_Borrow c2tc_metadata_prefix<Prefix>(
+    const C2TCMetadataHeader *_Borrow header) {
+    constexpr _Bool value_view = is_same<Prefix, C2TCValueViewHeader>();
+    _Static_assert(value_view || is_same<Prefix, C2TCSliceParent>(), "invalid projection prefix");
+    constexpr int kind = value_view ? C2TCMetadataValueView : C2TCMetadataNested;
+    const struct C2TCSliceRootOps *_Borrow _Nullable ops = header->operations();
+    if (ops == nullptr || ops->metadata_kind != kind) rc_type_mismatch();
+    _Unsafe return (const Prefix *_Borrow)(const void *)header;
+}
+
+_Safe static const struct C2TCValueViewOps *_Borrow c2tc_value_view_ops(
+    const C2TCMetadataHeader *_Borrow header) {
+    const C2TCValueViewHeader *_Borrow view =
+        c2tc_metadata_prefix<C2TCValueViewHeader>(header);
+    return view->operations();
+}
+
+_Unsafe static void c2tc_heap_single_delete_at(struct C2TCSliceRoot root, size_t offset) {
+    const struct C2TCControlOps *ops = c2tc_slice_control_ops(root);
+    if (offset != 0 || ops->strong_count(root.control) != 1)
+        c2tc_ptr_fail(offset != 0 ? "Cannot free a pointer with a nonzero allocation offset."
+            : "Cannot free an allocation that has expired or is still in use.");
+    ops->release_strong(root.control);
+}
+
+typedef C2TCOptionalField<T, _Bool Write> =
+    __conditional(Write, T *_Borrow _Nullable, const T *_Borrow _Nullable);
+struct C2TCFieldMatch<T, _Bool Write> {
+    C2TCOptionalField<T, Write> address;
+    size_t native_length; // SIZE_MAX for an exact match.
+};
+
+_Safe static C2TCFieldType c2tc_projected_field_type<T>(enum FieldShape shape) {
+    if (shape == FieldArray) return c2tc_array_field_token<T>();
+    if (shape == FieldVec) return c2tc_field_type_token<Vec<T>>;
+    return c2tc_scalar_field_token<T>();
+}
+
+// Only a native-array match needs its length to construct a slice.
+_Unsafe ProjectionBorrow<T, Write>
+c2tc_project_matched_field<T, _Bool Write>(struct C2TCFieldMatch<void, Write> match,
+    enum FieldShape shape, size_t index) {
+    C2TCOptionalField<void, Write> target = match.address;
+    if (target == nullptr) c2tc_fail("Cannot access a field at this offset with the requested type.");
+    if (shape == FieldSingle) return (ProjectionBorrow<T, Write>)target;
+    if (shape == FieldVec) {
+        if constexpr (Write) return ((Vec<T> *_Borrow)target)->get_mut(index);
+        else return ((const Vec<T> *_Borrow)target)->get(index);
+    }
+    if (shape != FieldArray) c2tc_fail("[C2TC-INTERNAL] Unexpected shape for a field projection.");
+    if (match.native_length == SIZE_MAX) {
+        if constexpr (Write) return ((FixedArray<T> *_Borrow)target)->get_mut(index);
+        else return ((const FixedArray<T> *_Borrow)target)->get(index);
+    }
+    if constexpr (Write) {
+        SliceMut<T> elements = SliceMut<T>::new((T *_Borrow)target, match.native_length);
+        return elements.get_mut(index);
+    } else {
+        Slice<T> elements = Slice<T>::new((const T *_Borrow)target, match.native_length);
+        return elements.get(index);
+    }
+}
+
+_Unsafe static struct C2TCByteStorage c2tc_array_byte_storage<T>(struct C2TCFieldMatch<void, false> match) {
+    if (match.address == nullptr || match.native_length != SIZE_MAX) return (struct C2TCByteStorage){0};
+    return ((const FixedArray<T> *_Borrow)match.address)->byte_storage();
+}
+
+typedef C2TCNestedMatch<T, _Bool Write> = _Unsafe struct C2TCFieldMatch<T, Write> (*)(
+    const C2TCMetadataHeader *_Borrow, ProjectionBorrow<void, Write>,
+    size_t, enum FieldShape, C2TCFieldType, C2TCFieldType, size_t);
+
+struct C2TCSliceOps {
+    C2TCNestedMatch<void, false> match_in_borrow;
+    C2TCNestedMatch<void, true> match_mut_in_borrow;
+    _Safe struct C2TCPointerRange (*source_range)(const C2TCMetadataHeader *_Borrow, size_t, enum FieldShape, size_t);
+    _Safe _Bool (*recover_parent)(const C2TCMetadataHeader *_Borrow, enum FieldShape,
+        const struct PtrParentRequest *_Borrow, struct PtrStorage *_Borrow);
+    void (*delete_at)(struct C2TCSliceRoot, size_t);
+};
+// 父投影在 Rc 负载开头保存这个头部，供访问时查找根和定位回调。
+_Owned struct C2TCSliceParent {
+_Public:
+    C2TCMetadataHeader metadata;
+    struct C2TCSliceRoot source_root;
+    struct C2TCSliceOps ops;
+    struct C2TCPointerPosition origin;
+    ~C2TCSliceParent(C2TCSliceParent this) {}
+};
+_Unsafe static void c2tc_nested_delete_at(const C2TCMetadataHeader *_Borrow metadata, size_t offset);
+_Unsafe ProjectionBorrow<T, Write> c2tc_nested_locate_in_borrow<T, _Bool Write>(
+    const C2TCMetadataHeader *_Borrow metadata, ProjectionBorrow<void, Write> value,
+    size_t field, enum FieldShape shape, size_t index) {
+    const C2TCSliceParent *_Borrow parent = c2tc_metadata_prefix<C2TCSliceParent>(metadata);
+    C2TCNestedMatch<void, Write> match;
+    if constexpr (Write) match = parent->ops.match_mut_in_borrow;
+    else match = parent->ops.match_in_borrow;
+    C2TCFieldType native = shape == FieldArray ? c2tc_scalar_field_token<T>() : nullptr;
+    return c2tc_project_matched_field<T, Write>(
+        match(metadata, value, field, shape, c2tc_projected_field_type<T>(shape), native, index), shape, index);
+}
+_Safe static struct C2TCPointerPosition c2tc_nested_origin(
+    const C2TCMetadataHeader *_Borrow metadata, size_t field, _Bool separate_region) {
+    struct C2TCPointerPosition position = c2tc_metadata_prefix<C2TCSliceParent>(metadata)->origin;
+    if (!separate_region) position.offset += field;
+    return position;
+}
+_Safe static size_t c2tc_nested_length(const C2TCMetadataHeader *_Borrow metadata,
+    size_t field, enum FieldShape shape);
+_Unsafe static size_t c2tc_nested_length_borrowed(const C2TCMetadataHeader *_Borrow metadata,
+    const void *_Borrow value, size_t field, enum FieldShape shape);
+_Unsafe struct C2TCByteStorage c2tc_nested_byte_storage<T>(const C2TCMetadataHeader *_Borrow metadata,
+    void *value, size_t field, enum FieldShape shape) {
+    if (shape != FieldArray) return (struct C2TCByteStorage){0};
+    const C2TCSliceParent *_Borrow parent = c2tc_metadata_prefix<C2TCSliceParent>(metadata);
+    return c2tc_array_byte_storage<T>(parent->ops.match_in_borrow(metadata, (const void *_Borrow)value,
+        field, shape, c2tc_array_field_token<T>(), nullptr, 0));
+}
+_Safe static struct C2TCPointerRange c2tc_nested_source_range(const C2TCMetadataHeader *_Borrow metadata,
+    size_t field, enum FieldShape shape, size_t width);
+_Safe static _Bool c2tc_nested_recover_parent(const C2TCMetadataHeader *_Borrow metadata, enum FieldShape shape,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result);
+_Unsafe struct C2TCByteStorage c2tc_field_byte_storage<T>(
+    const C2TCFieldRoot *_Borrow root, void *value, size_t field, enum FieldShape shape);
+_Unsafe const T *_Borrow c2tc_field_locate_in_borrow<T>(const C2TCFieldRoot *_Borrow root,
+    const void *_Borrow value, size_t offset, size_t field, enum FieldShape shape);
+_Unsafe T *_Borrow c2tc_field_locate_mut_in_borrow<T>(const C2TCFieldRoot *_Borrow root,
+    void *_Borrow value, size_t offset, size_t field, enum FieldShape shape);
+
+_Safe static const C2TCFieldRoot *_Borrow c2tc_require_field_root(
+    const C2TCFieldRoot *_Borrow _Nullable root) {
+    if (root == nullptr) rc_type_mismatch();
+    return root;
+}
+
+// C 分配的释放入口，实际拥有者由 heap_owner.tc 按字符类型保存。
+_Unsafe _Bool c2tc_release_c_allocation(uintptr_t control, C2TCFieldType type);
+
+_Unsafe void c2tc_heap_delete_at<T, C>(struct C2TCSliceRoot source, size_t offset) {
+    const struct C2TCControlOps *ops = c2tc_slice_control_ops(source);
+    if (offset != 0 || ops->strong_count(source.control) != 1)
+        c2tc_ptr_fail(offset != 0 ? "Cannot free a pointer with a nonzero allocation offset."
+            : "Cannot free an allocation that has expired or is still in use.");
+    _Bool released = false;
+    if constexpr (is_same<C, FixedArray<T>>() && C2TC_IS_CCHAR(T))
+        released = c2tc_release_c_allocation(__builtin_bit_cast(uintptr_t, source.control), c2tc_scalar_field_token<T>());
+    if (!released) ops->release_strong(source.control);
+}
+
+struct StrongPtrStorage {
+    enum PtrTag tag;
+    void *control;
+    size_t offset;
+    const C2TCMetadataHeader *_Borrow _Nullable nested_metadata;
+    const C2TCFieldRoot *_Borrow _Nullable field_root;
+    size_t field;
+    enum FieldShape shape;
+};
+
+_Unsafe ProjectionBorrow<T, Write> c2tc_kind_locate_in_borrow<T, _Bool Write>(
+    struct StrongPtrStorage state, ProjectionBorrow<void, Write> value) {
+    switch (state.tag) {
+        case PtrStackSingle:
+            if (state.offset != 0) c2tc_ptr_fail("The offset is out of bounds for this single object.");
+            return (ProjectionBorrow<T, Write>)value;
+        case PtrStackArray:
+            if constexpr (Write) return ((FixedArray<T> *_Borrow)value)->get_mut(state.offset);
+            else return ((const FixedArray<T> *_Borrow)value)->get(state.offset);
+        case PtrStackVec:
+            if constexpr (Write) return ((Vec<T> *_Borrow)value)->get_mut(state.offset);
+            else return ((const Vec<T> *_Borrow)value)->get(state.offset);
+        case PtrField: {
+            const C2TCFieldRoot *_Borrow root = c2tc_require_field_root(state.field_root);
+            if constexpr (Write) return c2tc_field_locate_mut_in_borrow<T>(root, value, state.offset, state.field, state.shape);
+            else return c2tc_field_locate_in_borrow<T>(root, value, state.offset, state.field, state.shape);
+        }
+        case PtrNested:
+            if (state.nested_metadata == nullptr) rc_type_mismatch();
+            return c2tc_nested_locate_in_borrow<T, Write>(state.nested_metadata, value, state.field, state.shape, state.offset);
+        default: c2tc_ptr_fail("[C2TC-INTERNAL] Cannot locate this projection in the borrowed storage.");
+    }
+}
+
+_Unsafe size_t c2tc_kind_length_borrowed<T>(struct StrongPtrStorage state, const void *value) {
+    switch (state.tag) {
+        case PtrStackSingle: return 1;
+        case PtrStackArray: return ((const FixedArray<T> *_Borrow)value)->length();
+        case PtrStackVec: return ((const Vec<T> *_Borrow)value)->length();
+        case PtrField:
+            if (state.shape == FieldSingle) return 1;
+            return c2tc_field_length_borrowed(c2tc_require_field_root(state.field_root),
+                (const void *_Borrow)value, state.field);
+        case PtrNested:
+            if (state.nested_metadata == nullptr) rc_type_mismatch();
+            return c2tc_nested_length_borrowed(state.nested_metadata, (const void *_Borrow)value, state.field, state.shape);
+        default: c2tc_ptr_fail("[C2TC-INTERNAL] Cannot find the length of this borrowed pointer kind.");
+    }
+}
+
+_Unsafe struct C2TCByteStorage c2tc_slice_byte_storage<T>(struct StrongPtrStorage state, void *value) {
+    switch (state.tag) {
+        case PtrStackArray: return ((const FixedArray<T> *_Borrow)value)->byte_storage();
+        case PtrField:
+            return c2tc_field_byte_storage<T>(c2tc_require_field_root(state.field_root),
+                value, state.field, state.shape);
+        case PtrNested:
+            if (state.nested_metadata == nullptr) rc_type_mismatch();
+            return c2tc_nested_byte_storage<T>(state.nested_metadata, value, state.field, state.shape);
+        default: return (struct C2TCByteStorage){0};
+    }
+}
+
+// 重解释视图与借用缓存
+
+// rc 与 reinterpret 相互依赖；此处句柄基础已就绪，先导入字节存储与 view 的定义。
+#define C2TC_RC_BASE_READY 1
+#include "reinterpret.th"
+
+// 重解释视图拥有 Rc 元数据，通过弱引用访问原分配。
+_Owned struct ReinterpretedView {
+_Public:
+    C2TCMetadataHeader header;
+    OriginalAlloc alloc;
+    size_t elem_byte_size;
+    // 显式目标表示均经固定宽度校验。原生表示留下零初始化的描述。
+    C2TCByteReprOps target_repr;
+    ~ReinterpretedView(ReinterpretedView this) {}
+};
+// 步长使用源 sizeof，访问宽度使用当前实际区域；所有回调/强根/块宏共用此计算。
+_Safe static size_t c2tc_reinterpreted_access_width(size_t total, size_t offset, size_t step) {
+    if (offset >= total) c2tc_fail("Read is out of bounds for this byte view.");
+    size_t remaining = total - offset;
+    return step < remaining ? step : remaining;
+}
+_Unsafe T c2tc_read_reinterpreted_value<T>(
+    const ReinterpretedView *_Borrow view, void *original, size_t offset, SliceMut<unsigned char> bytes,
+    C2TCByteProvenance *_Borrow fragments) {
+    size_t width = bytes.length();
+    C2TCObjectSliceMut output = { bytes, fragments, 0 };
+    view->alloc.read_object_borrowed(original, offset, output);
+    T value = c2tc_erased_byte_repr_decode<T>(
+        view->target_repr.has_fixed_size ? &_Const view->target_repr : nullptr, output.sub(0, width));
+    return value;
+}
+_Unsafe void c2tc_write_reinterpreted_value<T>(
+    const ReinterpretedView *_Borrow view, void *original, size_t offset, SliceMut<unsigned char> bytes,
+    C2TCByteProvenance *_Borrow fragments, const T *_Borrow value) {
+    size_t width = bytes.length();
+    C2TCObjectSliceMut output = { bytes, fragments, 0 };
+    c2tc_erased_byte_repr_encode<T>(view->target_repr.has_fixed_size ? &_Const view->target_repr : nullptr,
+        value, output);
+    view->alloc.write_object_borrowed(original, offset, output.sub(0, width));
+}
+
+// Immediate reads and edits share a scratch value under one source borrow.
+_Unsafe R c2tc_reinterpreted_access<T, R, C, _Bool Write>(const ReinterpretedView *_Borrow view, size_t offset,
+    PtrAccessCallback<T, R, C, Write> callback, C *_Borrow context) {
+    size_t width = c2tc_reinterpreted_access_width(view->alloc.byte_length(), offset, view->elem_byte_size);
+    if constexpr (Write && is_same<R, void>() && is_same<C, T>() && C2TC_IS_CCHAR(T)) {
+        if (callback == c2tc_store<T> && !view->target_repr.has_fixed_size && width == 1 &&
+            view->alloc.can_overwrite_byte()) {
+            view->alloc.overwrite_byte(offset, *(const unsigned char *)(const void *)context);
+            return;
+        }
+    }
+    C2TCSliceStrong root = view->alloc.lock_source_root();
+    C2TCNativeBorrow native = root.native_borrow(Write);
+    void *original = native.address();
+    if constexpr (!Write && C2TC_IS_CCHAR(T)) {
+        if (!view->target_repr.has_fixed_size && width == 1) {
+            T byte = (T)0;
+            SliceMut<unsigned char> output = SliceMut<unsigned char>::new((unsigned char *_Borrow)(void *)&byte, 1);
+            view->alloc.read_bytes_borrowed(original, offset, output);
+            if constexpr (is_same<R, void>()) { callback(&_Const byte, context); return; }
+            else { R result = callback(&_Const byte, context); return result; }
+        }
+    }
+    unsigned char local[64] = {0};
+    Vec<unsigned char> heap = Vec<unsigned char>::new();
+    SliceMut<unsigned char> bytes = c2tc_byte_scratch_view(&_Mut local, &_Mut heap, width);
+    C2TCByteProvenance fragments = C2TCByteProvenance::empty();
+    // A full assignment reads only the original representation to preserve
+    // padding. The previous bytes need not be a value of the destination type.
+    if constexpr (Write && is_same<R, void>() && is_same<C, T>()) {
+        if (callback == c2tc_store<T>) {
+            C2TCObjectSliceMut output = { bytes, &_Mut fragments, 0 };
+            view->alloc.read_object_borrowed(original, offset, output);
+            c2tc_write_reinterpreted_value<T>(view, original, offset, bytes,
+                &_Mut fragments, &_Const *context);
+            return;
+        }
+    }
+    // Read-modify-write needs the old value as well as its representation.
+    T snapshot = c2tc_read_reinterpreted_value<T>(view, original, offset, bytes, &_Mut fragments);
+    if constexpr (!Write) {
+        if constexpr (is_same<R, void>()) callback(&_Const snapshot, context);
+        else { R result = callback(&_Const snapshot, context); return result; }
+    } else if constexpr (is_same<R, void>()) {
+        callback(&_Mut snapshot, context);
+        c2tc_write_reinterpreted_value<T>(view, original, offset, bytes, &_Mut fragments, &_Const snapshot);
+    } else {
+        R result = callback(&_Mut snapshot, context);
+        c2tc_write_reinterpreted_value<T>(view, original, offset, bytes, &_Mut fragments, &_Const snapshot);
+        return result;
+    }
+}
+
+// Both kinds of converted view cache a value under a RefCell borrow and
+// hold the original source borrow until the last reader or writer releases it.
+_Owned struct C2TCBorrowCache<T> {
+_Private:
+    RefCell<Option<T>> cell;
+    C2TCNativeBorrow source;
+_Public:
+    _Unsafe C2TCNativeBorrow acquire(This *_Borrow this, _Bool write, void *context, void (*writeback)(void *));
+    ~C2TCBorrowCache(C2TCBorrowCache<T> this) {
+        // TrustC 15 can omit the nested RefCell payload destructor. Move
+        // the snapshot out so it is dropped after the mutable borrow ends.
+        _Safe {
+            Option<T> cached = Option<T>::None();
+            {
+                RefMut<Option<T>> guard = this.cell.borrow_mut();
+                safe_swap<Option<T>>(guard.deref(), &_Mut cached);
+            }
+        }
+    }
+    _Safe C2TCBorrowCache<T> empty(void) {
+        C2TCBorrowCache<T> cache = { .cell = RefCell<Option<T>>::new(Option<T>::None()),
+            .source = C2TCNativeBorrow::empty() };
+        return cache;
+    }
+    _Safe _Bool idle(const This *_Borrow this) {
+        return this->cell.borrow_count.get() == 0;
+    }
+    _Safe void store(This *_Borrow this, T value, C2TCNativeBorrow source) {
+        {
+            RefMut<Option<T>> guard = this->cell.borrow_mut();
+            Option<T> next = Option<T>::Some(value);
+            safe_swap<Option<T>>(guard.deref(), &_Mut next);
+        }
+        safe_swap<C2TCNativeBorrow>(&_Mut this->source, &_Mut source);
+    }
+    _Unsafe const T *_Borrow writeback_value(const This *_Borrow this) {
+        return c2tc_option_ref<T>(&_Const this->cell.value);
+    }
+    _Unsafe void *original_address(const This *_Borrow this) { return this->source.address(); }
+    _Safe void finish_source(This *_Borrow this) {
+        C2TCNativeBorrow source = c2tc_take_reset<C2TCNativeBorrow>(&_Mut this->source, C2TCNativeBorrow::empty());
+    }
+    _Safe void release_read(This *_Borrow this) {
+        if (this->cell.borrow_count.get() == 1) this->finish_source();
+    }
+};
+_Unsafe void c2tc_release_cached_read<T>(void *context) {
+    ((C2TCBorrowCache<T> *_Borrow)context)->release_read();
+}
+_Unsafe C2TCNativeBorrow C2TCBorrowCache<T>::acquire(This *_Borrow this, _Bool write,
+    void *context, void (*writeback)(void *)) {
+    C2TCNativeBorrow native = c2tc_native_borrow_cell<Option<T>>(&_Const this->cell, write);
+    Option<T> *slot = (Option<T> *)native.address();
+    if (slot->is_none()) c2tc_ptr_fail("[C2TC-INTERNAL] The cached pointer value is missing.");
+    native.retarget((void *)slot->val);
+    native.before_finish(write ? context : (void *)this,
+        write ? writeback : c2tc_release_cached_read<T>);
+    return native;
+}
+
+// 强状态保活同一源根；缓存 guard 存活期间持续持有源的原生借用。
+_Owned struct C2TCReinterpretedStrong<T> {
+_Public:
+    OriginalAlloc alloc;
+    C2TCSliceStrong source;
+    size_t byte_offset;
+    size_t byte_size;
+    C2TCByteRepr<T> repr;
+    C2TCBorrowCache<T> cache;
+    C2TCObjectBytes bytes;
+    ~C2TCReinterpretedStrong(C2TCReinterpretedStrong<T> this) {
+    }
+};
+_Unsafe C2TCReinterpretedStrong<T> *c2tc_reinterpreted_strong<T>(void *control) {
+    return c2tc_rc_value<C2TCReinterpretedStrong<T>>(control);
+}
+// 每次解引用都重新读取源，并更新 RefCell 缓存。
+_Unsafe void c2tc_reinterpreted_prepare<T>(void *control, _Bool mut) {
+    C2TCReinterpretedStrong<T> *state = c2tc_reinterpreted_strong<T>(control);
+    if (state->byte_size == 0) c2tc_ptr_fail("Read is out of bounds for this byte view.");
+    C2TCNativeBorrow native = state->source.native_borrow(mut);
+    void *original = native.address();
+    C2TCObjectBytes storage = C2TCObjectBytes::zeroed(state->byte_size);
+    state->alloc.read_object_borrowed(original, state->byte_offset, storage.view_mut());
+    T value = c2tc_byte_repr_decode<T>(state->repr.has_fixed_size ? &_Const state->repr : nullptr,
+        storage.view());
+    // 对应 with_mut_reinterpreted：to_bytes 写回同一份已读字节，保留未编码的
+    // 填充/尾部内容。guard 跨函数存在，故快照由 Strong 状态持有到访问结束。
+    if (mut) safe_swap<C2TCObjectBytes>(&_Mut state->bytes, &_Mut storage);
+    state->cache.store(value, native);
+}
+
+// Write back while the cached value and original are still exclusively borrowed.
+_Unsafe void c2tc_drop_reinterpreted_borrow<T>(void *context) {
+    C2TCReinterpretedStrong<T> *state = c2tc_reinterpreted_strong<T>(context);
+    {
+        C2TCObjectBytes bytes = c2tc_take_reset<C2TCObjectBytes>(&_Mut state->bytes, C2TCObjectBytes::zeroed(0));
+        c2tc_byte_repr_encode<T>(state->repr.has_fixed_size ? &_Const state->repr : nullptr,
+            state->cache.writeback_value(), bytes.view_mut());
+        state->alloc.write_object_borrowed(state->cache.original_address(), state->byte_offset, bytes.view());
+        state->cache.finish_source();
+    }
+}
+_Unsafe C2TCNativeBorrow c2tc_reinterpreted_native_borrow<T>(void *control, _Bool mut) {
+    C2TCReinterpretedStrong<T> *state = c2tc_reinterpreted_strong<T>(control);
+    if (state->cache.idle()) c2tc_reinterpreted_prepare<T>(control, mut);
+    return state->cache.acquire(mut, control, c2tc_drop_reinterpreted_borrow<T>);
+}
+
+_Unsafe C2TCSliceStrong c2tc_reinterpreted_strong_new<T>(const ReinterpretedView *_Borrow view, size_t offset) {
+    // 强根也用于空切片：允许尾后位置，真正读元素时再要求非空范围。
+    size_t total = view->alloc.byte_length();
+    if (offset > total) c2tc_ptr_fail("Read is out of bounds for this byte view.");
+    size_t remaining = total - offset;
+    size_t width = view->elem_byte_size < remaining ? view->elem_byte_size : remaining;
+    // 动态视图只在进入已知 T 的强状态时校验并恢复操作表，后续借用保持类型。
+    C2TCByteRepr<T> repr = {0};
+    if (view->target_repr.has_fixed_size) repr = c2tc_restore_byte_repr<T>(&_Const view->target_repr);
+    C2TCReinterpretedStrong<T> state = { .alloc = view->alloc.clone(), .source = view->alloc.lock_source_root(), .byte_offset = offset,
+        .byte_size = width, .repr = repr,
+        .cache = C2TCBorrowCache<T>::empty(), .bytes = C2TCObjectBytes::zeroed(0) };
+    // TrustC accepts callbacks for block-local records in a static table.
+    typedef State = C2TCReinterpretedStrong<T>;
+    static const struct C2TCSliceRootOps ops = C2TC_SLICE_ROOT_OPS(State, C2TCMetadataOther, c2tc_reinterpreted_native_borrow<T>);
+    return c2tc_new_slice_owner<State>(state, &ops);
+}
+
+// StrongPtr 的根借用
+
+_Owned struct StrongPtr<T> {
+_Private:
+    struct C2TCBorrowAnchor anchor;
+    C2TCSliceStrong source;
+    ErasedRc projection;
+    size_t offset;
+    size_t field;
+    enum PtrTag tag;
+    enum FieldShape shape;
+_Public:
+    _Unsafe StrongPtr<T> with_source(enum PtrTag tag,
+        C2TCSliceStrong source, ErasedRc projection, size_t offset, size_t field,
+        enum FieldShape shape) {
+        StrongPtr<T> result = { .source = source,
+            .projection = projection, .offset = offset,
+            .field = field, .tag = tag, .shape = shape };
+        return result;
+    }
+    _Unsafe StrongPtr<T> value_view(const C2TCMetadataHeader *_Borrow metadata, size_t offset) {
+        C2TCSliceStrong source = c2tc_value_view_ops(metadata)->upgrade(metadata, offset);
+        StrongPtr<T> result = { .source = source,
+            .projection = ErasedRc::empty(), .offset = offset,
+            .tag = PtrValueView, .shape = FieldSingle };
+        return result;
+    }
+    _Unsafe StrongPtr<T> reinterpreted(const ReinterpretedView *_Borrow view, size_t offset) {
+        C2TCSliceStrong source = c2tc_reinterpreted_strong_new<T>(view, offset);
+        StrongPtr<T> result = { .source = source,
+            .projection = ErasedRc::empty(), .offset = offset,
+            .tag = PtrReinterpreted, .shape = FieldSingle };
+        return result;
+    }
+    _Unsafe C2TCNativeBorrow native_borrow(const This *_Borrow this, _Bool mut);
+    _Safe void *native_root_identity(const This *_Borrow this) {
+        return this->source.identity();
+    }
+    _Safe BorrowRef<T> borrow(const This *_Borrow this);
+    _Safe BorrowMut<T> borrow_mut(const This *_Borrow this);
+    _Safe BorrowRef<T> borrow_live(const This *_Borrow this) {
+        BorrowRef<T> guard = this->borrow();
+        guard.require_live();
+        return guard;
+    }
+    _Safe BorrowMut<T> borrow_live_mut(const This *_Borrow this) {
+        BorrowMut<T> guard = this->borrow_mut();
+        guard.require_live();
+        return guard;
+    }
+    ~StrongPtr(StrongPtr<T> this) {}
+    _Safe StrongPtr<T> empty(void) {
+        StrongPtr<T> result = { .source = C2TCSliceStrong::empty(),
+            .projection = ErasedRc::empty(),
+            .tag = PtrNull, .shape = FieldSingle };
+        return result;
+    }
+    _Safe struct StrongPtrStorage storage(const This *_Borrow this) {
+        const C2TCFieldRoot *_Borrow _Nullable field_root = this->tag == PtrField
+            ? c2tc_metadata_value<C2TCFieldRoot>(this->projection.metadata_ref()) : nullptr;
+        const C2TCMetadataHeader *_Borrow _Nullable nested_metadata = this->tag == PtrNested
+            ? this->projection.metadata_ref() : nullptr;
+        struct StrongPtrStorage storage = { .tag = this->tag, .control = this->native_root_identity(),
+            .offset = this->offset, .nested_metadata = nested_metadata, .field_root = field_root,
+            .field = this->field, .shape = this->shape };
+        return storage;
+    }
+};
+
+_Unsafe C2TCNativeBorrow StrongPtr<T>::native_borrow(
+    const This *_Borrow this, _Bool mut) {
+    return this->source.native_borrow(mut);
+}
+static inline _Safe _Bool c2tc_is_cached_view(enum PtrTag tag) {
+    return tag == PtrReinterpreted || tag == PtrValueView;
+}
+_Unsafe static BorrowGuard<T, Write> c2tc_bind_native_borrow<T, _Bool Write>(
+    const struct C2TCBorrowAnchor *_Borrow anchor, struct StrongPtrStorage state, C2TCNativeBorrow native) {
+    PtrAccessTarget<T, Write> *address = nullptr;
+    {
+        ProjectionBorrow<void, Write> value = nullptr;
+        _Safe {
+            if constexpr (Write) value = native.write();
+            else value = native.read();
+        }
+        ProjectionBorrow<T, Write> target = c2tc_is_cached_view(state.tag)
+            ? (ProjectionBorrow<T, Write>)value
+            : c2tc_kind_locate_in_borrow<T, Write>(state, value);
+        address = (PtrAccessTarget<T, Write> *)target;
+    }
+    BorrowGuard<T, Write> result = BorrowGuard<T, Write>::make(anchor, native, (ProjectionBorrow<T, Write>)address);
+    return result;
+}
+_Safe BorrowRef<T> StrongPtr<T>::borrow(const This *_Borrow this) {
+    struct StrongPtrStorage state = this->storage();
+    _Unsafe {
+        C2TCNativeBorrow native = this->native_borrow(false);
+        BorrowRef<T> guard = c2tc_bind_native_borrow<T, false>(&_Const this->anchor, state, native);
+        return guard;
+    }
+}
+_Safe BorrowMut<T> StrongPtr<T>::borrow_mut(const This *_Borrow this) {
+    struct StrongPtrStorage state = this->storage();
+    _Unsafe {
+        C2TCNativeBorrow native = this->native_borrow(true);
+        BorrowMut<T> guard = c2tc_bind_native_borrow<T, true>(&_Const this->anchor, state, native);
+        return guard;
+    }
+}
+
+// PtrKind 的存储与标签分派
+
+struct PtrSlotTag { unsigned short tag, shape; };
+typedef PtrSlot = RcSlot<struct PtrSlotTag>;
+_Static_assert(sizeof(void *) != 8 || sizeof(PtrSlot) == 24, "64-bit Ptr slot layout");
+
+// PtrKind and AnyPtr use this same source and projection representation.
+_Owned struct ErasedPtrKind {
+_Private:
+    PtrSlot handle;
+_Public:
+    // Keep the source stride available even when T is opaque to the caller.
+    size_t source_size;
+    _Safe size_t coordinate(const This *_Borrow this) { return this->handle.coordinate(); }
+    _Safe size_t position_region(const This *_Borrow this) {
+        return this->has_typed_root() ? C2TCVecRootRegion : this->coordinate();
+    }
+    _Safe struct C2TCSliceRoot typed_source_root(const This *_Borrow this) { return this->handle.source_root(); }
+    _Safe _Bool has_typed_root(const This *_Borrow this) { return this->handle.has_typed_root(); }
+    _Safe void reset(This *_Borrow this) {
+        if (this->handle.raw_control() == nullptr) return;
+        PtrSlot released = PtrSlot::empty(
+            (struct PtrSlotTag){ PtrNull, FieldSingle });
+        safe_swap<PtrSlot>(&_Mut this->handle, &_Mut released);
+    }
+    ~ErasedPtrKind(ErasedPtrKind this) {
+        _Safe { this.reset(); }
+    }
+    _Safe enum PtrTag tag(const This *_Borrow this) { return (enum PtrTag)this->handle.get_tag().tag; }
+    _Safe enum FieldShape shape(const This *_Borrow this) { return (enum FieldShape)this->handle.get_tag().shape; }
+    _Safe void *identity(const This *_Borrow this) {
+        return this->handle.raw_control();
+    }
+    _Safe uintptr_t root_address(const This *_Borrow this) {
+        return this->handle.identity();
+    }
+    _Safe const PtrSlot *_Borrow handle_ref(const This *_Borrow this) {
+        return &_Const this->handle;
+    }
+    _Safe const ReinterpretedView *_Borrow reinterpreted_view(const This *_Borrow this) {
+        return rc_slot_borrow_as<ReinterpretedView, struct PtrSlotTag>(this->handle_ref());
+    }
+    _Safe size_t source_size_or(const This *_Borrow this, size_t type_size) {
+        return this->source_size ? this->source_size : (type_size ? type_size : 1);
+    }
+    // 裸地址、重解释视图和内联单字段保存字节偏移。其余保存源元素下标。
+    _Safe size_t byte_offset_at(const This *_Borrow this, size_t offset) {
+        enum PtrTag tag = this->tag();
+        if (tag == PtrAddress || tag == PtrReinterpreted || (tag == PtrField && this->shape() == FieldSingle))
+            return offset;
+        return offset * this->source_size_or(1);
+    }
+
+    // 视图起点保留来源根和区域。
+    _Safe struct C2TCPointerPosition origin(const This *_Borrow this) {
+        switch (this->tag()) {
+            case PtrValueView: {
+                const C2TCMetadataHeader *_Borrow metadata = this->handle_ref()->metadata_ref();
+                return c2tc_value_view_ops(metadata)->origin(metadata);
+            }
+            case PtrReinterpreted: return this->reinterpreted_view()->alloc.origin();
+            case PtrNested:
+                return c2tc_nested_origin(this->handle_ref()->metadata_ref(),
+                    this->coordinate(), this->shape() == FieldVec);
+            case PtrField:
+                return c2tc_field_origin(c2tc_borrow_field_root<struct PtrSlotTag>(this->handle_ref()),
+                    this->coordinate(), this->shape() == FieldVec);
+            case PtrNull: return (struct C2TCPointerPosition){0};
+            case PtrAddress: return (struct C2TCPointerPosition){ 0, 0, SIZE_MAX };
+            case PtrStackSingle: case PtrHeapSingle:
+            case PtrStackArray: case PtrHeapArray:
+                return (struct C2TCPointerPosition){ this->root_address(), 0, 0 };
+            case PtrStackVec:
+                return (struct C2TCPointerPosition){ this->root_address(), 0,
+                    this->position_region() };
+            default: c2tc_fail("[C2TC-INTERNAL] Unknown pointer kind while finding its origin.");
+        }
+    }
+    _Safe struct C2TCPointerPosition position_at(const This *_Borrow this,
+        size_t offset) {
+        if (offset == 0 && this->tag() == PtrAddress) return (struct C2TCPointerPosition){0};
+        struct C2TCPointerPosition position = this->origin();
+        position.offset += this->byte_offset_at(offset);
+        return position;
+    }
+    // 投影拥有其父 Ptr，整条父链保活根元数据。升级、借用和释放直接使用同一根。
+    _Safe struct C2TCSliceRoot source_root(const This *_Borrow this) {
+        if (this->has_typed_root()) return this->typed_source_root();
+        switch (this->tag()) {
+            case PtrField:
+                return c2tc_field_source_root(c2tc_borrow_field_root<struct PtrSlotTag>(this->handle_ref()));
+            case PtrReinterpreted: return this->reinterpreted_view()->alloc.source_root();
+            case PtrValueView: {
+                const C2TCMetadataHeader *_Borrow metadata = this->handle_ref()->metadata_ref();
+                return c2tc_value_view_ops(metadata)->source_root(metadata);
+            }
+            case PtrNested:
+                return c2tc_metadata_prefix<C2TCSliceParent>(
+                    this->handle_ref()->metadata_ref())->source_root;
+            default: c2tc_ptr_fail("This pointer does not identify source storage.");
+        }
+    }
+
+    _Safe C2TCSliceStrong lock_source_root(const This *_Borrow this) {
+        _Unsafe {
+            C2TCSliceStrong owner = C2TCSliceStrong::lock_source_root(this->source_root());
+            return owner;
+        }
+    }
+
+    _Safe _Bool is_alive(const This *_Borrow this) {
+        enum PtrTag tag = this->tag();
+        if (tag == PtrNull || tag == PtrAddress) return false;
+        _Unsafe return c2tc_slice_is_alive(this->source_root());
+    }
+
+    // 各来源核对请求类型，调用者在借用有效期间从快照取得弱引用。
+    _Safe _Bool recover_parent(const This *_Borrow this,
+        const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+        switch (this->tag()) {
+            case PtrField:
+                return c2tc_field_recover_parent(c2tc_borrow_field_root<struct PtrSlotTag>(this->handle_ref()),
+                    this->coordinate(), this->shape() == FieldVec, request, result);
+            case PtrNested:
+                return c2tc_nested_recover_parent(this->handle_ref()->metadata_ref(), this->shape(), request, result);
+            case PtrReinterpreted:
+                return this->reinterpreted_view()->alloc.recover_parent(request, result);
+            case PtrValueView: {
+                const C2TCMetadataHeader *_Borrow metadata = this->handle_ref()->metadata_ref();
+                return c2tc_value_view_ops(metadata)->recover_parent(metadata, request, result);
+            }
+            default: return false;
+        }
+    }
+
+    // TrustC 适配 OriginalAlloc 构造所需的标签读取；实际弱责任由目标构造函数取得。
+    _Safe struct PtrStorage storage(const This *_Borrow this, size_t offset) {
+        struct PtrStorage storage = { .tag = this->tag(), .control = this->identity(),
+            .offset = offset, .shape = this->shape(), .source_size = this->source_size, .field = 0,
+            .root_ops = nullptr };
+        if (this->has_typed_root()) {
+            struct C2TCSliceRoot source = this->typed_source_root();
+            storage.root_ops = source.ops;
+            if (storage.tag == PtrStackVec) storage.field = C2TCVecRootRegion;
+        } else {
+            storage.field = this->coordinate();
+        }
+        return storage;
+    }
+
+    _Safe struct StrongPtrStorage projection_at(const This *_Borrow this, size_t offset) {
+        struct PtrStorage state = this->storage(offset);
+        const PtrSlot *_Borrow handle = this->handle_ref();
+        const C2TCFieldRoot *_Borrow _Nullable field_root = state.tag == PtrField
+            ? c2tc_borrow_field_root<struct PtrSlotTag>(handle) : nullptr;
+        const C2TCMetadataHeader *_Borrow _Nullable nested_metadata = state.tag == PtrNested
+            ? handle->metadata_ref() : nullptr;
+        struct StrongPtrStorage storage = { .tag = c2tc_storage_tag(state.tag), .control = nullptr,
+            .offset = state.offset, .nested_metadata = nested_metadata, .field_root = field_root,
+            .field = state.field, .shape = state.shape };
+        return storage;
+    }
+
+    // The handle's tag and its allocation must have been paired by a typed
+    // Ptr constructor; all later metadata queries keep that pair together.
+    _Safe ErasedPtrKind adopt(
+        PtrSlot handle, size_t source_size) {
+        ErasedPtrKind stored = { .handle = handle, .source_size = source_size };
+        return stored;
+    }
+    _Safe ErasedPtrKind field_projection(ErasedRc owner, enum PtrTag tag,
+        size_t field, enum FieldShape shape, size_t source_size) {
+        struct PtrSlotTag slot_tag = { (unsigned short)tag, (unsigned short)shape };
+        PtrSlot handle = PtrSlot::from_owner(owner, slot_tag, field);
+        return ErasedPtrKind::adopt(handle, source_size);
+    }
+    _Safe ErasedPtrKind projection(
+        ErasedRc owner, enum PtrTag tag, size_t source_size) {
+        struct PtrSlotTag slot_tag = { (unsigned short)tag, FieldSingle };
+        PtrSlot handle = PtrSlot::from_owner(owner, slot_tag, 0);
+        return ErasedPtrKind::adopt(handle, source_size);
+    }
+    _Safe ErasedPtrKind null(void) {
+        ErasedPtrKind stored = { .handle = PtrSlot::empty(
+            (struct PtrSlotTag){ PtrNull, FieldSingle }), .source_size = 0 };
+        return stored;
+    }
+    _Safe ErasedPtrKind address_only(void) {
+        ErasedPtrKind stored = { .handle = PtrSlot::empty(
+            (struct PtrSlotTag){ PtrAddress, FieldSingle }), .source_size = 0 };
+        return stored;
+    }
+    _Safe ErasedPtrKind clone(const This *_Borrow this) {
+        ErasedPtrKind copy = { .handle = this->handle.clone(), .source_size = this->source_size };
+        return copy;
+    }
+};
+
+_Owned struct ErasedPtr {
+_Public:
+    size_t offset;
+    ErasedPtrKind kind;
+    ~ErasedPtr(ErasedPtr this) {}
+};
+
+_Owned struct PtrKind<T> {
+_Private:
+    // Field stores a byte offset; a Vec stores the identity of its elements.
+    ErasedPtrKind stored;
+_Public:
+    _Safe const ErasedPtrKind *_Borrow access_storage(const This *_Borrow this);
+    _Safe ErasedRc record_root(const This *_Borrow this, struct C2TCRecordLayout record);
+    _Safe _Bool needs_nested_field(const This *_Borrow this);
+    _Safe PtrKind<T> clone(const This *_Borrow this);
+    _Safe ErasedRc clone_field_root(const This *_Borrow this);
+    _Safe PtrKind<T> null(void);
+    _Safe PtrKind<T> address_only(void);
+    _Safe _Bool is_null(const This *_Borrow this);
+    _Safe PtrKind<T> stack_single(ValueWeak<T> weak);
+    _Unsafe PtrKind<T> take_weak_root(struct C2TCSliceRoot source, enum PtrTag tag) {
+        PtrSlot handle = PtrSlot::take_weak_root(source, (struct PtrSlotTag){ tag, FieldSingle });
+        PtrKind<T> kind = { .stored = ErasedPtrKind::adopt(handle, sizeof(T)) };
+        return kind;
+    }
+    _Safe PtrKind<T> stack_array(ValueWeak<FixedArray<T>> weak);
+    _Safe PtrKind<T> heap_array(ValueWeak<FixedArray<T>> weak);
+    _Unsafe PtrKind<T> clone_storage(const struct PtrStorage *state);
+    _Safe void delete_at(const This *_Borrow this, size_t offset);
+    _Safe OriginalAlloc original_alloc_at(const This *_Borrow this, size_t offset,
+        const C2TCByteReprOps *_Borrow _Nullable repr, size_t *_Borrow byte_offset);
+    _Safe StrongPtr<T> upgrade(const This *_Borrow this, size_t offset);
+    _Safe T read(const This *_Borrow this, size_t offset);
+    _Safe void write(const This *_Borrow this, size_t offset, T value);
+    _Unsafe const T *_Borrow locate_in_borrow(struct StrongPtrStorage projection, const void *_Borrow root) {
+        return c2tc_kind_locate_in_borrow<T, false>(projection, root);
+    }
+    _Unsafe T *_Borrow locate_mut_in_borrow(struct StrongPtrStorage projection, void *_Borrow root) {
+        return c2tc_kind_locate_in_borrow<T, true>(projection, root);
+    }
+    _Safe struct C2TCPointerPosition origin(const This *_Borrow this) {
+        return this->stored.origin();
+    }
+    _Safe struct C2TCPointerPosition position_at(const This *_Borrow this, size_t offset) {
+        return this->stored.position_at(offset);
+    }
+    _Safe struct C2TCSliceRoot source_root(const This *_Borrow this) {
+        return this->stored.source_root();
+    }
+    _Safe size_t length(const This * _Borrow this);
+    _Safe struct C2TCPointerRange view_range(const This *_Borrow this);
+    _Safe struct C2TCPointerRange source_range(const This *_Borrow this);
+    _Safe _Bool array_has_provenance(const This *_Borrow this) {
+        enum PtrTag tag = this->stored.tag();
+        if (tag != PtrStackArray && tag != PtrHeapArray) return false;
+        C2TCSliceStrong owner = this->stored.lock_source_root();
+        const RefCell<FixedArray<T>> *_Borrow cell = c2tc_borrow_root_value<RefCell<FixedArray<T>>>(&_Const owner);
+        RefImmut<FixedArray<T>> guard = cell->borrow_immut();
+        return guard.deref()->has_provenance();
+    }
+    _Safe size_t elem_step(const This *_Borrow this);
+    _Safe size_t element_size(const This *_Borrow this);
+    _Safe void set_source_size(This *_Borrow this, size_t size);
+    _Safe PtrKind<T> field_kind(ErasedRc root, size_t field, enum FieldShape shape);
+    _Safe _Bool is_field_single(const This *_Borrow this);
+    _Safe _Bool is_reinterpreted(const This *_Borrow this);
+    _Safe _Bool is_single(const This *_Borrow this);
+    _Safe ErasedPtrKind erase(const This *_Borrow this) {
+        return this->stored.clone();
+    }
+    // The caller pairs the erased allocation and its tag with the concrete T.
+    _Unsafe PtrKind<T> from_stored(ErasedPtrKind stored) {
+        PtrKind<T> kind = { .stored = stored };
+        return kind;
+    }
+    _Safe void reset(This *_Borrow this) {
+        this->stored.reset();
+    }
+    ~PtrKind(PtrKind<T> this) {
+        _Safe { this.reset(); }
+    }
+};
+
+_Safe PtrKind<T> PtrKind<T>::null(void) {
+    PtrKind<T> kind = { .stored = ErasedPtrKind::null() };
+    return kind;
+}
+_Safe PtrKind<T> PtrKind<T>::address_only(void) {
+    PtrKind<T> kind = { .stored = ErasedPtrKind::address_only() };
+    return kind;
+}
+_Safe _Bool PtrKind<T>::is_null(const This *_Borrow this) {
+    return this->stored.tag() == PtrNull;
+}
+
+_Safe static PtrKind<T> c2tc_take_native_weak<T, unsigned Tag>(
+    ValueWeak<NativeContainer<T, Tag>> weak) {
+    _Static_assert(Tag == PtrStackSingle || Tag == PtrHeapSingle ||
+        Tag == PtrStackArray || Tag == PtrHeapArray, "native pointer tag");
+    typedef Container = NativeContainer<T, Tag>;
+    void *control = weak.into_raw();
+    _Unsafe {
+        struct C2TCSliceRoot source = { control, c2tc_typed_cell_ops<Container>() };
+        PtrKind<T> kind = PtrKind<T>::take_weak_root(source, (enum PtrTag)Tag);
+        return kind;
+    }
+}
+
+_Safe PtrKind<T> PtrKind<T>::stack_single(ValueWeak<T> weak) {
+    return c2tc_take_native_weak<T, PtrStackSingle>(weak);
+}
+
+_Safe PtrKind<T> PtrKind<T>::stack_array(ValueWeak<FixedArray<T>> weak) {
+    return c2tc_take_native_weak<T, PtrStackArray>(weak);
+}
+
+_Safe PtrKind<T> PtrKind<T>::heap_array(ValueWeak<FixedArray<T>> weak) {
+    return c2tc_take_native_weak<T, PtrHeapArray>(weak);
+}
+
+// A storage snapshot is borrowed from a live Ptr; retain the appropriate
+// reference before the recovered Ptr can outlive that borrow.
+_Unsafe PtrKind<T> PtrKind<T>::clone_storage(const struct PtrStorage *state) {
+    if (state->root_ops != nullptr) {
+        struct C2TCSliceRoot source = { state->control, state->root_ops };
+        PtrSlot handle = PtrSlot::retain_weak_root(source,
+            (struct PtrSlotTag){ state->tag, state->shape });
+        PtrKind<T> result = { .stored = ErasedPtrKind::adopt(handle, state->source_size) };
+        return result;
+    }
+    PtrSlot handle = PtrSlot::retain_metadata(state->control,
+        (struct PtrSlotTag){ state->tag, state->shape }, state->field);
+    PtrKind<T> copy = { .stored = ErasedPtrKind::adopt(handle, state->source_size) };
+    return copy;
+}
+_Safe PtrKind<T> PtrKind<T>::clone(const This *_Borrow this) {
+    PtrKind<T> copy = { .stored = this->stored.clone() };
+    return copy;
+}
+
+// 调用者保证擦除句柄的具体类型与 T 一致。
+_Unsafe static void c2tc_stored_delete_at<T>(const ErasedPtrKind *_Borrow stored, size_t offset) {
+    switch (stored->tag()) {
+        case PtrValueView: {
+            const C2TCMetadataHeader *_Borrow metadata = stored->handle_ref()->metadata_ref();
+            c2tc_value_view_ops(metadata)->delete_at(metadata, offset);
+            return;
+        }
+        case PtrReinterpreted:
+            if (offset != 0) c2tc_fail("Cannot free a pointer with a nonzero allocation offset.");
+            stored->reinterpreted_view()->alloc.delete();
+            return;
+        case PtrNested:
+            c2tc_nested_delete_at(stored->handle_ref()->metadata_ref(), offset);
+            return;
+        case PtrHeapSingle:
+            c2tc_heap_single_delete_at(stored->typed_source_root(), offset);
+            return;
+        case PtrHeapArray:
+            c2tc_heap_delete_at<T, FixedArray<T>>(stored->typed_source_root(), offset);
+            return;
+        case PtrNull:
+            return;
+        default:
+            c2tc_fail("Cannot free a pointer that does not identify a heap allocation.");
+    }
+}
+
+_Safe void PtrKind<T>::delete_at(const This *_Borrow this, size_t offset) {
+    _Unsafe c2tc_stored_delete_at<T>(&_Const this->stored, offset);
+}
+
+// Access uses the actual allocation independently of the pointer projection.
+_Safe StrongPtr<T> PtrKind<T>::upgrade(const This *_Borrow this, size_t offset) {
+    enum PtrTag tag = this->stored.tag();
+    void *control = this->stored.identity();
+    _Unsafe {
+        switch (tag) {
+            case PtrValueView:
+                return StrongPtr<T>::value_view(this->stored.handle_ref()->metadata_ref(), offset);
+            case PtrReinterpreted:
+                return StrongPtr<T>::reinterpreted(this->stored.reinterpreted_view(), offset);
+            case PtrField:
+            case PtrNested: {
+                ErasedRc projection = ErasedRc::retain(control);
+                C2TCSliceStrong source = this->stored.lock_source_root();
+                return StrongPtr<T>::with_source(tag, source, projection,
+                    offset, this->stored.coordinate(), this->stored.shape());
+            }
+            case PtrStackSingle: case PtrHeapSingle:
+                if (offset != 0) c2tc_fail("The offset is out of bounds for this single object.");
+                break;
+            case PtrStackArray: case PtrHeapArray: case PtrStackVec:
+                break;
+            case PtrNull:
+                c2tc_fail("Cannot access an object through a null pointer.");
+            case PtrAddress:
+                c2tc_fail("The integer address does not identify a live object.");
+            default:
+                c2tc_fail("[C2TC-INTERNAL] Unknown pointer kind while acquiring access.");
+        }
+        C2TCSliceStrong source = this->stored.lock_source_root();
+        return StrongPtr<T>::with_source(c2tc_storage_tag(tag), source, ErasedRc::empty(),
+                                         offset, 0, FieldSingle);
+    }
+}
+
+// 数组/Vec 从活的 owner 读取。
+_Safe size_t PtrKind<T>::length(const This * _Borrow this) {
+    switch (this->stored.tag()) {
+        case PtrValueView: {
+            const C2TCMetadataHeader *_Borrow metadata = this->stored.handle_ref()->metadata_ref();
+            return c2tc_value_view_ops(metadata)->length(metadata);
+        }
+        case PtrReinterpreted: {
+            const ReinterpretedView *_Borrow view = this->stored.reinterpreted_view();
+            return view->alloc.byte_length() / view->elem_byte_size;
+        }
+        case PtrNested:
+            return c2tc_nested_length(this->stored.handle_ref()->metadata_ref(),
+                this->stored.coordinate(), this->stored.shape());
+        case PtrField:
+            if (this->stored.shape() == FieldSingle) return 1;
+            return c2tc_field_length(
+                c2tc_borrow_field_root<struct PtrSlotTag>(this->stored.handle_ref()),
+                this->stored.coordinate());
+        case PtrNull:
+            return 0;
+        case PtrStackSingle:
+        case PtrHeapSingle:
+            return 1;
+        case PtrStackArray:
+        case PtrHeapArray: {
+            C2TCSliceStrong owner = this->stored.lock_source_root();
+            const RefCell<FixedArray<T>> *_Borrow cell = c2tc_borrow_root_value<RefCell<FixedArray<T>>>(&_Const owner);
+            RefImmut<FixedArray<T>> guard = cell->borrow_immut();
+            return guard.deref()->length();
+        }
+        case PtrStackVec: {
+            C2TCSliceStrong owner = this->stored.lock_source_root();
+            const RefCell<Vec<T>> *_Borrow cell = c2tc_borrow_root_value<RefCell<Vec<T>>>(&_Const owner);
+            RefImmut<Vec<T>> guard = cell->borrow_immut();
+            return guard.deref()->length();
+        }
+        default:
+            c2tc_fail("This pointer does not describe an object or array with a length.");
+    }
+}
+
+_Safe struct C2TCPointerRange PtrKind<T>::view_range(const This *_Borrow this) {
+    if (this->is_null()) return (struct C2TCPointerRange){0};
+    if (this->is_reinterpreted()) return this->stored.reinterpreted_view()->alloc.view_range();
+    return (struct C2TCPointerRange){ this->origin(),
+        c2tc_checked_byte_len(this->length(), this->element_size()) };
+}
+// Field/Nested/视图沿已有来源查询，不能把字段大小当成整个分配大小。
+_Safe struct C2TCPointerRange PtrKind<T>::source_range(const This *_Borrow this) {
+    const ErasedPtrKind *_Borrow stored = &_Const this->stored;
+    switch (stored->tag()) {
+        case PtrNull: return (struct C2TCPointerRange){0};
+        case PtrValueView: {
+            const C2TCMetadataHeader *_Borrow metadata = stored->handle_ref()->metadata_ref();
+            return c2tc_value_view_ops(metadata)->source_range(metadata);
+        }
+        case PtrReinterpreted: return stored->reinterpreted_view()->alloc.source_range();
+        case PtrNested:
+            return c2tc_nested_source_range(stored->handle_ref()->metadata_ref(),
+                stored->coordinate(), stored->shape(), this->element_size());
+        case PtrStackSingle: case PtrHeapSingle:
+            { C2TCSliceStrong live = stored->lock_source_root(); }
+            break;
+        case PtrField:
+            if (stored->shape() != FieldVec)
+                return c2tc_field_source_range(c2tc_borrow_field_root<struct PtrSlotTag>(stored->handle_ref()));
+            break;
+        default: break;
+    }
+    return this->view_range();
+}
+
+// 普通分支的 offset 以元素为单位。
+_Safe size_t PtrKind<T>::elem_step(const This *_Borrow this) {
+    if (this->stored.tag() == PtrAddress) return this->element_size();
+    if (this->stored.tag() == PtrReinterpreted) return this->stored.reinterpreted_view()->elem_byte_size;
+    if (this->stored.tag() == PtrField && this->stored.shape() == FieldSingle)
+        return this->element_size();
+    return 1;
+}
+
+_Safe size_t PtrKind<T>::element_size(const This *_Borrow this) {
+    if (this->stored.tag() == PtrReinterpreted)
+        return this->stored.reinterpreted_view()->elem_byte_size;
+    return this->stored.source_size_or(sizeof(T));
+}
+_Safe void PtrKind<T>::set_source_size(This *_Borrow this, size_t size) {
+    if (size == 0) c2tc_fail("ub: zero pointer element size");
+    if ((this->stored.tag() == PtrReinterpreted || this->stored.tag() == PtrValueView) && size != this->element_size())
+        c2tc_fail("pointer source layout does not match view");
+    this->stored.source_size = size;
+}
+
+// 字段指针接管一份根元数据引用，原分配仍由弱句柄引用。
+_Safe PtrKind<T> PtrKind<T>::field_kind(ErasedRc root, size_t field, enum FieldShape shape) {
+    PtrKind<T> kind = { .stored = ErasedPtrKind::field_projection(root, PtrField, field, shape, sizeof(T)) };
+    return kind;
+}
+_Safe _Bool PtrKind<T>::is_field_single(const This *_Borrow this) {
+    return this->stored.tag() == PtrField && this->stored.shape() == FieldSingle;
+}
+_Safe ErasedRc PtrKind<T>::clone_field_root(const This *_Borrow this) {
+    if (this->stored.tag() != PtrField) c2tc_fail("[C2TC-INTERNAL] Expected field metadata for this pointer.");
+    _Unsafe {
+        ErasedRc root = ErasedRc::retain(this->stored.identity());
+        return root;
+    }
+}
+
+_Safe _Bool PtrKind<T>::is_reinterpreted(const This *_Borrow this) { return this->stored.tag() == PtrReinterpreted; }
+
+_Safe _Bool PtrKind<T>::is_single(const This *_Borrow this) {
+    return this->stored.tag() == PtrStackSingle || this->stored.tag() == PtrHeapSingle;
+}
+
+_Safe const ErasedPtrKind *_Borrow PtrKind<T>::access_storage(
+    const This *_Borrow this) {
+    return &_Const this->stored;
+}
+
+// 借用分派与读写
+
+// The erased call is synchronous. Its target and callback frame both carry
+// their actual borrows, including the caller's context and result slot.
+typedef AccessResult<R> = __conditional(is_same<R, void>(), _Bool, R);
+struct FieldAccess<T, R, C, _Bool Write> {
+    const C2TCFieldRoot *_Borrow _Nullable field_root;
+    size_t coordinate;
+    enum FieldShape shape;
+    size_t offset;
+    PtrAccessCallback<T, R, C, Write> callback;
+    C *_Borrow context;
+    Option<AccessResult<R>> *_Borrow _Nullable result;
+};
+
+_Unsafe void c2tc_apply_field_access<T, R, C, _Bool Write, _Bool Field>(
+    PtrAccessTarget<void, Write> *_Borrow target, void *_Borrow context) {
+    struct FieldAccess<T, R, C, Write> *_Borrow frame =
+        (struct FieldAccess<T, R, C, Write> *_Borrow)context;
+    PtrAccessTarget<T, Write> *_Borrow field = (PtrAccessTarget<T, Write> *_Borrow)target;
+    if constexpr (Field) {
+        const C2TCFieldRoot *_Borrow root = c2tc_require_field_root(frame->field_root);
+        if constexpr (Write)
+            field = c2tc_field_locate_mut_in_borrow<T>(root, target, frame->offset, frame->coordinate, frame->shape);
+        else field = c2tc_field_locate_in_borrow<T>(root, target, frame->offset, frame->coordinate, frame->shape);
+    }
+    if constexpr (is_same<R, void>()) frame->callback(field, frame->context);
+    else {
+        R value = frame->callback(field, frame->context);
+        Option<R> result = Option<R>::Some(value);
+        // The synchronous caller supplies a result slot for every non-void R.
+        safe_swap<Option<R>>(frame->result, &_Mut result);
+    }
+}
+
+_Unsafe static void c2tc_visit_field<T, R, C, _Bool Write>(const C2TCFieldRoot *_Borrow root,
+    struct FieldAccess<T, R, C, Write> *_Borrow frame);
+
+_Unsafe R c2tc_ptr_erased_access<T, R, C, _Bool Write, _Bool Field>(
+    const ErasedPtrKind *_Borrow stored, size_t offset,
+    PtrAccessCallback<T, R, C, Write> callback, C *_Borrow context) {
+    Option<AccessResult<R>> result = Option<AccessResult<R>>::None();
+    {
+        const C2TCFieldRoot *_Borrow _Nullable field_root = Field
+            ? c2tc_borrow_field_root<struct PtrSlotTag>(stored->handle_ref()) : nullptr;
+        struct FieldAccess<T, R, C, Write> frame = {
+            .field_root = field_root, .coordinate = Field ? stored->coordinate() : 0,
+            .shape = stored->shape(), .offset = offset, .callback = callback, .context = context,
+            .result = is_same<R, void>() ? nullptr : &_Mut result
+        };
+        if constexpr (Field) {
+            const C2TCFieldRoot *_Borrow root = c2tc_require_field_root(field_root);
+            c2tc_visit_field<T, R, C, Write>(root, &_Mut frame);
+        } else {
+            const C2TCMetadataHeader *_Borrow metadata = stored->handle_ref()->metadata_ref();
+            const struct C2TCValueViewOps *_Borrow ops = c2tc_value_view_ops(metadata);
+            if constexpr (Write)
+                ops->edit(metadata, offset, c2tc_apply_field_access<T, R, C, true, false>, (void *_Borrow)&_Mut frame);
+            else
+                ops->read(metadata, offset, c2tc_apply_field_access<T, R, C, false, false>, (void *_Borrow)&_Mut frame);
+        }
+    }
+    if constexpr (!is_same<R, void>()) {
+        R value = option_unwrap<R>(result);
+        return value;
+    }
+}
+
+// 保留每个分支内的原生 guard 和析构顺序，避免 O0 下转交 guard 的额外开销。
+#define C2TC_PTR_ACCESS_WITH_GUARD(Container, borrow, target) { \
+    C2TCSliceStrong owner = stored->lock_source_root(); \
+    const RefCell<Container> *_Borrow cell = c2tc_borrow_root_value<RefCell<Container>>(&_Const owner); \
+    __conditional(Write, RefMut<Container>, RefImmut<Container>) guard = cell->borrow(); \
+    if constexpr (is_same<R, void>()) { callback(target, context); return; } \
+    else { R result = callback(target, context); return result; } \
+}
+
+// 编译时选定读或写借用。
+_Safe R c2tc_kind_access_at<T, R, C, _Bool Write>(const PtrKind<T> *_Borrow kind, size_t offset,
+    PtrAccessCallback<T, R, C, Write> callback, C *_Borrow context) {
+    const ErasedPtrKind *_Borrow stored = kind->access_storage();
+    switch (stored->tag()) {
+        case PtrStackSingle: case PtrHeapSingle:
+            if (offset != 0) c2tc_fail("The offset is out of bounds for this single object.");
+            if constexpr (Write) C2TC_PTR_ACCESS_WITH_GUARD(T, borrow_mut, guard.deref())
+            else C2TC_PTR_ACCESS_WITH_GUARD(T, borrow_immut, guard.deref())
+        case PtrStackArray: case PtrHeapArray:
+            if constexpr (Write) C2TC_PTR_ACCESS_WITH_GUARD(FixedArray<T>, borrow_mut, guard.deref()->get_mut(offset))
+            else C2TC_PTR_ACCESS_WITH_GUARD(FixedArray<T>, borrow_immut, guard.deref()->get(offset))
+        case PtrStackVec:
+            if constexpr (Write) C2TC_PTR_ACCESS_WITH_GUARD(Vec<T>, borrow_mut, guard.deref()->get_mut(offset))
+            else C2TC_PTR_ACCESS_WITH_GUARD(Vec<T>, borrow_immut, guard.deref()->get(offset))
+        case PtrReinterpreted:
+            _Unsafe return c2tc_reinterpreted_access<T, R, C, Write>(
+                stored->reinterpreted_view(), offset, callback, context);
+        case PtrValueView:
+            _Unsafe return c2tc_ptr_erased_access<T, R, C, Write, false>(stored, offset, callback, context);
+        case PtrField:
+            _Unsafe return c2tc_ptr_erased_access<T, R, C, Write, true>(stored, offset, callback, context);
+        case PtrNested: {
+            StrongPtr<T> root = kind->upgrade(offset);
+            if constexpr (Write) {
+                BorrowMut<T> guard = root.borrow_mut();
+                if constexpr (is_same<R, void>()) { callback(guard.deref(), context); return; }
+                else { R result = callback(guard.deref(), context); return result; }
+            } else {
+                BorrowRef<T> guard = root.borrow();
+                if constexpr (is_same<R, void>()) { callback(guard.deref(), context); return; }
+                else { R result = callback(guard.deref(), context); return result; }
+            }
+        }
+        case PtrNull: c2tc_fail("Cannot access an object through a null pointer.");
+        case PtrAddress: c2tc_fail("The integer address does not identify a live object.");
+        default: c2tc_fail("[C2TC-INTERNAL] Unknown pointer kind during object access.");
+    }
+}
+
+#undef C2TC_PTR_ACCESS_WITH_GUARD
+
+_Safe T PtrKind<T>::read(const This *_Borrow this, size_t offset) {
+    T value = c2tc_kind_access_at<T, T, const int, false>(this, offset, c2tc_read_clone<T>, &_Const c2tc_read_context);
+    return value;
+}
+_Safe void PtrKind<T>::write(const This *_Borrow this, size_t offset, T value) {
+    c2tc_kind_access_at<T, void, T, true>(this, offset, c2tc_store<T>, &_Mut value);
+}
+
+// Ptr 的接口与实现
+
+// offset 是游标，kind 保存视图来源和投影信息。
+_Owned struct Ptr<T> {
+_Private:
+    size_t offset;
+    PtrKind<T> kind;
+
+_Public:
+    // 构造与克隆
+    _Safe Ptr<T> null(void);
+    _Safe Ptr<T> from_stack_single(const Value<T> * _Borrow owner);
+    _Safe Ptr<T> from_stack_array(const Value<FixedArray<T>> * _Borrow owner);
+    _Safe Ptr<T> from_optional_stack_single( const Option<Value<T>> * _Borrow owner);
+    _Safe Ptr<T> alloc(T value);
+    _Safe Ptr<T> alloc_array(FixedArray<T> array);
+    _Safe Ptr<T> from_kind(PtrKind<T> kind);
+    _Safe Ptr<T> from_kind_at(PtrKind<T> kind, size_t offset);
+    _Safe Ptr<T> clone(const This * _Borrow this);
+    _Safe Ptr<T> clone_at_start(const This *_Borrow this);
+    _Safe Ptr<T> default_ptr(void);
+    // Keeps a numeric value without granting access to any object.
+    _Safe Ptr<T> address_only(size_t value);
+
+    // 状态、坐标与位移
+    _Safe _Bool is_address(const This *_Borrow this) {
+        return this->access_storage()->tag() == PtrAddress;
+    }
+    _Safe _Bool eq(const This * _Borrow this, const Ptr<T> * _Borrow other);
+    _Safe enum PtrOrdering partial_cmp(const This * _Borrow this, const Ptr<T> * _Borrow other);
+    _Safe _Bool is_null(const This * _Borrow this);
+    _Safe size_t length(const This *_Borrow this);
+    _Safe Ptr<T> offset_by(const This * _Borrow this, ptrdiff_t delta);
+    _Safe void advance(This * _Borrow this, ptrdiff_t delta);
+    _Safe ptrdiff_t difference(const This * _Borrow this, const Ptr<T> * _Borrow other);
+    _Safe Ptr<T> postfix_inc(This * _Borrow this);
+    _Safe Ptr<T> postfix_dec(This * _Borrow this);
+    _Safe Ptr<T> prefix_inc(This * _Borrow this);
+    _Safe Ptr<T> prefix_dec(This * _Borrow this);
+    _Safe size_t get_offset(const This * _Borrow this);
+    _Safe size_t byte_offset(const This *_Borrow this);
+    _Safe size_t elem_step(const This *_Borrow this);
+    _Safe struct C2TCPointerPosition position(const This *_Borrow this);
+    _Safe struct C2TCPointerRange view_range(const This *_Borrow this);
+    _Safe struct C2TCPointerRange source_range(const This *_Borrow this);
+    _Safe size_t address(const This *_Borrow this);
+    _Safe void set_source_size(This *_Borrow this, size_t size);
+    _Safe size_t element_size(const This *_Borrow this);
+    _Safe _Bool is_reinterpreted(const This *_Borrow this);
+    _Safe _Bool is_alive(const This *_Borrow this);
+    _Safe _Bool is_single(const This *_Borrow this);
+
+    // 升级、释放与读写
+    _Safe StrongPtr<T> upgrade(const This * _Borrow this);
+    _Safe StrongPtr<T> upgrade_at(const This *_Borrow this, ptrdiff_t index);
+    _Safe StrongPtr<T> upgrade_at_offset(const This *_Borrow this, size_t offset);
+    _Safe void delete(const This * _Borrow this);
+    _Safe T read(const This * _Borrow this);
+    _Safe T read_at(const This *_Borrow this, ptrdiff_t index);
+    _Safe void write_at(const This *_Borrow this, ptrdiff_t index, T value);
+    _Safe T read_postfix(This *_Borrow this, _Bool increment);
+    _Safe void write(const This * _Borrow this, T value);
+
+    // 字节、字符串与擦除转换
+    _Safe OriginalAlloc original_alloc(const This *_Borrow this,
+        const C2TCByteReprOps *_Borrow _Nullable repr, size_t *_Borrow byte_offset);
+    _Safe void memcpy(const This *_Borrow this, const Ptr<T> *_Borrow src, size_t length);
+    _Safe void memset(const This *_Borrow this, T value, size_t length);
+    _Safe int memcmp(const This *_Borrow this, const Ptr<T> *_Borrow other, size_t length);
+    _Safe size_t c_str_length(const This *_Borrow this);
+    _Safe size_t c_str_len(const This *_Borrow this) { return this->c_str_length(); }
+    _Safe Vec<T> to_c_bytes(const This *_Borrow this);
+    _Safe void write_c_bytes(const This *_Borrow this, Slice<unsigned char> bytes);
+    _Safe Ptr<T> alloc_c_str(Slice<unsigned char> bytes);
+    _Safe Vec<unsigned char> to_c_u8_bytes(const This *_Borrow this);
+    _Safe AnyPtr to_any(const This * _Borrow this);
+    _Safe AnyPtr to_any_with_repr(
+        const This *_Borrow this, const C2TCByteRepr<T> *_Borrow repr);
+    _Safe size_t to_int(const This *_Borrow this);
+    _Safe Ptr<T> from_int(size_t value);
+
+    // 来源与投影
+    _Safe const PtrKind<T> *_Borrow kind_ref(const This *_Borrow this) { return &_Const this->kind; }
+    _Safe size_t access_offset_at(const This *_Borrow this, ptrdiff_t index) {
+        return this->offset + (size_t)index * this->elem_step();
+    }
+    _Safe const ErasedPtrKind *_Borrow access_storage(const This *_Borrow this);
+    _Safe size_t access_offset(const This *_Borrow this);
+    _Safe struct PtrStorage storage(const This *_Borrow this);
+    _Safe _Bool recover_parent(const This *_Borrow this,
+        const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result);
+    _Safe _Bool is_field_single(const This *_Borrow this);
+    _Safe size_t field_byte_offset(const This *_Borrow this);
+    _Safe struct C2TCSliceRoot source_root(const This *_Borrow this);
+    _Safe ErasedRc field_source(const This *_Borrow this,
+        struct C2TCRecordLayout record, size_t field_offset, size_t *_Borrow coordinate);
+    _Safe _Bool needs_nested_field(const This *_Borrow this);
+    _Safe StrongPtr<T> place_root(const This *_Borrow this);
+    _Safe BorrowRef<T> borrow(const This *_Borrow this, const StrongPtr<T> *_Borrow root);
+    _Safe BorrowMut<T> borrow_mut(const This *_Borrow this, const StrongPtr<T> *_Borrow root);
+    _Safe ErasedRc clone_field_root(const This *_Borrow this);
+    _Safe _Bool uses_cached_view(const This *_Borrow this) {
+        return c2tc_is_cached_view(this->access_storage()->tag());
+    }
+    _Safe C2TCSliceStrong lock_source_root(const This *_Borrow this) {
+        return this->access_storage()->lock_source_root();
+    }
+    _Safe ErasedPtr erase(const This *_Borrow this) {
+        ErasedPtr state = { .offset = this->offset, .kind = this->kind.erase() };
+        return state;
+    }
+
+    ~Ptr(Ptr<T> this) {
+        // The concrete kind may come from another translation unit.
+        _Safe { this.kind.reset(); }
+    }
+};
+
+// 构造与克隆
+
+_Safe Ptr<T> Ptr<T>::null(void) {
+    Ptr<T> ptr = { .offset = 0, .kind = PtrKind<T>::null() };
+    return ptr;
+}
+
+_Safe Ptr<T> Ptr<T>::from_stack_single(const Value<T> * _Borrow owner) {
+    ValueWeak<T> weak = ValueWeak<T>::new(owner);
+    return Ptr<T>::from_kind(PtrKind<T>::stack_single(weak));
+}
+
+_Safe Ptr<T> Ptr<T>::from_stack_array(const Value<FixedArray<T>> * _Borrow owner) {
+    ValueWeak<FixedArray<T>> weak = ValueWeak<FixedArray<T>>::new(owner);
+    return Ptr<T>::from_kind(PtrKind<T>::stack_array(weak));
+}
+
+// A free-function spelling also works in the target parser's cast context.
+_Safe Ptr<T> c2tc_ptr_from_stack_array<T>(
+    const Value<FixedArray<T>> *_Borrow owner) {
+    return Ptr<T>::from_stack_array(owner);
+}
+
+// TrustC 适配：按值暂存数组 Rc，不复制数组内容。
+_Safe Ptr<T> c2tc_ptr_from_stack_array_owned<T>(Value<FixedArray<T>> owner) {
+    Ptr<T> pointer = Ptr<T>::from_stack_array(&_Const owner);
+    return pointer;
+}
+
+_Safe Ptr<T> Ptr<T>::from_optional_stack_single(
+    const Option<Value<T>> * _Borrow owner) {
+    if (owner->is_none()) return Ptr<T>::null();
+    return Ptr<T>::from_stack_single(c2tc_option_ref<Value<T>>(owner));
+}
+
+_Safe Ptr<T> Ptr<T>::alloc(T value) {
+    Value<T> owner = c2tc_value_new<T>(value);
+    ValueWeak<T> weak = ValueWeak<T>::new(&_Const owner);
+    owner.into_raw();
+    return Ptr<T>::from_kind(c2tc_take_native_weak<T, PtrHeapSingle>(weak));
+}
+
+_Safe Ptr<T> Ptr<T>::alloc_array(FixedArray<T> array) {
+    Value<FixedArray<T>> owner = c2tc_value_new<FixedArray<T>>(array);
+    ValueWeak<FixedArray<T>> weak = ValueWeak<FixedArray<T>>::new(&_Const owner);
+    owner.into_raw();
+    return Ptr<T>::from_kind(PtrKind<T>::heap_array(weak));
+}
+
+// TrustC 适配：对应各处 Ptr 构造式，无同名原函数。
+_Safe Ptr<T> Ptr<T>::from_kind(PtrKind<T> kind) {
+    Ptr<T> ptr = { .offset = 0, .kind = kind };
+    return ptr;
+}
+
+// TrustC 适配：同时交接 kind 与 offset。
+_Safe Ptr<T> Ptr<T>::from_kind_at(PtrKind<T> kind, size_t offset) {
+    Ptr<T> ptr = { .offset = offset, .kind = kind };
+    return ptr;
+}
+
+_Safe Ptr<T> Ptr<T>::clone(const This * _Borrow this) {
+    Ptr<T> ptr = { .offset = this->offset, .kind = this->kind.clone() };
+    return ptr;
+}
+
+// 库内重排视图坐标，仍克隆原弱句柄，不解引用或延长分配寿命。
+_Safe Ptr<T> Ptr<T>::clone_at_start(const This *_Borrow this) {
+    return Ptr<T>::from_kind(this->kind.clone());
+}
+
+_Safe Ptr<T> Ptr<T>::default_ptr(void) {
+    return Ptr<T>::null();
+}
+_Safe Ptr<T> Ptr<T>::address_only(size_t value) {
+    if (value == 0) return Ptr<T>::null();
+    Ptr<T> pointer = { .offset = value, .kind = PtrKind<T>::address_only() };
+    return pointer;
+}
+
+// 状态、坐标与边界
+
+_Safe _Bool Ptr<T>::eq(const This * _Borrow this, const Ptr<T> * _Borrow other) {
+    return c2tc_position_equal(this->position(), other->position());
+}
+
+_Safe enum PtrOrdering Ptr<T>::partial_cmp(const This * _Borrow this,
+                                            const Ptr<T> * _Borrow other) {
+    return c2tc_position_order(this->position(), other->position());
+}
+
+_Safe _Bool Ptr<T>::is_null(const This * _Borrow this) {
+    return this->kind.is_null() || (this->is_address() && this->offset == 0);
+}
+
+_Safe size_t Ptr<T>::length(const This *_Borrow this) {
+    return this->kind.length();
+}
+
+// 普通分支的地址偏移和步长。
+_Safe size_t Ptr<T>::byte_offset(const This *_Borrow this) {
+    return this->access_storage()->byte_offset_at(this->offset);
+}
+_Safe size_t Ptr<T>::elem_step(const This *_Borrow this) { return this->kind.elem_step(); }
+_Safe struct C2TCPointerPosition Ptr<T>::position(const This *_Borrow this) {
+    return this->kind.position_at(this->offset);
+}
+_Safe struct C2TCPointerRange Ptr<T>::view_range(const This *_Borrow this) {
+    if (this->is_address() && this->offset == 0) return (struct C2TCPointerRange){0};
+    return this->kind.view_range();
+}
+_Safe struct C2TCPointerRange Ptr<T>::source_range(const This *_Borrow this) {
+    if (this->is_address() && this->offset == 0) return (struct C2TCPointerRange){0};
+    return this->kind.source_range();
+}
+// address 供打印和数值转换；指针身份由 position 决定。
+_Safe size_t Ptr<T>::address(const This *_Borrow this) {
+    return c2tc_position_address(this->position());
+}
+
+// 只描述源布局；访问仍由原分配、范围和 RefCell 借用检查完成。
+_Safe void Ptr<T>::set_source_size(This *_Borrow this, size_t size) {
+    this->kind.set_source_size(size);
+}
+_Safe Ptr<T> c2tc_ptr_with_source_size<T>(Ptr<T> pointer, size_t size) {
+    pointer.set_source_size(size);
+    return pointer;
+}
+_Safe size_t Ptr<T>::element_size(const This *_Borrow this) {
+    return this->kind.element_size();
+}
+
+_Safe _Bool Ptr<T>::is_reinterpreted(const This *_Borrow this) { return this->kind.is_reinterpreted(); }
+
+_Safe _Bool Ptr<T>::is_single(const This *_Borrow this) { return this->kind.is_single(); }
+
+_Safe struct C2TCSliceRoot Ptr<T>::source_root(const This *_Borrow this) {
+    return this->kind.source_root();
+}
+_Safe _Bool Ptr<T>::is_alive(const This *_Borrow this) {
+    return this->access_storage()->is_alive();
+}
+
+// TrustC 适配：临时指针按值交接，对应 Ptr::is_null。
+_Safe _Bool c2tc_ptr_is_null_owned<P>(P pointer) {
+    if constexpr (is_same<P, __typeof__(nullptr)>()) {
+        return 1;
+    } else {
+        _Bool result = pointer.is_null();
+        return result;
+    }
+}
+
+// 比较后析构两个临时句柄。
+_Safe _Bool c2tc_ptr_eq_owned<P>(P left, P right) {
+    // AnyPtr 的空值可能来自不同 T, 但 C 的空指针比较仍应相等.
+    // 统一处理空指针，再比较非空句柄。
+    _Bool left_null = left.is_null();
+    _Bool right_null = right.is_null();
+    if (left_null || right_null) return left_null && right_null;
+    _Bool result = left.eq(&_Const right);
+    return result;
+}
+
+_Safe int c2tc_ptr_partial_cmp_owned<P>(P left, P right) {
+    int result = (int)left.partial_cmp(&_Const right);
+    return result;
+}
+
+// 位移与指针槽更新
+
+_Safe Ptr<T> Ptr<T>::offset_by(const This * _Borrow this, ptrdiff_t delta) {
+    size_t new_offset = this->offset + (size_t)delta * this->elem_step();
+    Ptr<T> ptr = { .offset = new_offset, .kind = this->kind.clone() };
+    return ptr;
+}
+
+// 先检查源整数能否表示为 ptrdiff_t，再取负；实参只求值一次。
+_Safe ptrdiff_t c2tc_checked_offset<T, _Bool Negate>(T value) {
+    if constexpr (sizeof(T) >= sizeof(ptrdiff_t)) {
+        if (value > (T)PTRDIFF_MAX ||
+            ((T)-1 < (T)0 && value < (T)PTRDIFF_MIN))
+            c2tc_fail("The pointer offset does not fit in ptrdiff_t.");
+    }
+    ptrdiff_t result = (ptrdiff_t)value;
+    if constexpr (Negate) {
+        if (result == PTRDIFF_MIN) c2tc_fail("The negated pointer offset does not fit in ptrdiff_t.");
+        return -result;
+    }
+    return result;
+}
+
+// TrustC 适配：临时 Ptr 按值交接，不遗漏析构。
+_Safe Ptr<T> c2tc_ptr_offset_by_owned<T>(Ptr<T> pointer, ptrdiff_t delta) {
+    Ptr<T> result = pointer.offset_by(delta);
+    return result;
+}
+
+// 普通分支使用元素偏移。
+_Safe void Ptr<T>::advance(This * _Borrow this, ptrdiff_t delta) {
+    this->offset = this->offset + (size_t)delta * this->elem_step();
+}
+
+_Safe ptrdiff_t Ptr<T>::difference(const This * _Borrow this,
+                                   const Ptr<T> * _Borrow other) {
+    if (c2tc_position_equal(this->kind.origin(), other->kind.origin()))
+        return (ptrdiff_t)(this->get_offset() - other->get_offset());
+    // A byte view of an inline field can share the containing object's byte
+    // range even when the two views use different pointer kinds.
+    if constexpr (C2TC_IS_CCHAR(T)) {
+        struct C2TCPointerPosition left = this->position(), right = other->position();
+        if (left.root != 0 && left.root == right.root && left.region == right.region) {
+            struct C2TCPointerRange a = this->source_range(), b = other->source_range();
+            if (c2tc_position_equal(a.begin, b.begin) && a.length == b.length &&
+                left.root == a.begin.root && left.region == a.begin.region &&
+                left.offset >= a.begin.offset && left.offset - a.begin.offset <= a.length &&
+                right.offset >= a.begin.offset && right.offset - a.begin.offset <= a.length) {
+                size_t magnitude = left.offset >= right.offset
+                    ? left.offset - right.offset : right.offset - left.offset;
+                size_t limit = (size_t)PTRDIFF_MAX + (size_t)(left.offset < right.offset);
+                if (magnitude <= limit) return (ptrdiff_t)(left.offset - right.offset);
+            }
+        }
+    }
+    c2tc_fail("The pointers do not have a common range with a representable difference.");
+}
+
+// TrustC 适配：对应按值 Sub，借用比较后析构临时句柄。
+_Safe ptrdiff_t c2tc_ptr_difference_owned<T>(Ptr<T> left, Ptr<T> right) {
+    ptrdiff_t result = left.difference(&_Const right);
+    return result;
+}
+
+_Safe Ptr<T> Ptr<T>::postfix_inc(This * _Borrow this) {
+    Ptr<T> previous = this->clone();
+    this->advance(1);
+    return previous;
+}
+
+_Safe Ptr<T> Ptr<T>::postfix_dec(This * _Borrow this) {
+    Ptr<T> previous = this->clone();
+    this->advance(-1);
+    return previous;
+}
+
+_Safe Ptr<T> Ptr<T>::prefix_inc(This * _Borrow this) {
+    this->advance(1);
+    return this->clone();
+}
+
+_Safe Ptr<T> Ptr<T>::prefix_dec(This * _Borrow this) {
+    this->advance(-1);
+    return this->clone();
+}
+
+// 指针槽更新直接返回结果；先结束槽的借用，再交给外层访问目标对象。
+// _owned 入口接管全局 getter 返回的临时 Value，局部槽使用借用入口。
+#define C2TC_VALUE_POINTER_UPDATE(name) \
+    _Safe Ptr<T> c2tc_value_##name<T>( \
+            const Value<Ptr<T>> *_Borrow owner) { \
+        RefMut<Ptr<T>> guard = owner->deref()->borrow_mut(); \
+        Ptr<T> result = guard.deref()->name(); \
+        c2tc_discard<RefMut<Ptr<T>>>(guard); \
+        return result; \
+    } \
+    _Safe Ptr<T> c2tc_value_##name##_owned<T>( \
+            Value<Ptr<T>> owner) { \
+        Ptr<T> result = c2tc_value_##name<T>(&_Const owner); \
+        return result; \
+    }
+C2TC_VALUE_POINTER_UPDATE(postfix_inc)
+C2TC_VALUE_POINTER_UPDATE(postfix_dec)
+C2TC_VALUE_POINTER_UPDATE(prefix_inc)
+C2TC_VALUE_POINTER_UPDATE(prefix_dec)
+#undef C2TC_VALUE_POINTER_UPDATE
+
+// 未使用更新结果时只推进指针槽，不创建返回用的 Ptr 副本。
+_Safe void c2tc_value_ptr_advance<T>(
+        const Value<Ptr<T>> *_Borrow owner, ptrdiff_t delta) {
+    RefMut<Ptr<T>> guard = owner->deref()->borrow_mut();
+    guard.deref()->advance(delta);
+    c2tc_discard<RefMut<Ptr<T>>>(guard);
+}
+_Safe void c2tc_value_ptr_advance_owned<T>(
+        Value<Ptr<T>> owner, ptrdiff_t delta) {
+    c2tc_value_ptr_advance<T>(&_Const owner, delta);
+}
+
+_Safe size_t Ptr<T>::get_offset(const This * _Borrow this) {
+    return this->offset / this->elem_step();
+}
+
+// 升级、释放与来源投影
+
+_Safe StrongPtr<T> Ptr<T>::upgrade(const This * _Borrow this) {
+    return this->kind.upgrade(this->offset);
+}
+
+// 对应 with_at 的外部强根：索引只求值一次，访问时才建立原生借用。
+_Safe StrongPtr<T> Ptr<T>::upgrade_at(const This *_Borrow this, ptrdiff_t index) {
+    StrongPtr<T> root = this->kind.upgrade(this->access_offset_at(index));
+    return root;
+}
+
+_Safe StrongPtr<T> Ptr<T>::upgrade_at_offset(
+    const This *_Borrow this, size_t offset) {
+    return this->kind.upgrade(offset);
+}
+
+_Safe void Ptr<T>::delete(const This * _Borrow this) {
+    this->kind.delete_at(this->offset);
+}
+
+_Safe const ErasedPtrKind *_Borrow Ptr<T>::access_storage(
+    const This *_Borrow this) {
+    return this->kind.access_storage();
+}
+
+_Safe size_t Ptr<T>::access_offset(const This *_Borrow this) {
+    return this->offset;
+}
+
+_Safe struct PtrStorage Ptr<T>::storage(const This *_Borrow this) {
+    return this->access_storage()->storage(this->offset);
+}
+
+_Safe _Bool Ptr<T>::recover_parent(const This *_Borrow this,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    return this->access_storage()->recover_parent(request, result);
+}
+
+// TrustC 适配：字段容器退化保留原 Root 和源字段偏移，不按目标对象地址加偏移。
+_Safe _Bool Ptr<T>::is_field_single(const This *_Borrow this) { return this->kind.is_field_single(); }
+_Safe ErasedRc Ptr<T>::clone_field_root(const This *_Borrow this) {
+    return this->kind.clone_field_root();
+}
+_Safe size_t Ptr<T>::field_byte_offset(const This *_Borrow this) {
+    struct PtrStorage state = this->storage();
+    return state.offset + (this->is_field_single() ? state.field : 0);
+}
+
+// 读写与回调借用
+
+// 索引入口接收元素增量，进入分派前统一换算成 kind 的游标。
+_Safe R c2tc_ptr_with<T, R, C>(
+    const Ptr<T> *_Borrow ptr, PtrAccessCallback<T, R, C, false> callback, C *_Borrow context) {
+    return c2tc_kind_access_at<T, R, C, false>(ptr->kind_ref(), ptr->access_offset(), callback, context);
+}
+_Safe R c2tc_ptr_with_at<T, R, C>(
+    const Ptr<T> *_Borrow ptr, ptrdiff_t index, PtrAccessCallback<T, R, C, false> callback, C *_Borrow context) {
+    return c2tc_kind_access_at<T, R, C, false>(ptr->kind_ref(), ptr->access_offset_at(index), callback, context);
+}
+_Safe R c2tc_ptr_with_mut<T, R, C>(
+    const Ptr<T> *_Borrow ptr, PtrAccessCallback<T, R, C, true> callback, C *_Borrow context) {
+    return c2tc_kind_access_at<T, R, C, true>(ptr->kind_ref(), ptr->access_offset(), callback, context);
+}
+_Safe R c2tc_ptr_with_mut_at<T, R, C>(
+    const Ptr<T> *_Borrow ptr, ptrdiff_t index, PtrAccessCallback<T, R, C, true> callback, C *_Borrow context) {
+    return c2tc_kind_access_at<T, R, C, true>(ptr->kind_ref(), ptr->access_offset_at(index), callback, context);
+}
+
+// 复用 with 的同一升级、借用与解码路径。
+_Safe T Ptr<T>::read(const This * _Borrow this) {
+    T value = this->kind.read(this->offset);
+    return value;
+}
+
+_Safe T Ptr<T>::read_at(const This *_Borrow this, ptrdiff_t index) {
+    T value = this->kind.read(this->access_offset_at(index));
+    return value;
+}
+
+// 保留拥有型旧值的析构。
+_Safe void Ptr<T>::write_at(const This *_Borrow this, ptrdiff_t index, T value) {
+    this->kind.write(this->access_offset_at(index), value);
+}
+
+// TrustC 适配：推进只改变偏移，旧位置沿用同一份受检访问。
+_Safe T Ptr<T>::read_postfix(This *_Borrow this, _Bool increment) {
+    size_t previous = this->offset;
+    this->advance(increment ? 1 : -1);
+    return this->kind.read(previous);
+}
+
+_Safe void Ptr<T>::write(const This * _Borrow this, T value) {
+    this->kind.write(this->offset, value);
+}
+
+// TrustC 适配：按值消费临时 Ptr，读取后正常析构。
+_Safe T c2tc_ptr_read_owned<T>(Ptr<T> pointer) {
+    T value = pointer.read();
+    return value;
+}
+
+// 消费临时句柄并直接索引，不为单次读取复制一个偏移后的 Ptr。
+_Safe T c2tc_ptr_read_at_owned<T>(Ptr<T> pointer, ptrdiff_t index) {
+    T value = pointer.read_at(index);
+    return value;
+}
+
+_Safe T c2tc_value_ptr_read<T>(const Value<Ptr<T>> *_Borrow owner) {
+    RefImmut<Ptr<T>> guard = owner->deref()->borrow_immut();
+    return guard.deref()->read();
+}
+_Safe T c2tc_value_ptr_read_owned<T>(Value<Ptr<T>> owner) {
+    T value = c2tc_value_ptr_read<T>(&_Const owner);
+    return value;
+}
+
+// 索引在进入函数前求值；读取期间只共享借用指针槽，不复制其中的 Ptr。
+_Safe T c2tc_value_ptr_read_at<T>(
+        const Value<Ptr<T>> *_Borrow owner, ptrdiff_t index) {
+    RefImmut<Ptr<T>> guard = owner->deref()->borrow_immut();
+    T value = guard.deref()->read_at(index);
+    c2tc_discard<RefImmut<Ptr<T>>>(guard);
+    return value;
+}
+_Safe T c2tc_value_ptr_read_at_owned<T>(Value<Ptr<T>> owner, ptrdiff_t index) {
+    T value = c2tc_value_ptr_read_at<T>(&_Const owner, index);
+    return value;
+}
+
+// TrustC 适配 q.read().read()：普通槽和单对象 Copy 读取可在同一共享借用内完成。
+// 动态投影或重解释仍先交出内层 Ptr，再结束槽借用，保留回调的求值顺序。
+_Safe T c2tc_ptr_indirect_read<T>(const Ptr<Ptr<T>> *_Borrow slot, ptrdiff_t index) {
+    _Static_assert(!is_move_semantic<T>(), "indirect read requires a Copy value");
+    struct PtrStorage state = slot->storage();
+    if (state.tag == PtrStackSingle) {
+        // 普通槽的偏移按元素计，升级前与 read_at 共用同一偏移约束。
+        if (state.offset + (size_t)index != 0) c2tc_fail("The offset is out of bounds for this single object.");
+        C2TCSliceStrong owner = slot->access_storage()->lock_source_root();
+        const RefCell<Ptr<T>> *_Borrow cell = c2tc_borrow_root_value<RefCell<Ptr<T>>>(&_Const owner);
+        RefImmut<Ptr<T>> guard = cell->borrow_immut();
+        const Ptr<T> *_Borrow inner = guard.deref();
+        if (inner->is_single()) return inner->read();
+        Ptr<T> copy = inner->clone();
+        c2tc_discard<RefImmut<Ptr<T>>>(guard);
+        c2tc_discard<C2TCSliceStrong>(owner);
+        return copy.read();
+    }
+    return c2tc_ptr_read_owned<T>(slot->read_at(index));
+}
+
+// 字节重解释与容器退化
+
+// 原分配与相对字节偏移取自同一次快照。
+_Safe OriginalAlloc PtrKind<T>::original_alloc_at(const This *_Borrow this, size_t offset,
+    const C2TCByteReprOps *_Borrow _Nullable repr, size_t *_Borrow byte_offset) {
+    struct PtrStorage source = this->stored.storage(offset);
+    size_t width = repr == nullptr ? 0 : c2tc_erased_byte_repr_size<T>(repr);
+    size_t relative = 0;
+    if (source.tag == PtrReinterpreted) {
+        OriginalAlloc alloc = this->stored.reinterpreted_view()->alloc.clone();
+        *byte_offset = source.offset;
+        return alloc;
+    }
+    if (source.tag != PtrField || source.shape != FieldSingle) {
+        if (repr == nullptr) width = c2tc_byte_repr_size<T>(nullptr);
+        relative = source.offset * width;
+    }
+    // FieldSingle 已在构造分配描述时把游标纳入视图起点。
+    _Unsafe OriginalAlloc alloc = c2tc_original_alloc_from_storage<T>(source, repr);
+    *byte_offset = relative;
+    return alloc;
+}
+_Safe OriginalAlloc Ptr<T>::original_alloc(const This *_Borrow this,
+    const C2TCByteReprOps *_Borrow _Nullable repr, size_t *_Borrow byte_offset) {
+    OriginalAlloc alloc = this->kind.original_alloc_at(this->offset, repr, byte_offset);
+    return alloc;
+}
+
+// 立即访问和可逃逸指针共用表示计算。
+_Safe ReinterpretedView c2tc_make_reinterpreted_view<U>(OriginalAlloc alloc,
+    const C2TCByteReprOps *_Borrow _Nullable target_repr) {
+    size_t width = c2tc_erased_byte_repr_size<U>(target_repr);
+    ReinterpretedView view = { .header = C2TCMetadataHeader::empty(), .alloc = alloc, .elem_byte_size = width,
+        .target_repr = target_repr == nullptr ? C2TCByteReprOps::empty() : target_repr->clone() };
+    return view;
+}
+// Move the owned allocation into the view within one scope.
+_Safe static Ptr<U> c2tc_reinterpret_bytes_at<T, U>(const Ptr<T> *_Borrow source, size_t displacement,
+    const C2TCByteReprOps *_Borrow _Nullable source_repr,
+    const C2TCByteReprOps *_Borrow _Nullable target_repr) {
+    size_t offset = 0;
+    _Unsafe {
+        OriginalAlloc alloc = source->original_alloc(source_repr, &_Mut offset);
+        ReinterpretedView view = c2tc_make_reinterpreted_view<U>(alloc, target_repr);
+        ErasedRc owner = c2tc_new_metadata<ReinterpretedView>(view);
+        PtrKind<U> kind = PtrKind<U>::from_stored(ErasedPtrKind::projection(owner, PtrReinterpreted, 0));
+        Ptr<U> result = Ptr<U>::from_kind_at(kind, offset + displacement);
+        return result;
+    }
+}
+_Safe Ptr<U> c2tc_reinterpret_cast_impl<T, U>(const Ptr<T> *_Borrow source,
+    const C2TCByteReprOps *_Borrow _Nullable source_repr, const C2TCByteReprOps *_Borrow _Nullable target_repr) {
+    if (source->is_null()) return Ptr<U>::null();
+    if (source->is_address()) {
+        Ptr<U> result = Ptr<U>::address_only(source->position().offset);
+        if (target_repr != nullptr && target_repr->has_fixed_size && target_repr->byte_size != 0)
+            result.set_source_size(target_repr->byte_size);
+        return result;
+    }
+    if (source_repr != nullptr) c2tc_erased_byte_repr_size<T>(source_repr);
+    if (target_repr != nullptr) c2tc_erased_byte_repr_size<U>(target_repr);
+    if constexpr (is_same<T, U>()) {
+        // 数组类型擦除长度后，形状不同仍须重解释，不能克隆旧步长的 Ptr。
+        if (target_repr == nullptr || target_repr->layout_token == nullptr ||
+            (source_repr != nullptr && source_repr->layout_token == target_repr->layout_token)) {
+            Ptr<U> copy = source->clone(); return copy;
+        }
+    }
+    struct PtrParentRequest request = { c2tc_scalar_field_token<U>(), source->position(),
+        target_repr == nullptr ? 0 : target_repr->byte_size };
+    // The source borrow keeps the erased storage alive until the result retains it.
+    _Unsafe {
+        struct PtrStorage parent = {0};
+        if (source->recover_parent(&_Const request, &_Mut parent))
+            return Ptr<U>::from_kind_at(PtrKind<U>::clone_storage(&parent), parent.offset);
+    }
+    return c2tc_reinterpret_bytes_at<T, U>(source, 0, source_repr, target_repr);
+}
+_Safe Ptr<U> c2tc_reinterpret_cast<T, U>(const Ptr<T> *_Borrow source) {
+    return c2tc_reinterpret_cast_impl<T, U>(source, nullptr, nullptr);
+}
+// 按值消费临时源句柄，省去调用点显式 cast_source/cast_result/discard。
+_Safe Ptr<U> c2tc_reinterpret_cast_owned<T, U>(Ptr<T> source) {
+    Ptr<U> result = c2tc_reinterpret_cast<T, U>(&_Const source);
+    return result;
+}
+_Safe Ptr<U> c2tc_reinterpret_cast_with_source<T, U>(const Ptr<T> *_Borrow source,
+    const C2TCByteRepr<T> *_Borrow repr) {
+    C2TCByteReprOps erased = c2tc_erase_byte_repr<T>(repr);
+    return c2tc_reinterpret_cast_impl<T, U>(source, &_Const erased, nullptr);
+}
+_Safe Ptr<U> c2tc_reinterpret_cast_with_target<T, U>(const Ptr<T> *_Borrow source,
+    const C2TCByteRepr<U> *_Borrow repr) {
+    C2TCByteReprOps erased = c2tc_erase_byte_repr<U>(repr);
+    return c2tc_reinterpret_cast_impl<T, U>(source, nullptr, &_Const erased);
+}
+_Safe Ptr<U> c2tc_reinterpret_cast_with_both<T, U>(const Ptr<T> *_Borrow source,
+    const C2TCByteRepr<T> *_Borrow source_repr, const C2TCByteRepr<U> *_Borrow target_repr) {
+    C2TCByteReprOps from = c2tc_erase_byte_repr<T>(source_repr);
+    C2TCByteReprOps to = c2tc_erase_byte_repr<U>(target_repr);
+    return c2tc_reinterpret_cast_impl<T, U>(source, &_Const from, &_Const to);
+}
+// 按值接收临时源句柄和 Copy 布局元数据，内联后保留调用方的指针优化。
+_Safe Ptr<U> c2tc_reinterpret_cast_with_source_owned<T, U>(
+    Ptr<T> source, C2TCByteRepr<T> source_repr) {
+    Ptr<U> result = c2tc_reinterpret_cast_with_source<T, U>(&_Const source, &_Const source_repr);
+    return result;
+}
+_Safe Ptr<U> c2tc_reinterpret_cast_with_target_owned<T, U>(
+    Ptr<T> source, C2TCByteRepr<U> target_repr) {
+    Ptr<U> result = c2tc_reinterpret_cast_with_target<T, U>(&_Const source, &_Const target_repr);
+    return result;
+}
+_Safe Ptr<U> c2tc_reinterpret_cast_with_both_owned<T, U>(
+    Ptr<T> source, C2TCByteRepr<T> source_repr, C2TCByteRepr<U> target_repr) {
+    Ptr<U> result = c2tc_reinterpret_cast_with_both<T, U>(
+        &_Const source, &_Const source_repr, &_Const target_repr);
+    return result;
+}
+// FFI span capacity is fixed by the caller; the owner supplies the live root.
+struct C2TCNativeSpan { unsigned char *data; size_t length; };
+_Owned struct C2TCNestedBuffer<C> {
+_Public:
+    C2TCSliceParent header;
+    Ptr<C> base;
+    struct C2TCNativeSpan span;
+    ~C2TCNestedBuffer(C2TCNestedBuffer<C> this) {}
+};
+
+_Unsafe struct C2TCFieldMatch<void, Write> c2tc_nested_buffer_match<C, _Bool Span, _Bool Write>(
+    const C2TCMetadataHeader *_Borrow metadata, ProjectionBorrow<void, Write> value,
+    _TC_UNUSED size_t field, _TC_UNUSED enum FieldShape shape, C2TCFieldType type, C2TCFieldType native_type,
+    size_t index) {
+    const C2TCNestedBuffer<C> *_Borrow buffer = c2tc_metadata_value<C2TCNestedBuffer<C>>(metadata);
+    const Ptr<C> *_Borrow base = &_Const buffer->base;
+    if constexpr (Span) {
+        // A wrapped-array lookup can only use the element-by-element fallback here.
+        if (type != nullptr && native_type == nullptr) return (struct C2TCFieldMatch<void, Write>){ nullptr, SIZE_MAX };
+        c2tc_kind_locate_in_borrow<C, Write>(
+            base->access_storage()->projection_at(base->access_offset()), value);
+        size_t length = buffer->span.length;
+        if (type == nullptr) return (struct C2TCFieldMatch<void, Write>){ nullptr, length };
+        if (index >= length) c2tc_ptr_fail("Access is out of bounds for this native buffer.");
+        return (struct C2TCFieldMatch<void, Write>){ (C2TCOptionalField<void, Write>)buffer->span.data, length };
+    } else {
+        ProjectionBorrow<C, Write> container = c2tc_kind_locate_in_borrow<C, Write>(
+            base->access_storage()->projection_at(base->access_offset()), value);
+        if (type == nullptr) return (struct C2TCFieldMatch<void, Write>){ nullptr, container->length() };
+        return (struct C2TCFieldMatch<void, Write>){ (C2TCOptionalField<void, Write>)container, SIZE_MAX };
+    }
+}
+
+_Unsafe static struct C2TCPointerPosition c2tc_nested_buffer_origin(
+    struct C2TCPointerPosition place, size_t native_buffer, struct C2TCSliceRoot root) {
+    size_t region = c2tc_storage_region_from_root(place, native_buffer, root);
+    return (struct C2TCPointerPosition){ place.root, 0, region };
+}
+
+_Safe static struct C2TCPointerRange c2tc_nested_region_range(
+    const C2TCMetadataHeader *_Borrow metadata, size_t field, enum FieldShape shape, size_t width) {
+    return (struct C2TCPointerRange){ c2tc_metadata_prefix<C2TCSliceParent>(metadata)->origin,
+        c2tc_checked_byte_len(c2tc_nested_length(metadata, field, shape), width) };
+}
+
+_Safe struct C2TCPointerRange c2tc_nested_buffer_source_range<C>(
+    const C2TCMetadataHeader *_Borrow metadata, size_t field, enum FieldShape shape, size_t width) {
+    const C2TCNestedBuffer<C> *_Borrow buffer = c2tc_metadata_value<C2TCNestedBuffer<C>>(metadata);
+    if (buffer->span.data != nullptr) {
+        if (!buffer->base.is_alive()) c2tc_ptr_fail("The pointer refers to an object whose lifetime has ended.");
+        return (struct C2TCPointerRange){ buffer->header.origin, buffer->span.length };
+    }
+    if (shape == FieldVec || buffer->header.ops.delete_at != nullptr)
+        return c2tc_nested_region_range(metadata, field, shape, width);
+    return buffer->base.source_range();
+}
+
+_Safe _Bool c2tc_nested_buffer_recover_parent<C>(const C2TCMetadataHeader *_Borrow metadata, enum FieldShape shape,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    const C2TCNestedBuffer<C> *_Borrow buffer = c2tc_metadata_value<C2TCNestedBuffer<C>>(metadata);
+    return buffer->span.data == nullptr && shape != FieldVec &&
+        buffer->header.origin.region == buffer->base.position().region &&
+        buffer->base.recover_parent(request, result);
+}
+
+_Unsafe Ptr<T> c2tc_nested_buffer<C, T, _Bool Span>(const Ptr<C> *_Borrow base, enum FieldShape shape,
+    struct C2TCNativeSpan span, _Bool whole_heap_container) {
+    struct C2TCSliceRoot root = base->source_root();
+    struct C2TCPointerPosition position = base->position();
+    if constexpr (Span) {
+        position = c2tc_nested_buffer_origin((struct C2TCPointerPosition){ position.root, 0, 0 }, (size_t)span.data, root);
+    } else if (shape == FieldVec) position = c2tc_nested_buffer_origin(position, 0, root);
+    C2TCNestedBuffer<C> buffer = { .header = { .metadata = C2TCMetadataHeader::empty(),
+        .source_root = root, .origin = position, .ops = {
+            .match_in_borrow = c2tc_nested_buffer_match<C, Span, false>, .match_mut_in_borrow = c2tc_nested_buffer_match<C, Span, true>,
+            .source_range = c2tc_nested_buffer_source_range<C>, .recover_parent = c2tc_nested_buffer_recover_parent<C>,
+            .delete_at = whole_heap_container ? c2tc_heap_single_delete_at : nullptr } },
+        .base = base->clone(), .span = span };
+    ErasedRc owner = c2tc_new_metadata<C2TCNestedBuffer<C>>(buffer);
+    PtrKind<T> kind = PtrKind<T>::from_stored(ErasedPtrKind::field_projection(owner, PtrNested, 0, shape, sizeof(T)));
+    return Ptr<T>::from_kind(kind);
+}
+
+_Unsafe static void c2tc_nested_delete_at(const C2TCMetadataHeader *_Borrow metadata, size_t offset) {
+    const C2TCSliceParent *_Borrow parent = c2tc_metadata_prefix<C2TCSliceParent>(metadata);
+    if (parent->ops.delete_at == nullptr)
+        c2tc_ptr_fail("Cannot free this projected field or buffer independently.");
+    parent->ops.delete_at(parent->source_root, offset);
+}
+
+_Unsafe static size_t c2tc_nested_length_borrowed(const C2TCMetadataHeader *_Borrow metadata,
+    const void *_Borrow value, size_t field, enum FieldShape shape) {
+    return c2tc_metadata_prefix<C2TCSliceParent>(metadata)->ops.match_in_borrow(
+        metadata, value, field, shape, nullptr, nullptr, 0).native_length;
+}
+_Safe static size_t c2tc_nested_length(const C2TCMetadataHeader *_Borrow metadata,
+    size_t field, enum FieldShape shape) {
+    const C2TCSliceParent *_Borrow parent = c2tc_metadata_prefix<C2TCSliceParent>(metadata);
+    size_t length;
+    _Unsafe {
+        C2TCSliceStrong owner = C2TCSliceStrong::lock_source_root(parent->source_root);
+        C2TCNativeBorrow guard = owner.native_borrow(false);
+        length = parent->ops.match_in_borrow(metadata, guard.read(), field, shape, nullptr, nullptr, 0).native_length;
+    }
+    return length;
+}
+_Safe static struct C2TCPointerRange c2tc_nested_source_range(
+    const C2TCMetadataHeader *_Borrow metadata, size_t field, enum FieldShape shape, size_t width) {
+    return c2tc_metadata_prefix<C2TCSliceParent>(metadata)->ops.source_range(metadata, field, shape, width);
+}
+_Safe static _Bool c2tc_nested_recover_parent(const C2TCMetadataHeader *_Borrow metadata, enum FieldShape shape,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    return c2tc_metadata_prefix<C2TCSliceParent>(metadata)->ops.recover_parent(metadata, shape, request, result);
+}
+_Safe Ptr<T> c2tc_container_decay<C, T>(const Ptr<C> *_Borrow source) {
+    constexpr _Bool array = is_same<C, FixedArray<T>>();
+    _Static_assert(array || is_same<C, Vec<T>>(), "decay requires FixedArray or Vec");
+    if (source->is_null()) return Ptr<T>::null();
+    if (source->is_reinterpreted()) c2tc_fail("ub: invalid decay");
+    if (array && source->is_field_single()) {
+        return Ptr<T>::from_kind(PtrKind<T>::field_kind(
+            source->clone_field_root(), source->field_byte_offset(), FieldArray));
+    }
+    _Bool heap_container = source->access_storage()->tag() == PtrHeapSingle;
+    if (heap_container && source->get_offset() != 0) {
+        // Like the former flat element view, the position is an element index.
+        Ptr<C> start = source->offset_by(-(ptrdiff_t)source->get_offset());
+        Ptr<T> elements = c2tc_container_decay<C, T>(&_Const start);
+        return elements.offset_by((ptrdiff_t)source->get_offset());
+    }
+    if (heap_container || !source->is_single()) {
+        _Unsafe return c2tc_nested_buffer<C, T, false>(source, array ? FieldArray : FieldVec,
+            (struct C2TCNativeSpan){0}, heap_container);
+    }
+    // The single's allocation already contains RefCell<C>; keep its weak
+    // reference and change only the view (container versus element).
+    _Unsafe {
+        struct PtrStorage state = source->storage();
+        state.tag = array ? PtrStackArray : PtrStackVec;
+        state.source_size = sizeof(T);
+        if constexpr (!array) state.field = C2TCVecRootRegion;
+        return Ptr<T>::from_kind_at(PtrKind<T>::clone_storage(&state), state.offset);
+    }
+}
+_Safe Ptr<T> c2tc_array_decay<T>(const Ptr<FixedArray<T>> *_Borrow source) {
+    return c2tc_container_decay<FixedArray<T>, T>(source);
+}
+_Safe Ptr<T> c2tc_vec_decay<T>(const Ptr<Vec<T>> *_Borrow source) {
+    return c2tc_container_decay<Vec<T>, T>(source);
+}
+// TrustC 适配数组投影：按值接住临时行 Ptr，退化后在函数内析构。
+// 普通来源委托原 decay；字节行用 Repr 提供元素布局并直接投影源字节。
+_Safe Ptr<T> c2tc_array_decay_with_repr<T, Repr>(Ptr<FixedArray<T>> source) {
+    if (source.is_reinterpreted()) {
+        C2TCByteRepr<T> typed = c2tc_byte_repr_ops<Repr>();
+        C2TCByteReprOps target_repr = c2tc_erase_byte_repr<T>(&_Const typed);
+        Ptr<T> result = c2tc_reinterpret_bytes_at<FixedArray<T>, T>(&_Const source, 0, nullptr, &_Const target_repr);
+        return result;
+    }
+    // Materialize the result while the source still owns its projection.
+    Ptr<T> result = c2tc_array_decay<T>(&_Const source);
+    return result;
+}
+
+// 字段投影与切片借用
+
+// Root 的具体记录操作在 Ptr 完整定义后可用。
+#include "field.th"
+
+// 切片借用保活根和访问守卫，直至借用结束。
+// guard 借用外部 StrongPtr；原生借用覆盖整个切片访问，不另持有 Rc。
+
+_Owned struct ByteSliceBorrow<T> {
+_Private:
+    const StrongPtr<T> *_Borrow root;
+    C2TCNativeBorrow native;
+    _Bool snapshot_view;
+    T *data;
+    Vec<unsigned char> snapshot;
+    size_t count;
+    _Bool mutable_access;
+    _Alignas(T) unsigned char empty;
+_Public:
+    _Safe ByteSliceBorrow<T> new(const StrongPtr<T> *_Borrow root, size_t length, _Bool mutable_access, _Bool to_end);
+    _Safe ByteSliceBorrow<T> empty_slice(const StrongPtr<T> *_Borrow root) {
+        ByteSliceBorrow<T> result = {
+            .root = root, .native = C2TCNativeBorrow::empty(), .snapshot_view = false,
+            .data = nullptr, .snapshot = Vec<unsigned char>::new(), .count = 0,
+            .mutable_access = false, .empty = 0
+        };
+        return result;
+    }
+    _Safe Slice<T> slice(const This *_Borrow this) {
+        _Unsafe return Slice<T>::new((const T *_Borrow)(this->count ?
+            (const void *)this->data : (const void *)&this->empty), this->count);
+    }
+    _Safe SliceMut<T> slice_mut(This *_Borrow this) {
+        if (!this->mutable_access) c2tc_fail("Cannot write through a read-only byte slice.");
+        _Unsafe return SliceMut<T>::new((T *_Borrow)(this->count ?
+            (void *)this->data : (void *)&this->empty), this->count);
+    }
+    _Safe size_t length(const This *_Borrow this);
+    _Safe const T *_Borrow read_data(const This *_Borrow this);
+    _Safe T *_Borrow write_data(This *_Borrow this);
+    ~ByteSliceBorrow(ByteSliceBorrow<T> this) {
+        _Unsafe if (this.snapshot_view && this.mutable_access) {
+            struct StrongPtrStorage state = this.root->storage();
+            C2TCReinterpretedStrong<T> *view = c2tc_reinterpreted_strong<T>(state.control);
+            unsigned char empty = 0;
+            Slice<unsigned char> input = Slice<unsigned char>::new(
+                (const unsigned char *_Borrow)(this.count == 0 ? &empty : this.snapshot.buf.ptr), this.count);
+            // A plain byte snapshot has no provenance for the bytes it overwrites.
+            view->alloc.write_object_borrowed(this.native.address(), state.offset,
+                (C2TCObjectSlice){ input, nullptr, 0 });
+        }
+        // native 正常析构结束原生借用；root 的 _Borrow 约束整个切片寿命。
+    }
+};
+
+_Safe size_t ByteSliceBorrow<T>::length(const This *_Borrow this) { return this->count; }
+_Safe const T *_Borrow ByteSliceBorrow<T>::read_data(const This *_Borrow this) {
+    _Unsafe return (const T *_Borrow)this->data;
+}
+_Safe T *_Borrow ByteSliceBorrow<T>::write_data(This *_Borrow this) {
+    if (!this->mutable_access) c2tc_fail("Cannot write through a read-only byte slice.");
+    _Unsafe return (T *_Borrow)this->data;
+}
+
+_Unsafe void c2tc_invalidate_slice_bytes<T>(struct StrongPtrStorage state, void *value, size_t offset, size_t length) {
+    if constexpr (is_integral<T>() || is_floating_point<T>()) {
+        struct C2TCByteStorage bytes = c2tc_slice_byte_storage<T>(state, value);
+        if (bytes.data != nullptr) {
+            size_t total = bytes.length;
+            C2TCObjectSliceMut view = bytes.view_mut();
+            view.sub_mut(offset * sizeof(T), total).sub_mut(0, length * sizeof(T)).clear();
+        }
+    }
+}
+
+// 切片依附外部强根，不再接管它。
+_Safe ByteSliceBorrow<T> ByteSliceBorrow<T>::new(
+    const StrongPtr<T> *_Borrow root, size_t length, _Bool mutable_access, _Bool to_end) {
+    _Static_assert(C2TC_IS_CCHAR(T), "with_slice requires CChar");
+    struct StrongPtrStorage state = root->storage();
+    C2TCNativeBorrow native = C2TCNativeBorrow::empty();
+    Vec<unsigned char> snapshot = Vec<unsigned char>::new();
+    T *data = nullptr;
+    if (state.tag == PtrReinterpreted) {
+        _Unsafe const C2TCReinterpretedStrong<T> *_Borrow view =
+            (const C2TCReinterpretedStrong<T> *_Borrow)c2tc_reinterpreted_strong<T>(state.control);
+        size_t total = view->alloc.byte_length();
+        if (to_end) {
+            if (state.offset > total) c2tc_fail("The requested slice extends beyond the byte view.");
+            length = total - state.offset;
+        }
+        c2tc_original_check_range(total, state.offset, length, "The requested slice extends beyond the byte view.");
+        snapshot = c2tc_zeroed_bytes(length);
+        _Unsafe {
+            unsigned char empty = 0;
+            native = view->source.native_borrow(mutable_access);
+            SliceMut<unsigned char> output = SliceMut<unsigned char>::new(
+                (unsigned char *_Borrow)(length == 0 ? &empty : snapshot.buf.ptr), length);
+            view->alloc.read_bytes_borrowed(native.address(), state.offset, output);
+            data = (T *)snapshot.buf.ptr;
+        }
+    } else {
+        void *value = nullptr;
+        size_t total = 0;
+        _Unsafe {
+            native = root->native_borrow(mutable_access);
+            value = native.address();
+            total = c2tc_kind_length_borrowed<T>(state, value);
+        }
+        size_t offset = state.tag == PtrField && state.shape == FieldSingle ? 0 : state.offset;
+        // 先截后缀再截长度，不计算可能回绕的 offset + length。
+        struct StrongPtrStorage first = state;
+        first.offset -= offset;
+        T empty = (T)0;
+        _Unsafe Slice<T> whole = Slice<T>::new(total != 0
+            ? PtrKind<T>::locate_in_borrow(first, (const void *_Borrow)value) : &_Const empty, total);
+        Slice<T> tail = whole.sub(offset, total);
+        if (to_end) length = tail.length();
+        Slice<T> selected = tail.sub(0, length);
+        _Unsafe {
+            if (mutable_access) c2tc_invalidate_slice_bytes<T>(state, value, offset, length);
+            if (length != 0) data = (T *)selected.as_ptr();
+        }
+    }
+    ByteSliceBorrow<T> result = { .root = root, .native = native, .snapshot_view = state.tag == PtrReinterpreted,
+        .data = data, .snapshot = snapshot, .count = length, .mutable_access = mutable_access, .empty = 0 };
+    return result;
+}
+typedef C2TCSliceCallback<T, R, C> = _Safe R (*)(Slice<T>, C *_Borrow);
+// 元素切片保活并借用源根；值视图经同一 guard 持有转换结果和写回责任。
+_Unsafe C2TCNativeBorrow c2tc_converted_slice<T>(const Ptr<T> *_Borrow pointer,
+    size_t offset, size_t length, _Bool mut);
+_Owned struct PtrSliceBorrow<T> {
+_Private:
+    // 转换切片的 native 自己持有实际根；普通连续切片在此保活强指针。
+    Option<StrongPtr<T>> root;
+    C2TCNativeBorrow native;
+    T *data;
+    size_t length;
+    _Bool mutable_access;
+    // 空切片只需要对齐的非空地址，不构造或读取 T（T 可能是拥有型）。
+    _Alignas(T) unsigned char empty;
+
+_Public:
+    _Safe PtrSliceBorrow<T> new(const Ptr<T> *_Borrow pointer, size_t length, _Bool mutable_access);
+    ~PtrSliceBorrow(PtrSliceBorrow<T> this) {}
+
+    _Safe Slice<T> slice(const This *_Borrow this) {
+        _Unsafe return Slice<T>::new((const T *_Borrow)(this->length ?
+            (const void *)this->data : (const void *)&this->empty), this->length);
+    }
+    _Safe SliceMut<T> slice_mut(This *_Borrow this) {
+        if (!this->mutable_access) c2tc_fail("Cannot write through a read-only element slice.");
+        _Unsafe return SliceMut<T>::new((T *_Borrow)(this->length ?
+            (void *)this->data : (void *)&this->empty), this->length);
+    }
+};
+
+_Safe PtrSliceBorrow<T> PtrSliceBorrow<T>::new(
+    const Ptr<T> *_Borrow pointer, size_t length, _Bool mutable_access) {
+    if (pointer->is_null()) c2tc_fail("Cannot create an element slice from a null pointer.");
+    // one-past 的空切片不解引用元素；先保活起点，再检查请求范围。
+    struct PtrStorage pointer_state = pointer->storage();
+    size_t step = pointer->elem_step();
+    if (pointer_state.offset % step != 0) c2tc_fail("ub: misaligned element slice");
+    size_t offset = pointer_state.offset / step;
+    enum PtrTag tag = pointer_state.tag;
+    if (tag == PtrValueView || tag == PtrReinterpreted) {
+        _Unsafe {
+            C2TCNativeBorrow native = c2tc_converted_slice<T>(pointer, offset, length, mutable_access);
+            T *data = (T *)native.address();
+            PtrSliceBorrow<T> result = { .root = Option<StrongPtr<T>>::None(), .native = native,
+                .data = data, .length = length, .mutable_access = mutable_access, .empty = 0 };
+            return result;
+        }
+    }
+    Ptr<T> base = pointer->clone_at_start();
+    StrongPtr<T> root = base.upgrade();
+    struct StrongPtrStorage state = root.storage();
+    // 守卫直接移入结果，随结果先于强根析构。
+    _Unsafe C2TCNativeBorrow native = root.native_borrow(mutable_access);
+    void *value = nullptr;
+    size_t total = 0;
+    _Unsafe {
+        value = native.address();
+        total = c2tc_kind_length_borrowed<T>(state, value);
+        if (offset > total) tc_out_of_bound_handler(total, offset);
+        if (length > total - offset) tc_out_of_bound_handler(total - offset, length);
+    }
+    T *data = nullptr;
+    if (length != 0) {
+        // root 已归一到第一个元素；定位仍用现有 Single/Array/Field/Nested 分派。
+        _Unsafe Slice<T> whole = Slice<T>::new(PtrKind<T>::locate_in_borrow(state, native.read()), total);
+        Slice<T> tail = whole.sub(offset, total);
+        _Unsafe data = (T *)tail.as_ptr();
+    }
+    if (mutable_access) _Unsafe c2tc_invalidate_slice_bytes<T>(state, value, offset, length);
+    PtrSliceBorrow<T> result = { .root = Option<StrongPtr<T>>::Some(root), .native = native,
+        .data = data, .length = length, .mutable_access = mutable_access, .empty = 0 };
+    return result;
+}
+#include "value_view.th"
+
+#endif

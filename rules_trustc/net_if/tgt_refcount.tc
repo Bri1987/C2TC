@@ -1,0 +1,11 @@
+#include "net_if.th"
+#include "common/native.th"
+
+// 接口名按原生 C 字节传给系统查询。
+_Safe unsigned int refcount_if_nametoindex(Ptr<char> a0) {
+    Vec<unsigned char> name = c2tc_rule_c_string(a0);
+    const unsigned char *_Borrow data = name.get(0);
+    unsigned int result = _Unsafe(if_nametoindex((const char *)(const unsigned char *)data));
+    if (result == 0) c2tc_rule_capture_errno();
+    return result;
+}

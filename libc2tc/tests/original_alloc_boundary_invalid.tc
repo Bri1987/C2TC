@@ -1,0 +1,32 @@
+#include "reinterpret.th"
+
+#if defined(PROJECTED_READ) || defined(PROJECTED_MUT)
+_Safe int forge(void) {
+#ifdef PROJECTED_READ
+    constexpr _Bool write = false;
+#else
+    constexpr _Bool write = true;
+#endif
+    struct StrongPtrStorage projection = { .tag = PtrField, .control = nullptr, .offset = 0,
+        .nested_metadata = nullptr, .field_root = nullptr, .field = 0, .shape = FieldSingle };
+    C2TCProjectedSlice<int, write> value = C2TCProjectedSlice<int, write>::from_root(projection, nullptr);
+#ifdef PROJECTED_READ
+    return *value.get(0);
+#else
+    return *value.get_mut(0);
+#endif
+}
+#elif defined(MUTATE)
+_Safe void mutate(OriginalAlloc *_Borrow value) { value->ops = nullptr; }
+#elif defined(RAW_CREATE)
+_Safe OriginalAlloc forge(void) {
+    C2TCOriginalStorage state = { .owner = C2TCOriginalHandle::empty(
+        (struct C2TCOriginalFlags){0}), .field = 0, .repr = {0} };
+    OriginalAlloc value = OriginalAlloc::create(state, nullptr); return value;
+}
+#else
+_Safe size_t forge(void) {
+    OriginalAlloc value = {};
+    size_t result = value.byte_length(); return result;
+}
+#endif

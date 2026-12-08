@@ -1,0 +1,9 @@
+#include "entry.th"
+_Safe int entry_check(Ptr<Ptr<char>> args) {
+    Ptr<char> first = args.read(), second = args.read_at(1), third = args.read_at(2), sentinel = args.read_at(3);
+    if (first.read() != 'h' || first.read_at(5) != 0 || second.read() != 0 || !sentinel.is_null()) return 1;
+    Ptr<char> cross = first.offset_by(6), unicode = first.offset_by(7);
+    if (!cross.eq(&_Const second) || !unicode.eq(&_Const third) || (unsigned char)third.read() != 0xc3 || (unsigned char)third.read_at(1) != 0xa9 || third.read_at(2) != 0) return 2;
+    first.write('H'); if (first.read() != 'H') return 3;
+    return 0;
+}

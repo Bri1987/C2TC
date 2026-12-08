@@ -1,0 +1,355 @@
+#include "io.th"
+#include "alloc.th"
+#include "va_args.th"
+#include "common/native.th"
+#include <limits.h>
+
+extern int asprintf(char **output, const char *format, ...);
+
+enum C2TCVLength { VFormatDefault, VFormatHH, VFormatH, VFormatL, VFormatLL,
+    VFormatJ, VFormatZ, VFormatT, VFormatLongDouble };
+
+struct C2TCVSpec {
+    enum C2TCVLength length;
+    unsigned char conversion;
+    _Bool width_argument, precision_argument;
+    int width, precision;
+};
+
+struct C2TCVOutput {
+    SliceMut<char> bytes;
+    Vec<unsigned char> *_Borrow _Nullable growing;
+    FILE *_Nullable stream;
+    size_t count;
+};
+
+_Safe static int c2tc_vformat_number(const Vec<unsigned char> *_Borrow format,
+                                    size_t *_Borrow index) {
+    int result = 0;
+    while (true) {
+        unsigned char ch = *format->get(*index);
+        if (ch < (unsigned char)'0' || ch > (unsigned char)'9') return result;
+        int digit = (int)ch - '0';
+        if (result > (INT_MAX - digit) / 10) result = INT_MAX;
+        else result = result * 10 + digit;
+        ++*index;
+    }
+}
+
+_Safe static _Bool c2tc_vformat_flag(unsigned char ch) {
+    switch (ch) {
+        case '-': case '+': case ' ': case '#': case '0': case '\'': return true;
+        default: return false;
+    }
+}
+
+_Safe static struct C2TCVSpec c2tc_vformat_spec(
+    const Vec<unsigned char> *_Borrow format, size_t *_Borrow index,
+    Ptr<VaArg> *_Borrow arguments) {
+    struct C2TCVSpec spec = { .precision = -1 };
+    while (c2tc_vformat_flag(*format->get(*index))) ++*index;
+    if (*format->get(*index) == (unsigned char)'*') {
+        spec.width_argument = true;
+        spec.width = c2tc_va_arg<int>(arguments, c2tc_va_get_integer<int>);
+        ++*index;
+    } else {
+        int ignored = c2tc_vformat_number(format, index);
+        (void)ignored;
+    }
+    if (*format->get(*index) == (unsigned char)'.') {
+        ++*index;
+        if (*format->get(*index) == (unsigned char)'*') {
+            spec.precision_argument = true;
+            spec.precision = c2tc_va_arg<int>(arguments, c2tc_va_get_integer<int>);
+            ++*index;
+        } else spec.precision = c2tc_vformat_number(format, index);
+    }
+    switch (*format->get(*index)) {
+        case 'h': { ++*index; spec.length = VFormatH;
+            if (*format->get(*index) == (unsigned char)'h') {
+                ++*index; spec.length = VFormatHH;
+            }
+            break; }
+        case 'l': { ++*index; spec.length = VFormatL;
+            if (*format->get(*index) == (unsigned char)'l') {
+                ++*index; spec.length = VFormatLL;
+            }
+            break; }
+        case 'j': { ++*index; spec.length = VFormatJ; break; }
+        case 'z': { ++*index; spec.length = VFormatZ; break; }
+        case 't': { ++*index; spec.length = VFormatT; break; }
+        case 'L': { ++*index; spec.length = VFormatLongDouble; break; }
+    }
+    spec.conversion = *format->get(*index);
+    if (spec.conversion == 0 || spec.conversion == (unsigned char)'$')
+        c2tc_fail("vsnprintf: invalid or unsupported format");
+    ++*index;
+    return spec;
+}
+
+// Each native call receives one validated conversion and a matching C type.
+// The output borrow covers the full buffer or keeps the native stream live.
+_Safe static int c2tc_vformat_emit<T>(struct C2TCVOutput out,
+                                      const char *_Borrow format,
+                                      const struct C2TCVSpec *_Borrow spec, T value) {
+    size_t capacity = out.bytes.length();
+    size_t remaining = out.count < capacity ? capacity - out.count : 0;
+    char *_Borrow _Nullable destination = remaining ? out.bytes.get_mut(out.count) : nullptr;
+    int written;
+    _Bool grow = out.growing != nullptr;
+    _Unsafe {
+        char *buffer = (char *)destination;
+        char *allocated = nullptr;
+        const char *native = (const char *)format;
+#define C2TC_VFORMAT_CALL(...) (out.stream != nullptr ? fprintf(out.stream, native, __VA_ARGS__) : \
+    grow ? asprintf(&allocated, native, __VA_ARGS__) : snprintf(buffer, remaining, native, __VA_ARGS__))
+        if (spec->width_argument && spec->precision_argument)
+            written = C2TC_VFORMAT_CALL(spec->width, spec->precision, value);
+        else if (spec->width_argument)
+            written = C2TC_VFORMAT_CALL(spec->width, value);
+        else if (spec->precision_argument)
+            written = C2TC_VFORMAT_CALL(spec->precision, value);
+        else written = C2TC_VFORMAT_CALL(value);
+#undef C2TC_VFORMAT_CALL
+        if (grow && written >= 0) {
+            if (allocated == nullptr) c2tc_fail("successful vsprintf returned no buffer");
+            size_t length = (size_t)written + 1;
+            Vec<char> piece = c2tc_vec_adopt<char>(allocated, length, length);
+            _Safe if (out.growing != nullptr && (size_t)written <= (size_t)INT_MAX - out.count)
+                for (size_t i = 0; i < (size_t)written; ++i)
+                    out.growing->push((unsigned char)*piece.get(i));
+        }
+    }
+    if (written < 0) c2tc_rule_capture_errno();
+    return written;
+}
+
+#define C2TC_VFORMAT_INTEGER(T) \
+    c2tc_vformat_emit<T>(out, format, spec, c2tc_va_arg<T>(arguments, c2tc_va_get_integer<T>))
+
+#define C2TC_VFORMAT_INTEGER_KIND(S, U) { \
+    typedef __conditional(Signed, S, U) T; \
+    return C2TC_VFORMAT_INTEGER(T); \
+}
+_Safe static int c2tc_vformat_integer<_Bool Signed>(
+    struct C2TCVOutput out, const char *_Borrow format,
+    const struct C2TCVSpec *_Borrow spec, Ptr<VaArg> *_Borrow arguments) {
+    switch (spec->length) {
+        case VFormatDefault: case VFormatH: case VFormatHH:
+            C2TC_VFORMAT_INTEGER_KIND(int, unsigned int)
+        case VFormatL:
+            C2TC_VFORMAT_INTEGER_KIND(long, unsigned long)
+        case VFormatLL:
+            C2TC_VFORMAT_INTEGER_KIND(long long, unsigned long long)
+        case VFormatJ:
+            C2TC_VFORMAT_INTEGER_KIND(intmax_t, uintmax_t)
+        case VFormatZ:
+            C2TC_VFORMAT_INTEGER_KIND(ssize_t, size_t)
+        case VFormatT:
+            C2TC_VFORMAT_INTEGER_KIND(ptrdiff_t, size_t)
+        default:
+            c2tc_fail("vsnprintf: invalid integer length");
+    }
+}
+
+#undef C2TC_VFORMAT_INTEGER_KIND
+
+_Safe static int c2tc_vformat_string(struct C2TCVOutput out, const char *_Borrow format,
+    const struct C2TCVSpec *_Borrow spec, Ptr<VaArg> *_Borrow arguments) {
+    Ptr<char> source = c2tc_va_arg<Ptr<char>>(arguments, c2tc_va_get_ptr<char>);
+    Vec<char> string = Vec<char>::new();
+    while (spec->precision < 0 || string.length() < (size_t)spec->precision) {
+        char ch = source.read_at((ptrdiff_t)string.length());
+        if (ch == 0) break;
+        string.push(ch);
+    }
+    string.push(0);
+    const char *_Borrow text = string.get(0);
+    _Unsafe const char *raw = (const char *)text;
+    // Keep the owner alive through the raw call. The compiler can place
+    // cleanups before evaluating a direct return expression.
+    int written = c2tc_vformat_emit<const char *>(out, format, spec, raw);
+    return written;
+}
+
+#define C2TC_VFORMAT_STORE_COUNT(T) { \
+    Ptr<T> target = c2tc_va_arg<Ptr<T>>(arguments, c2tc_va_get_ptr<T>); \
+    target.write((T)count); return 0; \
+}
+
+_Safe static int c2tc_vformat_store_count(size_t count, enum C2TCVLength length,
+                                         Ptr<VaArg> *_Borrow arguments) {
+    switch (length) {
+        case VFormatDefault: C2TC_VFORMAT_STORE_COUNT(int)
+        case VFormatHH: C2TC_VFORMAT_STORE_COUNT(signed char)
+        case VFormatH: C2TC_VFORMAT_STORE_COUNT(short)
+        case VFormatL: C2TC_VFORMAT_STORE_COUNT(long)
+        case VFormatLL: C2TC_VFORMAT_STORE_COUNT(long long)
+        case VFormatJ: C2TC_VFORMAT_STORE_COUNT(intmax_t)
+        case VFormatZ: C2TC_VFORMAT_STORE_COUNT(ssize_t)
+        case VFormatT: C2TC_VFORMAT_STORE_COUNT(ptrdiff_t)
+        default: c2tc_fail("vsnprintf: invalid percent-n length");
+    }
+}
+
+_Safe static int c2tc_vformat_piece(struct C2TCVOutput out,
+    const char *_Borrow format, size_t spec_size, const struct C2TCVSpec *_Borrow spec,
+    Ptr<VaArg> *_Borrow arguments) {
+    switch (spec->conversion) {
+        case 'd': case 'i': return c2tc_vformat_integer<true>(out, format, spec, arguments);
+        case 'u': case 'x': case 'X': case 'o': return c2tc_vformat_integer<false>(out, format, spec, arguments);
+        case 'f': case 'F': case 'a': case 'A': case 'e': case 'E': case 'g': case 'G':
+            if (spec->length == VFormatLongDouble)
+                return c2tc_vformat_emit<long double>(out, format, spec,
+                    c2tc_va_arg<long double>(arguments, c2tc_va_get_float<long double>));
+            if (spec->length == VFormatDefault || spec->length == VFormatL)
+                return c2tc_vformat_emit<double>(out, format, spec,
+                    c2tc_va_arg<double>(arguments, c2tc_va_get_float<double>));
+            c2tc_fail("vsnprintf: invalid floating length");
+        case 'c':
+            if (spec->length == VFormatDefault) return C2TC_VFORMAT_INTEGER(int);
+            c2tc_fail("[C2TC-UNSUPPORTED] vsnprintf does not support wide character output.");
+        case 's':
+            if (spec->length == VFormatDefault) return c2tc_vformat_string(out, format, spec, arguments);
+            c2tc_fail("[C2TC-UNSUPPORTED] vsnprintf does not support wide string output.");
+        case 'p': {
+            if (spec->length != VFormatDefault) c2tc_fail("vsnprintf: invalid percent-p length");
+            AnyPtr pointer = c2tc_va_arg<AnyPtr>(arguments, c2tc_va_get_any);
+            void *address = c2tc_any_pointer_value(&_Const pointer);
+            return c2tc_vformat_emit<void *>(out, format, spec, address);
+        }
+        case 'n':
+            if (spec_size != (size_t)2 + (size_t)(spec->length != VFormatDefault) +
+                (size_t)(spec->length == VFormatHH || spec->length == VFormatLL))
+                c2tc_fail("vsnprintf: flags, width or precision in percent-n");
+            return c2tc_vformat_store_count(out.count, spec->length, arguments);
+        case '%':
+            if (spec_size == 2) return c2tc_vformat_emit<int>(out, format, spec, 0);
+            c2tc_fail("vsnprintf: invalid percent escape");
+        default: c2tc_fail("vsnprintf: unsupported conversion");
+    }
+}
+
+#undef C2TC_VFORMAT_INTEGER
+#undef C2TC_VFORMAT_STORE_COUNT
+
+_Safe static int c2tc_vformat(struct C2TCVOutput out,
+    const Vec<unsigned char> *_Borrow source, Ptr<VaArg> arguments) {
+    size_t size = out.bytes.length();
+    size_t index = 0;
+    while (*source->get(index) != 0) {
+        unsigned char ch = *source->get(index);
+        int written = 1;
+        if (ch != (unsigned char)'%') {
+            if (out.stream != nullptr) {
+                if (_Unsafe(fputc((int)ch, out.stream)) == EOF) {
+                    c2tc_rule_capture_errno();
+                    return -1;
+                }
+            } else if (out.growing != nullptr) out.growing->push(ch);
+            else if (out.count < size) *out.bytes.get_mut(out.count) = (char)ch;
+            ++index;
+        } else {
+            size_t start = index;
+            ++index;
+            struct C2TCVSpec spec = c2tc_vformat_spec(source, &_Mut index, &_Mut arguments);
+            Vec<char> mini = Vec<char>::new();
+            for (size_t i = start; i < index; ++i) mini.push((char)*source->get(i));
+            mini.push(0);
+            written = c2tc_vformat_piece(out, mini.get(0), index - start,
+                                         &_Const spec, &_Mut arguments);
+        }
+        if (written < 0) return written;
+        if ((size_t)written > (size_t)INT_MAX - out.count) {
+            c2tc_rule_set_errno(EOVERFLOW);
+            return -1;
+        }
+        out.count += (size_t)written;
+    }
+    if (out.growing != nullptr) out.growing->push(0);
+    else if (size != 0) *out.bytes.get_mut(out.count < size ? out.count : size - 1) = 0;
+    return (int)out.count;
+}
+
+_Safe int c2tc_vsnprintf(Ptr<char> target, size_t size, Ptr<char> format, Ptr<VaArg> arguments) {
+    Vec<unsigned char> source = c2tc_rule_c_string(format);
+    StrongPtr<char> root = size == 0 ? StrongPtr<char>::empty() : target.upgrade();
+    ByteSliceBorrow<char> guard = size == 0 ? ByteSliceBorrow<char>::empty_slice(&_Const root) :
+        ByteSliceBorrow<char>::new(&_Const root, size, 1, 0);
+    char dummy = 0;
+    char *_Borrow destination = size == 0 ? &_Mut dummy : guard.write_data();
+    struct C2TCVOutput out = { .bytes = { destination, size }, .growing = nullptr, .stream = nullptr, .count = 0 };
+    int written = c2tc_vformat(out, &_Const source, arguments);
+    return written;
+}
+
+_Safe static int c2tc_vformat_grow(Vec<unsigned char> *_Borrow output,
+    Ptr<char> format, Ptr<VaArg> arguments) {
+    Vec<unsigned char> source = c2tc_rule_c_string(format);
+    char dummy = 0;
+    struct C2TCVOutput out = { .bytes = { &_Mut dummy, 0 }, .growing = output, .stream = nullptr, .count = 0 };
+    int written = c2tc_vformat(out, &_Const source, arguments);
+    return written;
+}
+
+_Safe int c2tc_vsprintf(Ptr<char> target, Ptr<char> format, Ptr<VaArg> arguments) {
+    Vec<unsigned char> output = Vec<unsigned char>::new();
+    int written = c2tc_vformat_grow(&_Mut output, format, arguments);
+    if (written >= 0) {
+        Slice<unsigned char> bytes = { output.get(0), output.length() };
+        target.write_c_bytes(bytes);
+    }
+    return written;
+}
+
+_Safe int c2tc_vasprintf(Ptr<Ptr<char>> target, Ptr<char> format, Ptr<VaArg> arguments) {
+    Vec<unsigned char> output = Vec<unsigned char>::new();
+    int written = c2tc_vformat_grow(&_Mut output, format, arguments);
+    if (written < 0) return written;
+    Ptr<char> result = c2tc_malloc_typed<char>(output.length());
+    if (result.is_null()) return -1;
+    Slice<unsigned char> bytes = { output.get(0), output.length() };
+    result.write_c_bytes(bytes);
+    target.write(result);
+    return written;
+}
+
+_Safe int c2tc_vfprintf(Ptr<CFile> stream, Ptr<char> format, Ptr<VaArg> arguments) {
+    Vec<unsigned char> source = c2tc_rule_c_string(format);
+    StrongPtr<CFile> root = stream.upgrade();
+    BorrowRef<CFile> borrow = root.borrow();
+    FILE *raw = c2tc_stdio_live_file(borrow.deref());
+    char dummy = 0;
+    struct C2TCVOutput out = { .bytes = { &_Mut dummy, 0 }, .growing = nullptr, .stream = raw, .count = 0 };
+    int written;
+    _Unsafe {
+        // Hold one stream lock across all validated conversions and literals.
+        flockfile(raw);
+        _Safe { written = c2tc_vformat(out, &_Const source, arguments); }
+        funlockfile(raw);
+    }
+    return written;
+}
+
+_Safe int c2tc_vprintf(Ptr<char> format, Ptr<VaArg> arguments) {
+    return c2tc_vfprintf(c_stdout(), format, arguments);
+}
+
+_Safe int c2tc_packed_printf(Ptr<char> format, FixedArray<VaArg> arguments) {
+    return c2tc_packed_fprintf(c_stdout(), format, arguments);
+}
+
+_Safe int c2tc_packed_fprintf(Ptr<CFile> stream, Ptr<char> format,
+                             FixedArray<VaArg> arguments) {
+    Value<FixedArray<VaArg>> owner = c2tc_value_new<FixedArray<VaArg>>(arguments);
+    int written = c2tc_vfprintf(stream, format, Ptr<VaArg>::from_stack_array(&_Const owner));
+    return written;
+}
+
+_Safe int c2tc_packed_snprintf(Ptr<char> target, size_t size, Ptr<char> format,
+                              FixedArray<VaArg> arguments) {
+    Value<FixedArray<VaArg>> owner = c2tc_value_new<FixedArray<VaArg>>(arguments);
+    int written = c2tc_vsnprintf(target, size, format,
+                                 Ptr<VaArg>::from_stack_array(&_Const owner));
+    return written;
+}

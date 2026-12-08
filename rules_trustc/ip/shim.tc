@@ -1,0 +1,26 @@
+#include "ip/shim.th"
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_IN_ADDR_FIELDS(F, C) \
+    F(C, Value, (uint32_t), s_addr, 0, 0)
+
+#define C2TC_IN6_ADDR_FIELDS(F, C) \
+    F(C, Array, (unsigned char), s6_addr_bytes, 0, 16)
+
+// 对应 In6Addr 的派生 Clone；原生 InAddr 直接按值复制。
+C2TC_DEFINE_NATIVE_CLONE(In6Addr, C2TC_IN6_ADDR_FIELDS)
+
+// Record 的原生方法检查与表定义集中在此，其他编译单元按具体方法调用。
+C2TC_DEFINE_NATIVE_RECORD(InAddr, 4, C2TC_IN_ADDR_FIELDS)
+
+C2TC_DEFINE_NATIVE_RECORD(In6Addr, 16, C2TC_IN6_ADDR_FIELDS)
+
+// 对应 derive(ByteRepr)；共用上述字段清单，源大小和数组切片仍为 4/16 字节。
+C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(InAddr, 4, c2tc_inaddr, C2TC_IN_ADDR_FIELDS)
+const C2TCByteRepr<InAddr> c2tc_inaddr_repr = C2TC_NATIVE_BYTE_REPR(InAddr, 4, c2tc_inaddr);
+C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(In6Addr, 16, c2tc_in6addr, C2TC_IN6_ADDR_FIELDS)
+const C2TCByteRepr<In6Addr> c2tc_in6addr_repr = C2TC_NATIVE_BYTE_REPR(In6Addr, 16, c2tc_in6addr);
+// 真实函数边界负责临时弱句柄的析构。
+_Safe Ptr<unsigned char> In6Addr::s6_addr_ptr(Ptr<In6Addr> pointer) {
+    Ptr<unsigned char> result = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr); return result;
+}

@@ -1,0 +1,12 @@
+#include "common/bindings.th"
+#include "arpa_inet/arpa_inet.th"
+
+// 对应原 f1-f4：恢复源解析层 cpp2rust_* 别名，内联原调用；Safe 边界供两模型共用。
+C2TC_EXPR_RULE(f1, (uint32_t), (uint32_t a0),
+    return ({ _Unsafe uint32_t __c2tc_native_result = ntohl(a0); __c2tc_native_result; }))
+C2TC_EXPR_RULE(f2, (uint16_t), (uint16_t a0),
+    return ({ _Unsafe uint16_t __c2tc_native_result = ntohs(a0); __c2tc_native_result; }))
+C2TC_EXPR_RULE(f3, (uint16_t), (uint16_t a0),
+    return ({ _Unsafe uint16_t __c2tc_native_result = htons(a0); __c2tc_native_result; }))
+C2TC_EXPR_RULE(f4, (uint32_t), (uint32_t a0),
+    return ({ _Unsafe uint32_t __c2tc_native_result = htonl(a0); __c2tc_native_result; }))

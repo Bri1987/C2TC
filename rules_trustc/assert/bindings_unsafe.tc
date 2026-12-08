@@ -1,0 +1,4 @@
+#include "common/bindings.th"
+#include "rc.th"
+
+C2TC_RULE(f1, c2tc_assert)

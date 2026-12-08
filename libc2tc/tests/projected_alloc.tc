@@ -1,0 +1,247 @@
+#include "reinterpret.th"
+
+// 手写记录契约；源偏移与包含 Vec/FixedArray 的目标布局不同。
+static int root_drops = 0;
+_Owned struct SampleItem {
+_Public:
+    int value;
+    FixedArray<int> numbers;
+    Vec<int> values;
+    FixedArray<Ptr<int>> links;
+    ~SampleItem(SampleItem this) {}
+};
+_Owned struct Grid {
+_Public:
+    FixedArray<SampleItem> rows;
+    Vec<SampleItem> vectors;
+    FixedArray<FixedArray<int>> matrix;
+    ~Grid(Grid this) { _Unsafe root_drops++; }
+};
+_Unsafe const void *SampleItem::locate(const This *this, size_t offset, C2TCFieldType type) {
+    const SampleItem *p = (const SampleItem *)this;
+    if (offset == 0 && type == c2tc_field_type_token<SampleItem>) return (const void *)p;
+    if (offset == 0) return c2tc_locate_leaf<int>(&p->value, 0, type);
+    if (offset == 4) return c2tc_locate_leaf<FixedArray<int>>(&p->numbers, 0, type);
+    if (offset == 16) return c2tc_locate_leaf<Vec<int>>(&p->values, 0, type);
+    if (offset == 40) return c2tc_locate_leaf<FixedArray<Ptr<int>>>(&p->links, 0, type);
+    return NULL;
+}
+_Unsafe void *SampleItem::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    SampleItem *p = (SampleItem *)this;
+    if (offset == 0 && type == c2tc_field_type_token<SampleItem>) return (void *)p;
+    if (offset == 0) return c2tc_locate_leaf_mut<int>(&p->value, 0, type);
+    if (offset == 4) return c2tc_locate_leaf_mut<FixedArray<int>>(&p->numbers, 0, type);
+    if (offset == 16) return c2tc_locate_leaf_mut<Vec<int>>(&p->values, 0, type);
+    if (offset == 40) return c2tc_locate_leaf_mut<FixedArray<Ptr<int>>>(&p->links, 0, type);
+    return NULL;
+}
+_Unsafe size_t SampleItem::len_at(const This *this, size_t offset) {
+    const SampleItem *_Borrow p = (const SampleItem *_Borrow)this;
+    if (offset == 4) return p->numbers.length();
+    if (offset == 16) return p->values.length();
+    if (offset == 40) return p->links.length();
+    return SIZE_MAX;
+}
+_Unsafe const void *Grid::locate(const This *this, size_t offset, C2TCFieldType type) {
+    const Grid *p = (const Grid *)this;
+    if (offset == 0 && type == c2tc_field_type_token<Grid>) return (const void *)p;
+    if (offset == 0) return c2tc_locate_leaf<FixedArray<SampleItem>>(&p->rows, 0, type);
+    if (offset == 128) return c2tc_locate_leaf<Vec<SampleItem>>(&p->vectors, 0, type);
+    if (offset == 152) return c2tc_locate_leaf<FixedArray<FixedArray<int>>>(&p->matrix, 0, type);
+    return NULL;
+}
+_Unsafe void *Grid::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    Grid *p = (Grid *)this;
+    if (offset == 0 && type == c2tc_field_type_token<Grid>) return (void *)p;
+    if (offset == 0) return c2tc_locate_leaf_mut<FixedArray<SampleItem>>(&p->rows, 0, type);
+    if (offset == 128) return c2tc_locate_leaf_mut<Vec<SampleItem>>(&p->vectors, 0, type);
+    if (offset == 152) return c2tc_locate_leaf_mut<FixedArray<FixedArray<int>>>(&p->matrix, 0, type);
+    return NULL;
+}
+_Unsafe size_t Grid::len_at(const This *this, size_t offset) {
+    const Grid *_Borrow p = (const Grid *_Borrow)this;
+    if (offset == 0) return p->rows.length();
+    if (offset == 128) return p->vectors.length();
+    if (offset == 152) return p->matrix.length();
+    return SIZE_MAX;
+}
+_Safe struct C2TCRecordLayout grid_record(void) { _Unsafe return c2tc_record<Grid>(192); }
+_Safe struct C2TCRecordLayout cell_record(void) { _Unsafe return c2tc_record<SampleItem>(64); }
+_Safe FixedArray<int> numbers(int seed) {
+    Vec<int> values = Vec<int>::new(); values.push(seed); values.push(seed + 1);
+    return FixedArray<int>::from_vec(values);
+}
+_Safe SampleItem cell(int seed) {
+    Vec<int> values = Vec<int>::new(); values.push(seed + 3); values.push(seed + 4);
+    Vec<Ptr<int>> links = Vec<Ptr<int>>::new(); links.push(Ptr<int>::null());
+    SampleItem value = { .value = seed, .numbers = numbers(seed + 1), .values = values,
+        .links = FixedArray<Ptr<int>>::from_vec(links) }; return value;
+}
+_Safe Grid grid(void) {
+    Vec<SampleItem> rows = Vec<SampleItem>::new(); rows.push(cell(10)); rows.push(cell(20));
+    Vec<SampleItem> vectors = Vec<SampleItem>::new(); vectors.push(cell(30)); vectors.push(cell(40));
+    Vec<FixedArray<int>> matrix = Vec<FixedArray<int>>::new(); matrix.push(numbers(50)); matrix.push(numbers(60));
+    Grid value = { .rows = FixedArray<SampleItem>::from_vec(rows), .vectors = vectors,
+        .matrix = FixedArray<FixedArray<int>>::from_vec(matrix) }; return value;
+}
+
+#include "byte_sample.th"
+
+// 将原字节测试的记录编解码原样复用到字段根，验证源/目标布局不同的拥有型写回。
+_Owned struct ByteBatch {
+_Public:
+    ByteSample single;
+    FixedArray<ByteSample> items;
+    ~ByteBatch(ByteBatch this) {}
+};
+_Unsafe const void *ByteBatch::locate(const This *this, size_t offset, C2TCFieldType type) {
+    const ByteBatch *p = (const ByteBatch *)this;
+    if (offset == 0 && type == c2tc_field_type_token<ByteBatch>) return (const void *)p;
+    if (offset == 0) return c2tc_locate_leaf<ByteSample>(&p->single, 0, type);
+    if (offset == 8) return c2tc_locate_leaf<FixedArray<ByteSample>>(&p->items, 0, type);
+    return NULL;
+}
+_Unsafe void *ByteBatch::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    ByteBatch *p = (ByteBatch *)this;
+    if (offset == 0 && type == c2tc_field_type_token<ByteBatch>) return (void *)p;
+    if (offset == 0) return c2tc_locate_leaf_mut<ByteSample>(&p->single, 0, type);
+    if (offset == 8) return c2tc_locate_leaf_mut<FixedArray<ByteSample>>(&p->items, 0, type);
+    return NULL;
+}
+_Unsafe size_t ByteBatch::len_at(const This *this, size_t offset) {
+    const ByteBatch *_Borrow p = (const ByteBatch *_Borrow)this;
+    return offset == 8 ? p->items.length() : SIZE_MAX;
+}
+_Safe int check_record_storage(void) {
+    Vec<ByteSample> items = Vec<ByteSample>::new(); items.push(sample(10, 20)); items.push(sample(30, 40));
+    ByteBatch batch = { .single = sample(1, 2), .items = FixedArray<ByteSample>::from_vec(items) };
+    Value<ByteBatch> owner = Value<ByteBatch>::new(RefCell<ByteBatch>::new(batch));
+    Ptr<ByteBatch> base = Ptr<ByteBatch>::from_stack_single(&_Const owner);
+    _Unsafe {
+        struct C2TCRecordLayout layout = c2tc_record<ByteBatch>(24);
+        Ptr<ByteSample> leaf = c2tc_field_ptr<ByteBatch, ByteSample>(&_Const base, layout, 0);
+        Ptr<FixedArray<ByteSample>> container = c2tc_field_ptr<ByteBatch, FixedArray<ByteSample>>(&_Const base, layout, 8);
+        Ptr<ByteSample> elements = c2tc_array_decay<ByteSample>(&_Const container);
+        C2TCByteReprOps erased = c2tc_erase_byte_repr<ByteSample>(&_Const sample_ops);
+        OriginalAlloc single = c2tc_original_alloc_from_storage<ByteSample>(leaf.storage(), &_Const erased);
+        OriginalAlloc array = c2tc_original_alloc_from_storage<ByteSample>(elements.storage(), &_Const erased);
+        int drops = sample_drops; int update = 51;
+        single.write_bytes(sizeof(int), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update, sizeof(update)));
+        if (sample_drops != drops + 1) return 20;
+        int crossing[2] = {81, 91}; array.write_bytes(sizeof(int), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&crossing[0], sizeof(crossing)));
+        if (sample_drops != drops + 3) return 21;
+        RefImmut<ByteBatch> guard = owner.deref()->borrow_immut();
+        if (guard.deref()->single.left != 1 || *guard.deref()->single.right.get(0) != 51 ||
+            guard.deref()->items.get(0)->left != 10 || *guard.deref()->items.get(0)->right.get(0) != 81 ||
+            guard.deref()->items.get(1)->left != 91 || *guard.deref()->items.get(1)->right.get(0) != 40) return 22;
+        if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 1) return 23;
+    }
+    return 0;
+}
+
+_Safe Ptr<int> nested_number(const Ptr<Grid> *_Borrow base) {
+    Ptr<SampleItem> rows = c2tc_array_field_ptr<Grid, SampleItem>(base, grid_record(), 0);
+    Ptr<SampleItem> second = rows.offset_by(1);
+    Ptr<int> numbers = c2tc_array_field_ptr<SampleItem, int>(&_Const second, cell_record(), 4); return numbers;
+}
+_Safe OriginalAlloc expired(void) {
+    Value<Grid> owner = Value<Grid>::new(RefCell<Grid>::new(grid()));
+    Ptr<Grid> base = Ptr<Grid>::from_stack_single(&_Const owner);
+    Ptr<int> numbers = nested_number(&_Const base);
+    _Unsafe { OriginalAlloc alloc = c2tc_original_alloc_from_storage<int>(numbers.storage(), nullptr); return alloc; }
+}
+_Safe int check(void) {
+    Value<Grid> owner = Value<Grid>::new(RefCell<Grid>::new(grid()));
+    Ptr<Grid> base = Ptr<Grid>::from_stack_single(&_Const owner);
+    Ptr<FixedArray<SampleItem>> array = c2tc_field_ptr<Grid, FixedArray<SampleItem>>(&_Const base, grid_record(), 0);
+    Ptr<SampleItem> rows = c2tc_array_decay<SampleItem>(&_Const array);
+    Ptr<SampleItem> second = rows.offset_by(1);
+    Ptr<int> single = c2tc_field_ptr<SampleItem, int>(&_Const second, cell_record(), 0);
+    Ptr<int> numbers = nested_number(&_Const base);
+    _Unsafe {
+        OriginalAlloc source = c2tc_original_alloc_from_storage<int>(numbers.storage(), nullptr);
+        OriginalAlloc alias = source.clone();
+        if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 1;
+        if (source.byte_length() != 2 * sizeof(int) || source.address() != numbers.address()) return 2;
+        int result[2] = {0}; source.read_bytes(0, SliceMut<unsigned char>::new((unsigned char *_Borrow)(void *)&result[0], sizeof(result)));
+        if (result[0] != 21 || result[1] != 22) return 3;
+        int update = 81; alias.write_bytes(sizeof(int), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update, sizeof(update)));
+        if (numbers.read_at(1) != 81) return 4;
+        OriginalAlloc leaf = c2tc_original_alloc_from_storage<int>(single.storage(), nullptr);
+        update = 91; leaf.write_bytes(0, Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update, sizeof(update)));
+        if (single.read() != 91) return 5;
+        if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 6;
+    }
+    Ptr<FixedArray<FixedArray<int>>> matrix = c2tc_field_ptr<Grid, FixedArray<FixedArray<int>>>(&_Const base, grid_record(), 152);
+    Ptr<FixedArray<int>> lines = c2tc_array_decay<FixedArray<int>>(&_Const matrix);
+    Ptr<FixedArray<int>> second_line = lines.offset_by(1);
+    Ptr<int> elements = c2tc_array_decay<int>(&_Const second_line);
+    _Unsafe {
+        OriginalAlloc nested = c2tc_original_alloc_from_storage<int>(elements.storage(), nullptr);
+        int update[2] = {101, 111}; nested.write_bytes(0, Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update[0], sizeof(update)));
+        if (elements.read() != 101 || elements.read_at(1) != 111) return 7;
+    }
+    Ptr<Vec<SampleItem>> vector = c2tc_field_ptr<Grid, Vec<SampleItem>>(&_Const base, grid_record(), 128);
+    Ptr<SampleItem> vector_elems = c2tc_vec_decay<SampleItem>(&_Const vector);
+    Ptr<int> value = c2tc_field_ptr<SampleItem, int>(&_Const vector_elems, cell_record(), 0);
+    _Unsafe {
+        OriginalAlloc field_nested = c2tc_original_alloc_from_storage<int>(value.storage(), nullptr);
+        int result = 0; field_nested.read_bytes(0, SliceMut<unsigned char>::new((unsigned char *_Borrow)(void *)&result, sizeof(result)));
+        if (result != 30) return 8;
+    }
+    // Whole FixedArray field access uses typed elements rather than a source-layout memcpy.
+    Ptr<FixedArray<SampleItem>> row_container = c2tc_field_ptr<Grid, FixedArray<SampleItem>>(&_Const base, grid_record(), 0);
+    Vec<SampleItem> new_rows = Vec<SampleItem>::new(); new_rows.push(cell(200)); new_rows.push(cell(210));
+    row_container.write(FixedArray<SampleItem>::from_vec(new_rows));
+    if (numbers.read() != 211) return 9;
+    // Stable identity and clone do not read a borrowed or expired payload.
+    Ptr<Grid> heap = Ptr<Grid>::alloc(grid()); Ptr<int> heap_numbers = nested_number(&_Const heap);
+    _Unsafe {
+        OriginalAlloc bytes = c2tc_original_alloc_from_storage<int>(heap_numbers.storage(), nullptr); OriginalAlloc copy = bytes.clone();
+        size_t address = bytes.address(); heap.delete(); if (copy.address() != address) return 10;
+    }
+    // FieldSingle、FieldArray、FieldVec 三种存储；长度查询不额外借用单字段负载。
+    Value<SampleItem> item = Value<SampleItem>::new(RefCell<SampleItem>::new(cell(300)));
+    Ptr<SampleItem> item_base = Ptr<SampleItem>::from_stack_single(&_Const item);
+    Ptr<int> item_value = c2tc_field_ptr<SampleItem, int>(&_Const item_base, cell_record(), 0);
+    Ptr<FixedArray<int>> item_array = c2tc_field_ptr<SampleItem, FixedArray<int>>(&_Const item_base, cell_record(), 4);
+    Ptr<int> item_elements = c2tc_array_decay<int>(&_Const item_array);
+    Ptr<Vec<int>> item_vector = c2tc_field_ptr<SampleItem, Vec<int>>(&_Const item_base, cell_record(), 16);
+    Ptr<int> item_vec = c2tc_vec_decay<int>(&_Const item_vector);
+    _Unsafe {
+        OriginalAlloc leaf = c2tc_original_alloc_from_storage<int>(item_value.storage(), nullptr);
+        OriginalAlloc array = c2tc_original_alloc_from_storage<int>(item_elements.storage(), nullptr);
+        OriginalAlloc vector = c2tc_original_alloc_from_storage<int>(item_vec.storage(), nullptr);
+        { StrongPtr<int> guard_root = item_value.upgrade(); BorrowMut<int> guard = guard_root.borrow_mut(); if (leaf.byte_length() != sizeof(int)) return 11; }
+        int result[2] = {0}; array.read_bytes(0, SliceMut<unsigned char>::new((unsigned char *_Borrow)(void *)&result[0], sizeof(result)));
+        if (result[0] != 301 || result[1] != 302) return 12;
+        int update = 401; vector.write_bytes(sizeof(int), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update, sizeof(update)));
+        if (item_vec.read_at(1) != 401) return 13;
+        Vec<int> replacement = Vec<int>::new(); replacement.push(501); item_array.write(FixedArray<int>::from_vec(replacement));
+        if (array.byte_length() != sizeof(int)) return 14;
+        if (item.strong_ref_count() != 1 || item.deref()->borrow_count.get() != 0) return 15;
+    }
+    int records = check_record_storage(); return records;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) return check();
+    if (argc == 2) { OriginalAlloc dead = expired(); size_t length = dead.byte_length(); return (int)length; }
+    Ptr<Grid> base = Ptr<Grid>::alloc(grid()); Ptr<int> numbers = nested_number(&_Const base);
+    _Unsafe {
+        OriginalAlloc alloc = c2tc_original_alloc_from_storage<int>(numbers.storage(), nullptr); unsigned char bytes[sizeof(int) * 3] = {0};
+        if (argc == 3) { base.delete(); alloc.read_bytes(0, SliceMut<unsigned char>::new(&_Mut bytes[0], 1)); }
+        if (argc == 4) { StrongPtr<int> guard_root = numbers.upgrade(); BorrowRef<int> guard = guard_root.borrow(); alloc.write_bytes(0, Slice<unsigned char>::new(&_Const bytes[0], 1)); }
+        if (argc == 5) { StrongPtr<int> guard_root = numbers.upgrade(); BorrowMut<int> guard = guard_root.borrow_mut(); alloc.read_bytes(0, SliceMut<unsigned char>::new(&_Mut bytes[0], 1)); }
+        if (argc == 6) alloc.read_bytes(2 * sizeof(int), SliceMut<unsigned char>::new(&_Mut bytes[0], 1));
+        if (argc == 7) alloc.write_bytes(SIZE_MAX, Slice<unsigned char>::new(&_Const bytes[0], 1));
+        if (argc == 8) alloc.delete();
+        if (argc == 9 || argc == 10) {
+            Ptr<SampleItem> root = Ptr<SampleItem>::alloc(cell(1));
+            Ptr<int> field = c2tc_field_ptr<SampleItem, int>(&_Const root, cell_record(), 0);
+            OriginalAlloc single = c2tc_original_alloc_from_storage<int>(field.storage(), nullptr);
+            if (argc == 9) { root.delete(); single.read_bytes(0, SliceMut<unsigned char>::new(&_Mut bytes[0], 1)); }
+            else single.delete();
+        }
+    }
+    base.delete(); return 0;
+}

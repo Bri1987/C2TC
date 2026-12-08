@@ -1,0 +1,1863 @@
+#include "c2tc_runtime.th"
+#include "cctype/cctype.th"
+#include "cmath/cmath.th"
+#include "cstr.th"
+#include "cstring/cstring.th"
+#include "field.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "reinterpret.th"
+#include "static_storage.th"
+#include "stdio/stdio.th"
+#include "void.th"
+/*
+  Copyright (c) 2009-2017 Dave Gamble and cJSON contributors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+*/
+
+/* disable warnings about old C89 functions in MSVC */
+
+#include <ctype.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <limits.h>
+#include <math.h>
+#include <float.h>
+#include <math.h>
+
+#include "cJSON_Utils.th"
+
+_Safe static Ptr<unsigned char> cjson_utils_cJSONUtils_strdup(const Ptr<unsigned char> string) {
+  size_t length = 0;
+  Ptr<unsigned char> copy = Ptr<unsigned char>::null();
+
+  length = ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(string))))) +
+           ((unsigned long)1);
+  copy = c2tc_ptr_from_any_owned<unsigned char>(cJSON_malloc(length), nullptr);
+  if ((copy).is_null()) {
+    Ptr<unsigned char> __c2tc_return = Ptr<unsigned char>::null();
+    return __c2tc_return;
+  }
+  c2tc_discard<AnyPtr>(refcount_memcpy(c2tc_ptr_to_any<unsigned char>(&_Const(copy), nullptr),
+      c2tc_ptr_to_any<unsigned char>(&_Const(string), nullptr), length));
+
+  Ptr<unsigned char> __c2tc_return_2 = copy;
+  return __c2tc_return_2;
+}
+
+/* string comparison which doesn't consider NULL pointers equal */
+_Safe static int cjson_utils_compare_strings(
+    Ptr<unsigned char> string1, Ptr<unsigned char> string2, const int case_sensitive) {
+  if (((string1).is_null()) || ((string2).is_null())) {
+    int __c2tc_return = 1;
+    return __c2tc_return;
+  }
+
+  if ((string1).eq(&_Const(string2))) {
+    int __c2tc_return_2 = 0;
+    return __c2tc_return_2;
+  }
+
+  if (case_sensitive) {
+    int __c2tc_return_3 = refcount_strcmp(c2tc_reinterpret_cast<unsigned char, char>(&_Const(string1)),
+        c2tc_reinterpret_cast<unsigned char, char>(&_Const(string2)));
+    return __c2tc_return_3;
+  }
+
+  for (; refcount_tolower(((int)((string1).read()))) == refcount_tolower(((int)((string2).read())));
+      (void)(string1).advance(1), (string2).advance(1)) {
+    if (((int)((string1).read())) == '\0') {
+      int __c2tc_return_4 = 0;
+      return __c2tc_return_4;
+    }
+  }
+
+  int __c2tc_return_5 = refcount_tolower(((int)((string1).read()))) - refcount_tolower(((int)((string2).read())));
+  return __c2tc_return_5;
+}
+
+/* securely comparison of floating-point variables */
+_Safe static cJSON_bool cjson_utils_compare_double(double a, double b) {
+  double maxVal = refcount_fabs(a) > refcount_fabs(b) ? refcount_fabs(a) : refcount_fabs(b);
+  int __c2tc_return = (refcount_fabs(a - b) <= maxVal * 2.2204460492503131e-16);
+  return __c2tc_return;
+}
+
+/* Compare the next path element of two JSON pointers, two NULL pointers are considered unequal: */
+_Safe static int cjson_utils_compare_pointers(
+    Ptr<unsigned char> name, Ptr<unsigned char> pointer, const int case_sensitive) {
+  if (((name).is_null()) || ((pointer).is_null())) {
+    int __c2tc_return = ((cJSON_bool)0);
+    return __c2tc_return;
+  }
+
+  for (; (((int)((name).read())) != '\0') && (((int)((pointer).read())) != '\0') && (((int)((pointer).read())) != '/');
+      (void)(name).advance(1), (pointer).advance(1)) /* compare until next '/' */
+  {
+    if (((int)((pointer).read())) == '~') {
+      /* check for escaped '~' (~0) and '/' (~1) */
+      if (((((int)((pointer).read_at((ptrdiff_t)(1)))) != '0') || (((int)((name).read())) != '~')) &&
+          ((((int)((pointer).read_at((ptrdiff_t)(1)))) != '1') || (((int)((name).read())) != '/'))) {
+        /* invalid escape sequence or wrong character in *name */
+        int __c2tc_return_2 = ((cJSON_bool)0);
+        return __c2tc_return_2;
+      } else {
+        (pointer).advance(1);
+      }
+    } else if ((!case_sensitive &&
+                   (refcount_tolower(((int)((name).read()))) != refcount_tolower(((int)((pointer).read()))))) ||
+               (case_sensitive && (((int)((name).read())) != ((int)((pointer).read()))))) {
+      int __c2tc_return_3 = ((cJSON_bool)0);
+      return __c2tc_return_3;
+    }
+  }
+  if (((((int)((pointer).read())) != 0) && (((int)((pointer).read())) != '/')) != (((int)((name).read())) != 0)) {
+    /* one string has ended, the other not */
+    int __c2tc_return_4 = ((cJSON_bool)0);
+    return __c2tc_return_4;
+    ;
+  }
+
+  int __c2tc_return_5 = ((cJSON_bool)1);
+  return __c2tc_return_5;
+}
+
+/* calculate the length of a string if encoded as JSON pointer with ~0 and ~1 escape sequences */
+_Safe static unsigned long cjson_utils_pointer_encoded_length(Ptr<unsigned char> string) {
+  size_t length;
+  for (length = 0; ((int)((string).read())) != '\0'; (void)(string).advance(1), length++) {
+    /* character needs to be escaped? */
+    if ((((int)((string).read())) == '~') || (((int)((string).read())) == '/')) {
+      length++;
+    }
+  }
+
+  unsigned long __c2tc_return = length;
+  return __c2tc_return;
+}
+
+/* copy a string while escaping '~' and '/' with ~0 and ~1 JSON pointer escape codes */
+_Safe static void cjson_utils_encode_string_as_pointer(Ptr<unsigned char> destination, Ptr<unsigned char> source) {
+  for (; ((int)((source).read_at((ptrdiff_t)(0)))) != '\0'; (void)(source).advance(1), (destination).advance(1)) {
+    if (((int)((source).read_at((ptrdiff_t)(0)))) == '/') {
+      {
+        ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+        (destination).write_at(__c2tc_index, ((unsigned char)('~')));
+      }
+      {
+        ptrdiff_t __c2tc_index = (ptrdiff_t)(1);
+        (destination).write_at(__c2tc_index, ((unsigned char)('1')));
+      }
+      (destination).advance(1);
+    } else if (((int)((source).read_at((ptrdiff_t)(0)))) == '~') {
+      {
+        ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+        (destination).write_at(__c2tc_index, ((unsigned char)('~')));
+      }
+      {
+        ptrdiff_t __c2tc_index = (ptrdiff_t)(1);
+        (destination).write_at(__c2tc_index, ((unsigned char)('0')));
+      }
+      (destination).advance(1);
+    } else {
+      {
+        ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+        (destination).write_at(__c2tc_index, (source).read_at((ptrdiff_t)(0)));
+      }
+    }
+  }
+
+  {
+    ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+    (destination).write_at(__c2tc_index, ((unsigned char)('\0')));
+  }
+}
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_child, (cJSON), (Ptr<cJSON>), child)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_next, (cJSON), (Ptr<cJSON>), next)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_string, (cJSON), (Ptr<char>), string)
+_Safe Ptr<char> cJSONUtils_FindPointerFromObjectTo(const Ptr<cJSON> object, const Ptr<cJSON> target) {
+  size_t child_index = 0;
+  Ptr<cJSON> current_child = Ptr<cJSON>::null();
+
+  if (((object).is_null()) || ((target).is_null())) {
+    Ptr<char> __c2tc_return = Ptr<char>::null();
+    return __c2tc_return;
+  }
+
+  if ((object).eq(&_Const(target))) {
+    /* found */
+    Ptr<char> __c2tc_return_2 = c2tc_reinterpret_cast_owned<unsigned char, char>(
+        cjson_utils_cJSONUtils_strdup(c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const ""))));
+    return __c2tc_return_2;
+  }
+
+  /* recursively search all children of the object or array */
+  for (current_child = __c2tc_cJSON_child_read(&_Const(object)); (!((current_child).is_null())); (void)(({
+         C2TC_EXPR_SCOPE {
+           Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_child));
+           current_child = __c2tc_rhs;
+         }
+       })),
+      child_index++) {
+    Ptr<unsigned char> target_pointer = c2tc_reinterpret_cast_owned<char, unsigned char>(
+        cJSONUtils_FindPointerFromObjectTo((current_child).clone(), (target).clone()));
+    /* found the target? */
+    if ((!((target_pointer).is_null()))) {
+      if (cJSON_IsArray((object).clone())) {
+        /* reserve enough memory for a 64 bit integer + '/' and '\0' */
+        Ptr<unsigned char> full_pointer = c2tc_ptr_from_any_owned<unsigned char>(
+            cJSON_malloc(((unsigned long)(refcount_strlen(
+                             c2tc_reinterpret_cast<unsigned char, char>(&_Const(target_pointer))))) +
+                         20 + ((unsigned long)2)),
+            nullptr);
+        /* check if conversion to unsigned long is valid
+         * This should be eliminated at compile time by dead code elimination
+         * if size_t is an alias of unsigned long, or if it is bigger */
+        if (child_index > (9223372036854775807L * 2UL + 1UL)) {
+          cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(target_pointer), nullptr));
+          cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(full_pointer), nullptr));
+          Ptr<char> __c2tc_return_3 = Ptr<char>::null();
+          return __c2tc_return_3;
+        }
+        ({
+          C2TC_EXPR_SCOPE {
+            Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer));
+            unsigned long __c2tc_format_arg_2 = (unsigned long)child_index;
+            Ptr<char> __c2tc_format_arg_3 = c2tc_reinterpret_cast_owned<unsigned char, char>((target_pointer).clone());
+            StrongPtr<char> __c2tc_format_arg_3_root = __c2tc_format_arg_3.upgrade();
+            ByteSliceBorrow<char> __c2tc_format_arg_3_guard =
+                ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_3_root, 0, 0, 1);
+            c2tc_native_sprintf(
+                __c2tc_format_arg_0, "/%lu%s", __c2tc_format_arg_2, __c2tc_format_arg_3_guard.read_data());
+          }
+        }); /* /<array_index><path> */
+        cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(target_pointer), nullptr));
+
+        Ptr<char> __c2tc_return_4 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer));
+        return __c2tc_return_4;
+      }
+
+      if (cJSON_IsObject((object).clone())) {
+        Ptr<unsigned char> full_pointer = c2tc_ptr_from_any_owned<unsigned char>(
+            cJSON_malloc(((unsigned long)(refcount_strlen(
+                             c2tc_reinterpret_cast<unsigned char, char>(&_Const(target_pointer))))) +
+                         cjson_utils_pointer_encoded_length(c2tc_reinterpret_cast_owned<char, unsigned char>(
+                             __c2tc_cJSON_string_read(&_Const(current_child)))) +
+                         2),
+            nullptr);
+        {
+          ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+          (full_pointer).write_at(__c2tc_index, ((unsigned char)('/')));
+        }
+        cjson_utils_encode_string_as_pointer((full_pointer).offset_by((ptrdiff_t)(1)),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(current_child))));
+        c2tc_discard<Ptr<char>>(refcount_strcat(c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer)),
+            c2tc_reinterpret_cast<unsigned char, char>(&_Const(target_pointer))));
+        cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(target_pointer), nullptr));
+
+        Ptr<char> __c2tc_return_5 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer));
+        return __c2tc_return_5;
+      }
+
+      /* reached leaf of the tree, found nothing */
+      cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(target_pointer), nullptr));
+      Ptr<char> __c2tc_return_6 = Ptr<char>::null();
+      return __c2tc_return_6;
+    }
+  }
+
+  /* not found */
+  Ptr<char> __c2tc_return_7 = Ptr<char>::null();
+  return __c2tc_return_7;
+}
+
+/* non broken version of cJSON_GetArrayItem */
+_Safe static Ptr<cJSON> cjson_utils_get_array_item(Ptr<cJSON> array, unsigned long item) {
+  Ptr<cJSON> child = (!((array).is_null())) ? __c2tc_cJSON_child_read(&_Const(array)) : Ptr<cJSON>::null();
+  while (((!((child).is_null()))) && (item > 0)) {
+    item--;
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(child));
+      child = __c2tc_rhs;
+    }
+  }
+
+  Ptr<cJSON> __c2tc_return = child;
+  return __c2tc_return;
+}
+
+_Safe static int cjson_utils_decode_array_index_from_pointer(
+    const Ptr<unsigned char> pointer, const Ptr<unsigned long> index) {
+  size_t parsed_index = 0;
+  size_t position = 0;
+
+  if ((((int)((pointer).read_at((ptrdiff_t)(0)))) == '0') &&
+      ((((int)((pointer).read_at((ptrdiff_t)(1)))) != '\0') && (((int)((pointer).read_at((ptrdiff_t)(1)))) != '/'))) {
+    /* leading zeroes are not permitted */
+    int __c2tc_return = 0;
+    return __c2tc_return;
+  }
+
+  for (position = 0; (((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) >= '0') &&
+                     (((int)((pointer).read_at((ptrdiff_t)(0)))) <= '9');
+      position++) {
+    parsed_index = (10 * parsed_index) +
+                   (size_t)(((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) - '0');
+  }
+
+  if ((((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) != '\0') &&
+      (((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) != '/')) {
+    int __c2tc_return_2 = 0;
+    return __c2tc_return_2;
+  }
+
+  (index).write(parsed_index);
+
+  int __c2tc_return_3 = 1;
+  return __c2tc_return_3;
+}
+
+_Safe static Ptr<cJSON> cjson_utils_get_item_from_pointer(
+    const Ptr<cJSON> object, Ptr<char> pointer, const int case_sensitive) {
+  Ptr<cJSON> current_element = (object).clone();
+
+  if ((pointer).is_null()) {
+    Ptr<cJSON> __c2tc_return = Ptr<cJSON>::null();
+    return __c2tc_return;
+  }
+
+  /* follow path of the pointer */
+  while (((pointer).read_at((ptrdiff_t)(0)) == '/') && ((!((current_element).is_null())))) {
+    (pointer).advance(1);
+    if (cJSON_IsArray((current_element).clone())) {
+      Value<unsigned long> index = c2tc_value_new<unsigned long>(0);
+      if (!cjson_utils_decode_array_index_from_pointer(c2tc_reinterpret_cast<char, unsigned char>(&_Const(pointer)),
+              Ptr<unsigned long>::from_stack_single(&_Const(index)))) {
+        Ptr<cJSON> __c2tc_return_2 = Ptr<cJSON>::null();
+        return __c2tc_return_2;
+      }
+
+      {
+        Ptr<cJSON> __c2tc_rhs =
+            cjson_utils_get_array_item((current_element).clone(), c2tc_value_read<unsigned long>(&_Const(index)));
+        current_element = __c2tc_rhs;
+      }
+    } else if (cJSON_IsObject((current_element).clone())) {
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_child_read(&_Const(current_element));
+        current_element = __c2tc_rhs;
+      }
+      /* GetObjectItem. */
+      while (((!((current_element).is_null()))) &&
+             !cjson_utils_compare_pointers(
+                 c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(current_element))),
+                 c2tc_reinterpret_cast<char, unsigned char>(&_Const(pointer)), case_sensitive)) {
+        {
+          Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_element));
+          current_element = __c2tc_rhs;
+        }
+      }
+    } else {
+      Ptr<cJSON> __c2tc_return_3 = Ptr<cJSON>::null();
+      return __c2tc_return_3;
+    }
+
+    /* skip to the next path token or end of string */
+    while (((pointer).read_at((ptrdiff_t)(0)) != '\0') && ((pointer).read_at((ptrdiff_t)(0)) != '/')) {
+      (pointer).advance(1);
+    }
+  }
+
+  Ptr<cJSON> __c2tc_return_4 = current_element;
+  return __c2tc_return_4;
+}
+
+_Safe Ptr<cJSON> cJSONUtils_GetPointer(const Ptr<cJSON> object, Ptr<char> pointer) {
+  Ptr<cJSON> __c2tc_return = cjson_utils_get_item_from_pointer((object).clone(), (pointer).clone(), ((cJSON_bool)0));
+  return __c2tc_return;
+}
+
+_Safe Ptr<cJSON> cJSONUtils_GetPointerCaseSensitive(const Ptr<cJSON> object, Ptr<char> pointer) {
+  Ptr<cJSON> __c2tc_return = cjson_utils_get_item_from_pointer((object).clone(), (pointer).clone(), ((cJSON_bool)1));
+  return __c2tc_return;
+}
+
+/* JSON Patch implementation. */
+_Safe static void cjson_utils_decode_pointer_inplace(Ptr<unsigned char> string) {
+  Ptr<unsigned char> decoded_string = (string).clone();
+
+  if ((string).is_null()) {
+    return;
+  }
+
+  for (; (string).read(); (void)(decoded_string).advance(1), (string).advance(1)) {
+    if (((int)((string).read_at((ptrdiff_t)(0)))) == '~') {
+      if (((int)((string).read_at((ptrdiff_t)(1)))) == '0') {
+        {
+          ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+          (decoded_string).write_at(__c2tc_index, ((unsigned char)('~')));
+        }
+      } else if (((int)((string).read_at((ptrdiff_t)(1)))) == '1') {
+        {
+          ptrdiff_t __c2tc_index = (ptrdiff_t)(1);
+          (decoded_string).write_at(__c2tc_index, ((unsigned char)('/')));
+        }
+      } else {
+        /* invalid escape sequence */
+        return;
+      }
+
+      (string).advance(1);
+    }
+  }
+
+  {
+    ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+    (decoded_string).write_at(__c2tc_index, ((unsigned char)('\0')));
+  }
+}
+
+/* non-broken cJSON_DetachItemFromArray */
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_prev, (cJSON), (Ptr<cJSON>), prev)
+_Safe static Ptr<cJSON> cjson_utils_detach_item_from_array(Ptr<cJSON> array, unsigned long which) {
+  Ptr<cJSON> c = __c2tc_cJSON_child_read(&_Const(array));
+  while ((!((c).is_null())) && (which > 0)) {
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(c));
+      c = __c2tc_rhs;
+    }
+    which--;
+  }
+  if ((c).is_null()) {
+    /* item doesn't exist */
+    Ptr<cJSON> __c2tc_return = Ptr<cJSON>::null();
+    return __c2tc_return;
+  }
+  if ((!(c2tc_ptr_eq_owned<Ptr<cJSON>>((c).clone(), __c2tc_cJSON_child_read(&_Const(array)))))) {
+    /* not the first element */
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(c));
+      Ptr<cJSON> __c2tc_target = __c2tc_cJSON_prev_read(&_Const(c));
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const __c2tc_target, __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+      c2tc_discard<Ptr<cJSON>>(__c2tc_target);
+    }
+  }
+  if ((!(__c2tc_cJSON_next_is_null(&_Const(c))))) {
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_prev_read(&_Const(c));
+      Ptr<cJSON> __c2tc_target = __c2tc_cJSON_next_read(&_Const(c));
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      c2tc_discard<Ptr<cJSON>>(__c2tc_target);
+    }
+  }
+  if (c2tc_ptr_eq_owned<Ptr<cJSON>>((c).clone(), __c2tc_cJSON_child_read(&_Const(array)))) {
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(c));
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(array), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+    }
+  } else if (__c2tc_cJSON_next_is_null(&_Const(c))) {
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_prev_read(&_Const(c));
+      Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(array));
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      c2tc_discard<Ptr<cJSON>>(__c2tc_target);
+    }
+  }
+  /* make sure the detached item doesn't point anywhere anymore */
+  {
+    Ptr<cJSON> __c2tc_rhs = ({
+      Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
+      C2TC_EXPR_SCOPE {
+        c2tc_field_write<cJSON, Ptr<cJSON>>(
+            &_Const(c), __c2tc_cJSON_next_get_mut<cJSON>, c2tc_clone<Ptr<cJSON>>(&_Const __c2tc_rhs));
+      }
+      __c2tc_rhs;
+    });
+    c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(c), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+  }
+
+  Ptr<cJSON> __c2tc_return_2 = c;
+  return __c2tc_return_2;
+}
+
+/* detach an item at the given path */
+_Safe static Ptr<cJSON> cjson_utils_detach_path(Ptr<cJSON> object, Ptr<unsigned char> path, const int case_sensitive) {
+  unsigned int __c2tc_jump = 0;
+
+  Ptr<unsigned char> parent_pointer = Ptr<unsigned char>::null();
+  Ptr<unsigned char> child_pointer = Ptr<unsigned char>::null();
+  Ptr<cJSON> parent = Ptr<cJSON>::null();
+  Ptr<cJSON> detached_item = Ptr<cJSON>::null();
+
+  /* copy path and split it in parent and child */
+  parent_pointer = cjson_utils_cJSONUtils_strdup((path).clone());
+  {
+    do {
+      do {
+        if ((parent_pointer).is_null()) {
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        }
+
+        child_pointer = c2tc_reinterpret_cast_owned<char, unsigned char>(
+            refcount_strrchr(c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), '/')); /* last '/' */
+        if ((child_pointer).is_null()) {
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        }
+        /* split strings */
+        {
+          ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+          (child_pointer).write_at(__c2tc_index, ((unsigned char)('\0')));
+        }
+        (child_pointer).advance(1);
+
+        parent = cjson_utils_get_item_from_pointer(
+            (object).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), case_sensitive);
+        cjson_utils_decode_pointer_inplace((child_pointer).clone());
+
+        if (cJSON_IsArray((parent).clone())) {
+          Value<unsigned long> index = c2tc_value_new<unsigned long>(0);
+          if (!cjson_utils_decode_array_index_from_pointer(
+                  (child_pointer).clone(), Ptr<unsigned long>::from_stack_single(&_Const(index)))) {
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+          detached_item =
+              cjson_utils_detach_item_from_array((parent).clone(), c2tc_value_read<unsigned long>(&_Const(index)));
+        } else if (cJSON_IsObject((parent).clone())) {
+          detached_item = cJSON_DetachItemFromObject(
+              (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)));
+        } else {
+          /* Couldn't find object to remove child from. */
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        }
+
+      } while (0);
+      if (__c2tc_jump == 1)
+        __c2tc_jump = 0;
+      if (__c2tc_jump != 0)
+        break;
+      for (;;) {
+        do {
+          if ((!((parent_pointer).is_null()))) {
+            cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(parent_pointer), nullptr));
+          }
+
+          Ptr<cJSON> __c2tc_return = detached_item;
+          return __c2tc_return;
+
+        } while (0);
+        if (__c2tc_jump != 1)
+          break;
+        __c2tc_jump = 0;
+      }
+    } while (0);
+  }
+  c2tc_missing_return();
+}
+
+/* sort lists using mergesort */
+_Safe static Ptr<cJSON> cjson_utils_sort_list(Ptr<cJSON> list, const int case_sensitive) {
+  Ptr<cJSON> first = (list).clone();
+  Ptr<cJSON> second = (list).clone();
+  Ptr<cJSON> current_item = (list).clone();
+  Ptr<cJSON> result = (list).clone();
+  Ptr<cJSON> result_tail = Ptr<cJSON>::null();
+
+  if (((list).is_null()) || (__c2tc_cJSON_next_is_null(&_Const(list)))) {
+    /* One entry is sorted already. */
+    Ptr<cJSON> __c2tc_return = result;
+    return __c2tc_return;
+  }
+
+  while (((!((current_item).is_null()))) && ((!(__c2tc_cJSON_next_is_null(&_Const(current_item))))) &&
+         (cjson_utils_compare_strings(
+              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(current_item))),
+              c2tc_reinterpret_cast_owned<char, unsigned char>(
+                  __c2tc_cJSON_string_read_value(__c2tc_cJSON_next_read(&_Const(current_item)))),
+              case_sensitive) < 0)) {
+    /* Test for list sorted. */
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_item));
+      current_item = __c2tc_rhs;
+    }
+  }
+  if (((current_item).is_null()) || (__c2tc_cJSON_next_is_null(&_Const(current_item)))) {
+    /* Leave sorted lists unmodified. */
+    Ptr<cJSON> __c2tc_return_2 = result;
+    return __c2tc_return_2;
+  }
+
+  /* reset pointer to the beginning */
+  current_item = (list).clone();
+  while ((!((current_item).is_null()))) {
+    /* Walk two pointers to find the middle. */
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(second));
+      second = __c2tc_rhs;
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_item));
+      current_item = __c2tc_rhs;
+    }
+    /* advances current_item two steps at a time */
+    if ((!((current_item).is_null()))) {
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_item));
+        current_item = __c2tc_rhs;
+      }
+    }
+  }
+  if (((!((second).is_null()))) && ((!(__c2tc_cJSON_prev_is_null(&_Const(second)))))) {
+    /* Split the lists */
+    {
+      Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
+      Ptr<cJSON> __c2tc_target = __c2tc_cJSON_prev_read(&_Const(second));
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const __c2tc_target, __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+      c2tc_discard<Ptr<cJSON>>(__c2tc_target);
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(second), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    }
+  }
+
+  /* Recursively sort the sub-lists. */
+  {
+    Ptr<cJSON> __c2tc_rhs = cjson_utils_sort_list((first).clone(), case_sensitive);
+    first = __c2tc_rhs;
+  }
+  {
+    Ptr<cJSON> __c2tc_rhs = cjson_utils_sort_list((second).clone(), case_sensitive);
+    second = __c2tc_rhs;
+  }
+  result = Ptr<cJSON>::null();
+
+  /* Merge the sub-lists */
+  while (((!((first).is_null()))) && ((!((second).is_null())))) {
+    Ptr<cJSON> smaller = Ptr<cJSON>::null();
+    if (cjson_utils_compare_strings(
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(first))),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(second))),
+            case_sensitive) < 0) {
+      smaller = (first).clone();
+    } else {
+      smaller = (second).clone();
+    }
+
+    if ((result).is_null()) {
+      /* start merged list with the smaller element */
+      result_tail = (smaller).clone();
+      result = (smaller).clone();
+    } else {
+      /* add smaller element to the list */
+      {
+        Ptr<cJSON> __c2tc_rhs = (smaller).clone();
+        c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(result_tail), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+      }
+      {
+        Ptr<cJSON> __c2tc_rhs = (result_tail).clone();
+        c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(smaller), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      }
+      result_tail = (smaller).clone();
+    }
+
+    if ((first).eq(&_Const(smaller))) {
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(first));
+        first = __c2tc_rhs;
+      }
+    } else {
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(second));
+        second = __c2tc_rhs;
+      }
+    }
+  }
+
+  if ((!((first).is_null()))) {
+    /* Append rest of first list. */
+    if ((result).is_null()) {
+      Ptr<cJSON> __c2tc_return_3 = first;
+      return __c2tc_return_3;
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = (first).clone();
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(result_tail), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = (result_tail).clone();
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(first), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    }
+  }
+  if ((!((second).is_null()))) {
+    /* Append rest of second list */
+    if ((result).is_null()) {
+      Ptr<cJSON> __c2tc_return_4 = second;
+      return __c2tc_return_4;
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = (second).clone();
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(result_tail), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = (result_tail).clone();
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(second), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    }
+  }
+
+  Ptr<cJSON> __c2tc_return_5 = result;
+  return __c2tc_return_5;
+}
+
+_Safe static void cjson_utils_sort_object(const Ptr<cJSON> object, const int case_sensitive) {
+  if ((object).is_null()) {
+    return;
+  }
+  {
+    Ptr<cJSON> __c2tc_rhs = cjson_utils_sort_list(__c2tc_cJSON_child_read(&_Const(object)), case_sensitive);
+    c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(object), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+  }
+}
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_type, (cJSON), (int), type)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_valueint, (cJSON), (int), valueint)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_valuedouble, (cJSON), (double), valuedouble)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_valuestring, (cJSON), (Ptr<char>), valuestring)
+_Safe static int cjson_utils_compare_json(Ptr<cJSON> a, Ptr<cJSON> b, const int case_sensitive) {
+  if (((a).is_null()) || ((b).is_null()) ||
+      ((__c2tc_cJSON_type_read(&_Const(a)) & 0xFF) != (__c2tc_cJSON_type_read(&_Const(b)) & 0xFF))) {
+    /* mismatched type. */
+    int __c2tc_return = ((cJSON_bool)0);
+    return __c2tc_return;
+  }
+  switch (__c2tc_cJSON_type_read(&_Const(a)) & 0xFF) {
+  case (1 << 3):
+    /* numeric mismatch. */
+    if ((__c2tc_cJSON_valueint_read(&_Const(a)) != __c2tc_cJSON_valueint_read(&_Const(b))) ||
+        (!cjson_utils_compare_double(
+            __c2tc_cJSON_valuedouble_read(&_Const(a)), __c2tc_cJSON_valuedouble_read(&_Const(b))))) {
+      int __c2tc_return_2 = ((cJSON_bool)0);
+      return __c2tc_return_2;
+    } else {
+      int __c2tc_return_3 = ((cJSON_bool)1);
+      return __c2tc_return_3;
+    }
+
+  case (1 << 4):
+    /* string mismatch. */
+    if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(a)), __c2tc_cJSON_valuestring_read(&_Const(b))) != 0) {
+      int __c2tc_return_4 = ((cJSON_bool)0);
+      return __c2tc_return_4;
+    } else {
+      int __c2tc_return_5 = ((cJSON_bool)1);
+      return __c2tc_return_5;
+    }
+
+  case (1 << 5):
+    for (({
+           C2TC_EXPR_SCOPE {
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_child_read(&_Const(a));
+               a = __c2tc_rhs;
+             }
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_child_read(&_Const(b));
+               b = __c2tc_rhs;
+             }
+           }
+         });
+        ((!((a).is_null()))) && ((!((b).is_null()))); ({
+          C2TC_EXPR_SCOPE {
+            {
+              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a));
+              a = __c2tc_rhs;
+            }
+            {
+              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b));
+              b = __c2tc_rhs;
+            }
+          }
+        })) {
+      cJSON_bool identical = cjson_utils_compare_json((a).clone(), (b).clone(), case_sensitive);
+      if (!identical) {
+        int __c2tc_return_6 = ((cJSON_bool)0);
+        return __c2tc_return_6;
+      }
+    }
+
+    /* array size mismatch? (one of both children is not NULL) */
+    if (((!((a).is_null()))) || ((!((b).is_null())))) {
+      int __c2tc_return_7 = ((cJSON_bool)0);
+      return __c2tc_return_7;
+    } else {
+      int __c2tc_return_8 = ((cJSON_bool)1);
+      return __c2tc_return_8;
+    }
+
+  case (1 << 6):
+    cjson_utils_sort_object((a).clone(), case_sensitive);
+    cjson_utils_sort_object((b).clone(), case_sensitive);
+    for (({
+           C2TC_EXPR_SCOPE {
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_child_read(&_Const(a));
+               a = __c2tc_rhs;
+             }
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_child_read(&_Const(b));
+               b = __c2tc_rhs;
+             }
+           }
+         });
+        ((!((a).is_null()))) && ((!((b).is_null()))); ({
+          C2TC_EXPR_SCOPE {
+            {
+              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a));
+              a = __c2tc_rhs;
+            }
+            {
+              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b));
+              b = __c2tc_rhs;
+            }
+          }
+        })) {
+      cJSON_bool identical = ((cJSON_bool)0);
+      /* compare object keys */
+      if (cjson_utils_compare_strings(
+              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(a))),
+              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(b))), case_sensitive)) {
+        /* missing member */
+        int __c2tc_return_9 = ((cJSON_bool)0);
+        return __c2tc_return_9;
+      }
+      identical = cjson_utils_compare_json((a).clone(), (b).clone(), case_sensitive);
+      if (!identical) {
+        int __c2tc_return_10 = ((cJSON_bool)0);
+        return __c2tc_return_10;
+      }
+    }
+
+    /* object length mismatch (one of both children is not null) */
+    if (((!((a).is_null()))) || ((!((b).is_null())))) {
+      int __c2tc_return_11 = ((cJSON_bool)0);
+      return __c2tc_return_11;
+    } else {
+      int __c2tc_return_12 = ((cJSON_bool)1);
+      return __c2tc_return_12;
+    }
+
+  default:
+    break;
+  }
+
+  /* null, true or false */
+  int __c2tc_return_13 = ((cJSON_bool)1);
+  return __c2tc_return_13;
+}
+
+/* non broken version of cJSON_InsertItemInArray */
+_Safe static int cjson_utils_insert_item_in_array(Ptr<cJSON> array, unsigned long which, Ptr<cJSON> newitem) {
+  Ptr<cJSON> child = __c2tc_cJSON_child_read(&_Const(array));
+  while ((!((child).is_null())) && (which > 0)) {
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(child));
+      child = __c2tc_rhs;
+    }
+    which--;
+  }
+  if (which > 0) {
+    /* item is after the end of the array */
+    int __c2tc_return = 0;
+    return __c2tc_return;
+  }
+  if ((child).is_null()) {
+    cJSON_AddItemToArray((array).clone(), (newitem).clone());
+    int __c2tc_return_2 = 1;
+    return __c2tc_return_2;
+  }
+
+  /* insert into the linked list */
+  {
+    Ptr<cJSON> __c2tc_rhs = (child).clone();
+    c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(newitem), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+  }
+  {
+    Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_prev_read(&_Const(child));
+    c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(newitem), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+  }
+  {
+    Ptr<cJSON> __c2tc_rhs = (newitem).clone();
+    c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(child), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+  }
+
+  /* was it at the beginning */
+  if (c2tc_ptr_eq_owned<Ptr<cJSON>>((child).clone(), __c2tc_cJSON_child_read(&_Const(array)))) {
+    {
+      Ptr<cJSON> __c2tc_rhs = (newitem).clone();
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const(array), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+    }
+  } else {
+    {
+      Ptr<cJSON> __c2tc_rhs = (newitem).clone();
+      Ptr<cJSON> __c2tc_target = __c2tc_cJSON_prev_read(&_Const(newitem));
+      c2tc_field_write<cJSON, Ptr<cJSON>>(&_Const __c2tc_target, __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+      c2tc_discard<Ptr<cJSON>>(__c2tc_target);
+    }
+  }
+
+  int __c2tc_return_3 = 1;
+  return __c2tc_return_3;
+}
+
+_Safe static Ptr<cJSON> cjson_utils_get_object_item(const Ptr<cJSON> object, Ptr<char> name, const int case_sensitive) {
+  if (case_sensitive) {
+    Ptr<cJSON> __c2tc_return = cJSON_GetObjectItemCaseSensitive((object).clone(), (name).clone());
+    return __c2tc_return;
+  }
+
+  Ptr<cJSON> __c2tc_return_2 = cJSON_GetObjectItem((object).clone(), (name).clone());
+  return __c2tc_return_2;
+}
+
+enum cjson_utils_patch_operation : unsigned int {
+  cjson_utils_INVALID,
+  cjson_utils_ADD,
+  cjson_utils_REMOVE,
+  cjson_utils_REPLACE,
+  cjson_utils_MOVE,
+  cjson_utils_COPY,
+  cjson_utils_TEST
+};
+
+_Safe static enum cjson_utils_patch_operation cjson_utils_decode_patch_operation(
+    const Ptr<cJSON> patch, const int case_sensitive) {
+  Ptr<cJSON> operation = cjson_utils_get_object_item((patch).clone(), c2tc_from_literal(&_Const "op"), case_sensitive);
+  if (!cJSON_IsString((operation).clone())) {
+    enum cjson_utils_patch_operation __c2tc_return = ((enum cjson_utils_patch_operation)(((int)0)));
+    return __c2tc_return;
+  }
+
+  if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(operation)), c2tc_from_literal(&_Const "add")) == 0) {
+    enum cjson_utils_patch_operation __c2tc_return_2 = ((enum cjson_utils_patch_operation)(((int)1)));
+    return __c2tc_return_2;
+  }
+
+  if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(operation)), c2tc_from_literal(&_Const "remove")) == 0) {
+    enum cjson_utils_patch_operation __c2tc_return_3 = ((enum cjson_utils_patch_operation)(((int)2)));
+    return __c2tc_return_3;
+  }
+
+  if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(operation)), c2tc_from_literal(&_Const "replace")) == 0) {
+    enum cjson_utils_patch_operation __c2tc_return_4 = ((enum cjson_utils_patch_operation)(((int)3)));
+    return __c2tc_return_4;
+  }
+
+  if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(operation)), c2tc_from_literal(&_Const "move")) == 0) {
+    enum cjson_utils_patch_operation __c2tc_return_5 = ((enum cjson_utils_patch_operation)(((int)4)));
+    return __c2tc_return_5;
+  }
+
+  if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(operation)), c2tc_from_literal(&_Const "copy")) == 0) {
+    enum cjson_utils_patch_operation __c2tc_return_6 = ((enum cjson_utils_patch_operation)(((int)5)));
+    return __c2tc_return_6;
+  }
+
+  if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(operation)), c2tc_from_literal(&_Const "test")) == 0) {
+    enum cjson_utils_patch_operation __c2tc_return_7 = ((enum cjson_utils_patch_operation)(((int)6)));
+    return __c2tc_return_7;
+  }
+
+  enum cjson_utils_patch_operation __c2tc_return_8 = ((enum cjson_utils_patch_operation)(((int)0)));
+  return __c2tc_return_8;
+}
+
+/* overwrite and existing item with another one and free resources on the way */
+_Safe static void cjson_utils_overwrite_item(const Ptr<cJSON> root, cJSON __c2tc_arg_1) {
+  const Value<cJSON> replacement = c2tc_value_new<cJSON>(__c2tc_arg_1);
+
+  if ((root).is_null()) {
+    return;
+  }
+
+  if ((!(__c2tc_cJSON_string_is_null(&_Const(root))))) {
+    cJSON_free(c2tc_ptr_to_any_owned<char>(__c2tc_cJSON_string_read(&_Const(root)), nullptr));
+  }
+  if ((!(__c2tc_cJSON_valuestring_is_null(&_Const(root))))) {
+    cJSON_free(c2tc_ptr_to_any_owned<char>(__c2tc_cJSON_valuestring_read(&_Const(root)), nullptr));
+  }
+  if ((!(__c2tc_cJSON_child_is_null(&_Const(root))))) {
+    cJSON_Delete(__c2tc_cJSON_child_read(&_Const(root)));
+  }
+
+  c2tc_discard<AnyPtr>(refcount_memcpy(
+      c2tc_ptr_to_any<cJSON>(&_Const(root), C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>())),
+      c2tc_ptr_to_any_owned<cJSON>(
+          c2tc_ptr_with_source_size<cJSON>(Ptr<cJSON>::from_stack_single(&_Const(replacement)), 64),
+          C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>())),
+      ((unsigned long)64)));
+}
+
+_Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, const int case_sensitive) {
+  unsigned int __c2tc_jump = 0;
+
+  Ptr<cJSON> path = Ptr<cJSON>::null();
+  Ptr<cJSON> value = Ptr<cJSON>::null();
+  Ptr<cJSON> parent = Ptr<cJSON>::null();
+  enum cjson_utils_patch_operation opcode = ((enum cjson_utils_patch_operation)(((int)0)));
+  Ptr<unsigned char> parent_pointer = Ptr<unsigned char>::null();
+  Ptr<unsigned char> child_pointer = Ptr<unsigned char>::null();
+  int status = 0;
+
+  path = cjson_utils_get_object_item((patch).clone(), c2tc_from_literal(&_Const "path"), case_sensitive);
+  {
+    do {
+      do {
+        if (!cJSON_IsString((path).clone())) {
+          /* malformed patch. */
+          status = 2;
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        }
+
+        opcode = cjson_utils_decode_patch_operation((patch).clone(), case_sensitive);
+        if (opcode == ((unsigned int)(((int)0)))) {
+          status = 3;
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        } else if (opcode == ((unsigned int)(((int)6)))) {
+          /* compare value: {...} with the given path */
+          status = !cjson_utils_compare_json(cjson_utils_get_item_from_pointer((object).clone(),
+                                                 __c2tc_cJSON_valuestring_read(&_Const(path)), case_sensitive),
+              cjson_utils_get_object_item((patch).clone(), c2tc_from_literal(&_Const "value"), case_sensitive),
+              case_sensitive);
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        }
+
+        /* special case for replacing the root */
+        if (c2tc_ptr_read_at_owned<char>(__c2tc_cJSON_valuestring_read(&_Const(path)), (ptrdiff_t)(0)) == '\0') {
+          if (opcode == ((unsigned int)(((int)2)))) {
+            static const struct C2TCStaticKey __c2tc_cjson_utils_apply_patch_invalid_key = {0};
+            if (c2tc_static_begin(&_Const __c2tc_cjson_utils_apply_patch_invalid_key)) {
+              c2tc_static_store<cJSON>(
+                  &_Const __c2tc_cjson_utils_apply_patch_invalid_key, c2tc_value_new<cJSON>(((cJSON){
+                                                                          .next = Ptr<cJSON>::null(),
+                                                                          .prev = Ptr<cJSON>::null(),
+                                                                          .child = Ptr<cJSON>::null(),
+                                                                          .type = (0),
+                                                                          .valuestring = Ptr<char>::null(),
+                                                                          .valueint = 0,
+                                                                          .valuedouble = ((double)(0)),
+                                                                          .string = Ptr<char>::null(),
+                                                                      })));
+              c2tc_static_complete(&_Const __c2tc_cjson_utils_apply_patch_invalid_key);
+            }
+
+            cjson_utils_overwrite_item((object).clone(), c2tc_value_read_owned<cJSON>(c2tc_static_get<cJSON>(
+                                                             &_Const __c2tc_cjson_utils_apply_patch_invalid_key)));
+
+            status = 0;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+
+          if ((opcode == ((unsigned int)(((int)3)))) || (opcode == ((unsigned int)(((int)1))))) {
+            value = cjson_utils_get_object_item((patch).clone(), c2tc_from_literal(&_Const "value"), case_sensitive);
+            if ((value).is_null()) {
+              /* missing "value" for add/replace. */
+              status = 7;
+              {
+                __c2tc_jump = 1;
+                break;
+              }
+            }
+
+            {
+              Ptr<cJSON> __c2tc_rhs = cJSON_Duplicate((value).clone(), 1);
+              value = __c2tc_rhs;
+            }
+            if ((value).is_null()) {
+              /* out of memory for add/replace. */
+              status = 8;
+              {
+                __c2tc_jump = 1;
+                break;
+              }
+            }
+
+            cjson_utils_overwrite_item((object).clone(), (value).read());
+
+            /* delete the duplicated value */
+            cJSON_free(
+                c2tc_ptr_to_any<cJSON>(&_Const(value), C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>())));
+            value = Ptr<cJSON>::null();
+
+            /* the string "value" isn't needed */
+            if ((!(__c2tc_cJSON_string_is_null(&_Const(object))))) {
+              cJSON_free(c2tc_ptr_to_any_owned<char>(__c2tc_cJSON_string_read(&_Const(object)), nullptr));
+              {
+                Ptr<char> __c2tc_rhs = Ptr<char>::null();
+                c2tc_field_write<cJSON, Ptr<char>>(&_Const(object), __c2tc_cJSON_string_get_mut<cJSON>, __c2tc_rhs);
+              }
+            }
+
+            status = 0;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+        }
+
+        if ((opcode == ((unsigned int)(((int)2)))) || (opcode == ((unsigned int)(((int)3))))) {
+          /* Get rid of old. */
+          Ptr<cJSON> old_item = cjson_utils_detach_path((object).clone(),
+              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(path))),
+              case_sensitive);
+          if ((old_item).is_null()) {
+            status = 13;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+          cJSON_Delete((old_item).clone());
+          if (opcode == ((unsigned int)(((int)2)))) {
+            /* For Remove, this job is done. */
+            status = 0;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+        }
+
+        /* Copy/Move uses "from". */
+        if ((opcode == ((unsigned int)(((int)4)))) || (opcode == ((unsigned int)(((int)5))))) {
+          Ptr<cJSON> from =
+              cjson_utils_get_object_item((patch).clone(), c2tc_from_literal(&_Const "from"), case_sensitive);
+          if ((from).is_null()) {
+            /* missing "from" for copy/move. */
+            status = 4;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+
+          if (opcode == ((unsigned int)(((int)4)))) {
+            value = cjson_utils_detach_path((object).clone(),
+                c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(from))),
+                case_sensitive);
+          }
+          if (opcode == ((unsigned int)(((int)5)))) {
+            value = cjson_utils_get_item_from_pointer(
+                (object).clone(), __c2tc_cJSON_valuestring_read(&_Const(from)), case_sensitive);
+          }
+          if ((value).is_null()) {
+            /* missing "from" for copy/move. */
+            status = 5;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+          if (opcode == ((unsigned int)(((int)5)))) {
+            {
+              Ptr<cJSON> __c2tc_rhs = cJSON_Duplicate((value).clone(), 1);
+              value = __c2tc_rhs;
+            }
+          }
+          if ((value).is_null()) {
+            /* out of memory for copy/move. */
+            status = 6;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+        } else /* Add/Replace uses "value". */
+        {
+          value = cjson_utils_get_object_item((patch).clone(), c2tc_from_literal(&_Const "value"), case_sensitive);
+          if ((value).is_null()) {
+            /* missing "value" for add/replace. */
+            status = 7;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+          {
+            Ptr<cJSON> __c2tc_rhs = cJSON_Duplicate((value).clone(), 1);
+            value = __c2tc_rhs;
+          }
+          if ((value).is_null()) {
+            /* out of memory for add/replace. */
+            status = 8;
+            {
+              __c2tc_jump = 1;
+              break;
+            }
+          }
+        }
+
+        /* Now, just add "value" to "path". */
+
+        /* split pointer in parent and child */
+        parent_pointer = cjson_utils_cJSONUtils_strdup(
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(path))));
+        if ((!((parent_pointer).is_null()))) {
+          child_pointer = c2tc_reinterpret_cast_owned<char, unsigned char>(
+              refcount_strrchr(c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), '/'));
+        }
+        if ((!((child_pointer).is_null()))) {
+          {
+            ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
+            (child_pointer).write_at(__c2tc_index, ((unsigned char)('\0')));
+          }
+          (child_pointer).advance(1);
+        }
+        parent = cjson_utils_get_item_from_pointer(
+            (object).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), case_sensitive);
+        cjson_utils_decode_pointer_inplace((child_pointer).clone());
+
+        /* add, remove, replace, move, copy, test. */
+        if (((parent).is_null()) || ((child_pointer).is_null())) {
+          /* Couldn't find object to add to. */
+          status = 9;
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        } else if (cJSON_IsArray((parent).clone())) {
+          if (refcount_strcmp(c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)),
+                  c2tc_from_literal(&_Const "-")) == 0) {
+            cJSON_AddItemToArray((parent).clone(), (value).clone());
+            value = Ptr<cJSON>::null();
+          } else {
+            Value<unsigned long> index = c2tc_value_new<unsigned long>(0);
+            if (!cjson_utils_decode_array_index_from_pointer(
+                    (child_pointer).clone(), Ptr<unsigned long>::from_stack_single(&_Const(index)))) {
+              status = 11;
+              {
+                __c2tc_jump = 1;
+                break;
+              }
+            }
+
+            if (!cjson_utils_insert_item_in_array(
+                    (parent).clone(), c2tc_value_read<unsigned long>(&_Const(index)), (value).clone())) {
+              status = 10;
+              {
+                __c2tc_jump = 1;
+                break;
+              }
+            }
+            value = Ptr<cJSON>::null();
+          }
+        } else if (cJSON_IsObject((parent).clone())) {
+          if (case_sensitive) {
+            cJSON_DeleteItemFromObjectCaseSensitive(
+                (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)));
+          } else {
+            cJSON_DeleteItemFromObject(
+                (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)));
+          }
+          cJSON_AddItemToObject(
+              (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)), (value).clone());
+          value = Ptr<cJSON>::null();
+        } else /* parent is not an object */
+        {
+          /* Couldn't find object to add to. */
+          status = 9;
+          {
+            __c2tc_jump = 1;
+            break;
+          }
+        }
+
+      } while (0);
+      if (__c2tc_jump == 1)
+        __c2tc_jump = 0;
+      if (__c2tc_jump != 0)
+        break;
+      for (;;) {
+        do {
+          if ((!((value).is_null()))) {
+            cJSON_Delete((value).clone());
+          }
+          if ((!((parent_pointer).is_null()))) {
+            cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(parent_pointer), nullptr));
+          }
+
+          int __c2tc_return = status;
+          return __c2tc_return;
+
+        } while (0);
+        if (__c2tc_jump != 1)
+          break;
+        __c2tc_jump = 0;
+      }
+    } while (0);
+  }
+  c2tc_missing_return();
+}
+
+_Safe int cJSONUtils_ApplyPatches(const Ptr<cJSON> object, const Ptr<cJSON> patches) {
+  Ptr<cJSON> current_patch = Ptr<cJSON>::null();
+  int status = 0;
+
+  if (!cJSON_IsArray((patches).clone())) {
+    /* malformed patches. */
+    int __c2tc_return = 1;
+    return __c2tc_return;
+  }
+
+  if ((!((patches).is_null()))) {
+    current_patch = __c2tc_cJSON_child_read(&_Const(patches));
+  }
+
+  while ((!((current_patch).is_null()))) {
+    status = cjson_utils_apply_patch((object).clone(), (current_patch).clone(), ((cJSON_bool)0));
+    if (status != 0) {
+      int __c2tc_return_2 = status;
+      return __c2tc_return_2;
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_patch));
+      current_patch = __c2tc_rhs;
+    }
+  }
+
+  int __c2tc_return_3 = 0;
+  return __c2tc_return_3;
+}
+
+_Safe int cJSONUtils_ApplyPatchesCaseSensitive(const Ptr<cJSON> object, const Ptr<cJSON> patches) {
+  Ptr<cJSON> current_patch = Ptr<cJSON>::null();
+  int status = 0;
+
+  if (!cJSON_IsArray((patches).clone())) {
+    /* malformed patches. */
+    int __c2tc_return = 1;
+    return __c2tc_return;
+  }
+
+  if ((!((patches).is_null()))) {
+    current_patch = __c2tc_cJSON_child_read(&_Const(patches));
+  }
+
+  while ((!((current_patch).is_null()))) {
+    status = cjson_utils_apply_patch((object).clone(), (current_patch).clone(), ((cJSON_bool)1));
+    if (status != 0) {
+      int __c2tc_return_2 = status;
+      return __c2tc_return_2;
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_patch));
+      current_patch = __c2tc_rhs;
+    }
+  }
+
+  int __c2tc_return_3 = 0;
+  return __c2tc_return_3;
+}
+
+_Safe static void cjson_utils_compose_patch(const Ptr<cJSON> patches, const Ptr<unsigned char> operation,
+    const Ptr<unsigned char> path, Ptr<unsigned char> suffix, const Ptr<cJSON> value) {
+  Ptr<cJSON> patch = Ptr<cJSON>::null();
+
+  if (((patches).is_null()) || ((operation).is_null()) || ((path).is_null())) {
+    return;
+  }
+
+  patch = cJSON_CreateObject();
+  if ((patch).is_null()) {
+    return;
+  }
+  cJSON_AddItemToObject((patch).clone(), c2tc_from_literal(&_Const "op"),
+      cJSON_CreateString(c2tc_reinterpret_cast<unsigned char, char>(&_Const(operation))));
+
+  if ((suffix).is_null()) {
+    cJSON_AddItemToObject((patch).clone(), c2tc_from_literal(&_Const "path"),
+        cJSON_CreateString(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path))));
+  } else {
+    size_t suffix_length = cjson_utils_pointer_encoded_length((suffix).clone());
+    size_t path_length = ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path)))));
+    Ptr<unsigned char> full_path =
+        c2tc_ptr_from_any_owned<unsigned char>(cJSON_malloc(path_length + suffix_length + ((unsigned long)2)), nullptr);
+
+    ({
+      C2TC_EXPR_SCOPE {
+        Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_path));
+        Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(path));
+        StrongPtr<char> __c2tc_format_arg_2_root = __c2tc_format_arg_2.upgrade();
+        ByteSliceBorrow<char> __c2tc_format_arg_2_guard =
+            ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_2_root, 0, 0, 1);
+        c2tc_native_sprintf(__c2tc_format_arg_0, "%s/", __c2tc_format_arg_2_guard.read_data());
+      }
+    });
+    cjson_utils_encode_string_as_pointer(
+        c2tc_ptr_offset_by_owned<unsigned char>(
+            (full_path).offset_by(c2tc_checked_offset<unsigned long, false>(path_length)), (ptrdiff_t)(1)),
+        (suffix).clone());
+
+    cJSON_AddItemToObject((patch).clone(), c2tc_from_literal(&_Const "path"),
+        cJSON_CreateString(c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_path))));
+    cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(full_path), nullptr));
+  }
+
+  if ((!((value).is_null()))) {
+    cJSON_AddItemToObject((patch).clone(), c2tc_from_literal(&_Const "value"), cJSON_Duplicate((value).clone(), 1));
+  }
+  cJSON_AddItemToArray((patches).clone(), (patch).clone());
+}
+
+_Safe void cJSONUtils_AddPatchToArray(
+    const Ptr<cJSON> array, const Ptr<char> operation, const Ptr<char> path, const Ptr<cJSON> value) {
+  cjson_utils_compose_patch((array).clone(), c2tc_reinterpret_cast<char, unsigned char>(&_Const(operation)),
+      c2tc_reinterpret_cast<char, unsigned char>(&_Const(path)), Ptr<unsigned char>::null(), (value).clone());
+}
+
+_Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr<unsigned char> path,
+    const Ptr<cJSON> from, const Ptr<cJSON> to, const int case_sensitive) {
+  if (((from).is_null()) || ((to).is_null())) {
+    return;
+  }
+
+  if ((__c2tc_cJSON_type_read(&_Const(from)) & 0xFF) != (__c2tc_cJSON_type_read(&_Const(to)) & 0xFF)) {
+    cjson_utils_compose_patch((patches).clone(),
+        c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
+        Ptr<unsigned char>::null(), (to).clone());
+    return;
+  }
+
+  switch (__c2tc_cJSON_type_read(&_Const(from)) & 0xFF) {
+  case (1 << 3):
+    if ((__c2tc_cJSON_valueint_read(&_Const(from)) != __c2tc_cJSON_valueint_read(&_Const(to))) ||
+        !cjson_utils_compare_double(
+            __c2tc_cJSON_valuedouble_read(&_Const(from)), __c2tc_cJSON_valuedouble_read(&_Const(to)))) {
+      cjson_utils_compose_patch((patches).clone(),
+          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
+          Ptr<unsigned char>::null(), (to).clone());
+    }
+    return;
+
+  case (1 << 4):
+    if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(from)), __c2tc_cJSON_valuestring_read(&_Const(to))) !=
+        0) {
+      cjson_utils_compose_patch((patches).clone(),
+          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
+          Ptr<unsigned char>::null(), (to).clone());
+    }
+    return;
+
+  case (1 << 5): {
+    size_t index = 0;
+    Ptr<cJSON> from_child = __c2tc_cJSON_child_read(&_Const(from));
+    Ptr<cJSON> to_child = __c2tc_cJSON_child_read(&_Const(to));
+    Ptr<unsigned char> new_path = c2tc_ptr_from_any_owned<unsigned char>(
+        cJSON_malloc(((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path))))) +
+                     20 + ((unsigned long)2)),
+        nullptr); /* Allow space for 64bit int. log10(2^64) = 20 */
+
+    /* generate patches for all array elements that exist in both "from" and "to" */
+    for (index = 0; ((!((from_child).is_null()))) && ((!((to_child).is_null()))); (void)(({
+           C2TC_EXPR_SCOPE {
+             Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(from_child));
+             from_child = __c2tc_rhs;
+           }
+         })),
+        (void)(({
+          C2TC_EXPR_SCOPE {
+            Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(to_child));
+            to_child = __c2tc_rhs;
+          }
+        })),
+        index++) {
+      /* check if conversion to unsigned long is valid
+       * This should be eliminated at compile time by dead code elimination
+       * if size_t is an alias of unsigned long, or if it is bigger */
+      if (index > (9223372036854775807L * 2UL + 1UL)) {
+        cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(new_path), nullptr));
+        return;
+      }
+      ({
+        C2TC_EXPR_SCOPE {
+          Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(new_path));
+          Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast_owned<unsigned char, char>((path).clone());
+          unsigned long __c2tc_format_arg_3 = (unsigned long)index;
+          StrongPtr<char> __c2tc_format_arg_2_root = __c2tc_format_arg_2.upgrade();
+          ByteSliceBorrow<char> __c2tc_format_arg_2_guard =
+              ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_2_root, 0, 0, 1);
+          c2tc_native_sprintf(
+              __c2tc_format_arg_0, "%s/%lu", __c2tc_format_arg_2_guard.read_data(), __c2tc_format_arg_3);
+        }
+      }); /* path of the current array element */
+      cjson_utils_create_patches(
+          (patches).clone(), (new_path).clone(), (from_child).clone(), (to_child).clone(), case_sensitive);
+    }
+
+    /* remove leftover elements from 'from' that are not in 'to' */
+    for (; ((!((from_child).is_null()))); (void)(({
+           C2TC_EXPR_SCOPE {
+             Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(from_child));
+             from_child = __c2tc_rhs;
+           }
+         }))) {
+      /* check if conversion to unsigned long is valid
+       * This should be eliminated at compile time by dead code elimination
+       * if size_t is an alias of unsigned long, or if it is bigger */
+      if (index > (9223372036854775807L * 2UL + 1UL)) {
+        cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(new_path), nullptr));
+        return;
+      }
+      c2tc_native_sprintf(c2tc_reinterpret_cast<unsigned char, char>(&_Const(new_path)), "%lu", (unsigned long)index);
+      cjson_utils_compose_patch((patches).clone(),
+          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "remove")), (path).clone(),
+          (new_path).clone(), Ptr<cJSON>::null());
+    }
+    /* add new elements in 'to' that were not in 'from' */
+    for (; ((!((to_child).is_null()))); (void)(({
+           C2TC_EXPR_SCOPE {
+             Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(to_child));
+             to_child = __c2tc_rhs;
+           }
+         })),
+        index++) {
+      cjson_utils_compose_patch((patches).clone(),
+          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "add")), (path).clone(),
+          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "-")), (to_child).clone());
+    }
+    cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(new_path), nullptr));
+    return;
+  }
+
+  case (1 << 6): {
+    Ptr<cJSON> from_child = Ptr<cJSON>::null();
+    Ptr<cJSON> to_child = Ptr<cJSON>::null();
+    cjson_utils_sort_object((from).clone(), case_sensitive);
+    cjson_utils_sort_object((to).clone(), case_sensitive);
+
+    from_child = __c2tc_cJSON_child_read(&_Const(from));
+    to_child = __c2tc_cJSON_child_read(&_Const(to));
+    /* for all object values in the object with more of them */
+    while (((!((from_child).is_null()))) || ((!((to_child).is_null())))) {
+      int diff;
+      if ((from_child).is_null()) {
+        diff = 1;
+      } else if ((to_child).is_null()) {
+        diff = -1;
+      } else {
+        diff = cjson_utils_compare_strings(
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(to_child))),
+            case_sensitive);
+      }
+
+      if (diff == 0) {
+        /* both object keys are the same */
+        size_t path_length =
+            ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path)))));
+        size_t from_child_name_length = cjson_utils_pointer_encoded_length(
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))));
+        Ptr<unsigned char> new_path = c2tc_ptr_from_any_owned<unsigned char>(
+            cJSON_malloc(path_length + from_child_name_length + ((unsigned long)2)), nullptr);
+
+        ({
+          C2TC_EXPR_SCOPE {
+            Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(new_path));
+            Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast_owned<unsigned char, char>((path).clone());
+            StrongPtr<char> __c2tc_format_arg_2_root = __c2tc_format_arg_2.upgrade();
+            ByteSliceBorrow<char> __c2tc_format_arg_2_guard =
+                ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_2_root, 0, 0, 1);
+            c2tc_native_sprintf(__c2tc_format_arg_0, "%s/", __c2tc_format_arg_2_guard.read_data());
+          }
+        });
+        cjson_utils_encode_string_as_pointer(
+            c2tc_ptr_offset_by_owned<unsigned char>(
+                (new_path).offset_by(c2tc_checked_offset<unsigned long, false>(path_length)), (ptrdiff_t)(1)),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))));
+
+        /* create a patch for the element */
+        cjson_utils_create_patches(
+            (patches).clone(), (new_path).clone(), (from_child).clone(), (to_child).clone(), case_sensitive);
+        cJSON_free(c2tc_ptr_to_any<unsigned char>(&_Const(new_path), nullptr));
+
+        {
+          Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(from_child));
+          from_child = __c2tc_rhs;
+        }
+        {
+          Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(to_child));
+          to_child = __c2tc_rhs;
+        }
+      } else if (diff < 0) {
+        /* object element doesn't exist in 'to' --> remove it */
+        cjson_utils_compose_patch((patches).clone(),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "remove")), (path).clone(),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))),
+            Ptr<cJSON>::null());
+
+        {
+          Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(from_child));
+          from_child = __c2tc_rhs;
+        }
+      } else {
+        /* object element doesn't exist in 'from' --> add it */
+        cjson_utils_compose_patch((patches).clone(),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "add")), (path).clone(),
+            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(to_child))),
+            (to_child).clone());
+
+        {
+          Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(to_child));
+          to_child = __c2tc_rhs;
+        }
+      }
+    }
+    return;
+  }
+
+  default:
+    break;
+  }
+}
+
+_Safe Ptr<cJSON> cJSONUtils_GeneratePatches(const Ptr<cJSON> from, const Ptr<cJSON> to) {
+  Ptr<cJSON> patches = Ptr<cJSON>::null();
+
+  if (((from).is_null()) || ((to).is_null())) {
+    Ptr<cJSON> __c2tc_return = Ptr<cJSON>::null();
+    return __c2tc_return;
+  }
+
+  patches = cJSON_CreateArray();
+  cjson_utils_create_patches((patches).clone(),
+      c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "")), (from).clone(), (to).clone(),
+      ((cJSON_bool)0));
+
+  Ptr<cJSON> __c2tc_return_2 = patches;
+  return __c2tc_return_2;
+}
+
+_Safe Ptr<cJSON> cJSONUtils_GeneratePatchesCaseSensitive(const Ptr<cJSON> from, const Ptr<cJSON> to) {
+  Ptr<cJSON> patches = Ptr<cJSON>::null();
+
+  if (((from).is_null()) || ((to).is_null())) {
+    Ptr<cJSON> __c2tc_return = Ptr<cJSON>::null();
+    return __c2tc_return;
+  }
+
+  patches = cJSON_CreateArray();
+  cjson_utils_create_patches((patches).clone(),
+      c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "")), (from).clone(), (to).clone(),
+      ((cJSON_bool)1));
+
+  Ptr<cJSON> __c2tc_return_2 = patches;
+  return __c2tc_return_2;
+}
+
+_Safe void cJSONUtils_SortObject(const Ptr<cJSON> object) {
+  cjson_utils_sort_object((object).clone(), ((cJSON_bool)0));
+}
+
+_Safe void cJSONUtils_SortObjectCaseSensitive(const Ptr<cJSON> object) {
+  cjson_utils_sort_object((object).clone(), ((cJSON_bool)1));
+}
+
+_Safe static Ptr<cJSON> cjson_utils_merge_patch(Ptr<cJSON> target, const Ptr<cJSON> patch, const int case_sensitive) {
+  Ptr<cJSON> patch_child = Ptr<cJSON>::null();
+
+  if (!cJSON_IsObject((patch).clone())) {
+    /* scalar value, array or NULL, just duplicate */
+    cJSON_Delete((target).clone());
+    Ptr<cJSON> __c2tc_return = cJSON_Duplicate((patch).clone(), 1);
+    return __c2tc_return;
+  }
+
+  if (!cJSON_IsObject((target).clone())) {
+    cJSON_Delete((target).clone());
+    target = cJSON_CreateObject();
+  }
+
+  patch_child = __c2tc_cJSON_child_read(&_Const(patch));
+  while ((!((patch_child).is_null()))) {
+    if (cJSON_IsNull((patch_child).clone())) {
+      /* NULL is the indicator to remove a value, see RFC7396 */
+      if (case_sensitive) {
+        cJSON_DeleteItemFromObjectCaseSensitive((target).clone(), __c2tc_cJSON_string_read(&_Const(patch_child)));
+      } else {
+        cJSON_DeleteItemFromObject((target).clone(), __c2tc_cJSON_string_read(&_Const(patch_child)));
+      }
+    } else {
+      Ptr<cJSON> replace_me = Ptr<cJSON>::null();
+      Ptr<cJSON> replacement = Ptr<cJSON>::null();
+
+      if (case_sensitive) {
+        replace_me =
+            cJSON_DetachItemFromObjectCaseSensitive((target).clone(), __c2tc_cJSON_string_read(&_Const(patch_child)));
+      } else {
+        replace_me = cJSON_DetachItemFromObject((target).clone(), __c2tc_cJSON_string_read(&_Const(patch_child)));
+      }
+
+      replacement = cjson_utils_merge_patch((replace_me).clone(), (patch_child).clone(), case_sensitive);
+      if ((replacement).is_null()) {
+        cJSON_Delete((target).clone());
+        Ptr<cJSON> __c2tc_return_2 = Ptr<cJSON>::null();
+        return __c2tc_return_2;
+      }
+
+      cJSON_AddItemToObject((target).clone(), __c2tc_cJSON_string_read(&_Const(patch_child)), (replacement).clone());
+    }
+    {
+      Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(patch_child));
+      patch_child = __c2tc_rhs;
+    }
+  }
+  Ptr<cJSON> __c2tc_return_3 = target;
+  return __c2tc_return_3;
+}
+
+_Safe Ptr<cJSON> cJSONUtils_MergePatch(Ptr<cJSON> target, const Ptr<cJSON> patch) {
+  Ptr<cJSON> __c2tc_return = cjson_utils_merge_patch((target).clone(), (patch).clone(), ((cJSON_bool)0));
+  return __c2tc_return;
+}
+
+_Safe Ptr<cJSON> cJSONUtils_MergePatchCaseSensitive(Ptr<cJSON> target, const Ptr<cJSON> patch) {
+  Ptr<cJSON> __c2tc_return = cjson_utils_merge_patch((target).clone(), (patch).clone(), ((cJSON_bool)1));
+  return __c2tc_return;
+}
+
+_Safe static Ptr<cJSON> cjson_utils_generate_merge_patch(
+    const Ptr<cJSON> from, const Ptr<cJSON> to, const int case_sensitive) {
+  Ptr<cJSON> from_child = Ptr<cJSON>::null();
+  Ptr<cJSON> to_child = Ptr<cJSON>::null();
+  Ptr<cJSON> patch = Ptr<cJSON>::null();
+  if ((to).is_null()) {
+    /* patch to delete everything */
+    Ptr<cJSON> __c2tc_return = cJSON_CreateNull();
+    return __c2tc_return;
+  }
+  if (!cJSON_IsObject((to).clone()) || !cJSON_IsObject((from).clone())) {
+    Ptr<cJSON> __c2tc_return_2 = cJSON_Duplicate((to).clone(), 1);
+    return __c2tc_return_2;
+  }
+
+  cjson_utils_sort_object((from).clone(), case_sensitive);
+  cjson_utils_sort_object((to).clone(), case_sensitive);
+
+  from_child = __c2tc_cJSON_child_read(&_Const(from));
+  to_child = __c2tc_cJSON_child_read(&_Const(to));
+  patch = cJSON_CreateObject();
+  if ((patch).is_null()) {
+    Ptr<cJSON> __c2tc_return_3 = Ptr<cJSON>::null();
+    return __c2tc_return_3;
+  }
+  while ((!((from_child).is_null())) || (!((to_child).is_null()))) {
+    int diff;
+    if ((!((from_child).is_null()))) {
+      if ((!((to_child).is_null()))) {
+        diff =
+            refcount_strcmp(__c2tc_cJSON_string_read(&_Const(from_child)), __c2tc_cJSON_string_read(&_Const(to_child)));
+      } else {
+        diff = -1;
+      }
+    } else {
+      diff = 1;
+    }
+
+    if (diff < 0) {
+      /* from has a value that to doesn't have -> remove */
+      cJSON_AddItemToObject((patch).clone(), __c2tc_cJSON_string_read(&_Const(from_child)), cJSON_CreateNull());
+
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(from_child));
+        from_child = __c2tc_rhs;
+      }
+    } else if (diff > 0) {
+      /* to has a value that from doesn't have -> add to patch */
+      cJSON_AddItemToObject(
+          (patch).clone(), __c2tc_cJSON_string_read(&_Const(to_child)), cJSON_Duplicate((to_child).clone(), 1));
+
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(to_child));
+        to_child = __c2tc_rhs;
+      }
+    } else {
+      /* object key exists in both objects */
+      if (!cjson_utils_compare_json((from_child).clone(), (to_child).clone(), case_sensitive)) {
+        /* not identical --> generate a patch */
+        cJSON_AddItemToObject((patch).clone(), __c2tc_cJSON_string_read(&_Const(to_child)),
+            cJSONUtils_GenerateMergePatch((from_child).clone(), (to_child).clone()));
+      }
+
+      /* next key in the object */
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(from_child));
+        from_child = __c2tc_rhs;
+      }
+      {
+        Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(to_child));
+        to_child = __c2tc_rhs;
+      }
+    }
+  }
+  if (__c2tc_cJSON_child_is_null(&_Const(patch))) {
+    /* no patch generated */
+    cJSON_Delete((patch).clone());
+    Ptr<cJSON> __c2tc_return_4 = Ptr<cJSON>::null();
+    return __c2tc_return_4;
+  }
+
+  Ptr<cJSON> __c2tc_return_5 = patch;
+  return __c2tc_return_5;
+}
+
+_Safe Ptr<cJSON> cJSONUtils_GenerateMergePatch(const Ptr<cJSON> from, const Ptr<cJSON> to) {
+  Ptr<cJSON> __c2tc_return = cjson_utils_generate_merge_patch((from).clone(), (to).clone(), ((cJSON_bool)0));
+  return __c2tc_return;
+}
+
+_Safe Ptr<cJSON> cJSONUtils_GenerateMergePatchCaseSensitive(const Ptr<cJSON> from, const Ptr<cJSON> to) {
+  Ptr<cJSON> __c2tc_return = cjson_utils_generate_merge_patch((from).clone(), (to).clone(), ((cJSON_bool)1));
+  return __c2tc_return;
+}

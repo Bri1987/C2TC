@@ -1,0 +1,8 @@
+#ifndef C2TC_RULE_DIRENT_H
+#define C2TC_RULE_DIRENT_H
+#include "dirent/shim.th"
+#include <dirent.h>
+_Safe Ptr<CDir> refcount_opendir(Ptr<char> a0);
+_Safe Ptr<Dirent> refcount_readdir(Ptr<CDir> a0);
+_Safe int refcount_closedir(Ptr<CDir> a0);
+#endif

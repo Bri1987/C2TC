@@ -1,0 +1,4 @@
+#include "common/bindings.th"
+#include "ioctl/ioctl.th"
+
+C2TC_VARIADIC_RULE(f1, refcount_ioctl)

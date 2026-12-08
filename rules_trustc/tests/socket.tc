@@ -1,0 +1,200 @@
+#include "socket/socket.th"
+#include "unistd/unistd.th"
+#include "compat.th"
+#include <fcntl.h>
+#include <errno.h>
+#include <string.h>
+
+_Safe int socket_defaults(void);
+_Unsafe void socket_test_mode(int value);
+_Unsafe int socket_test_flags(int operation);
+_Safe static Ptr<unsigned char> buffer(size_t size) {
+    Vec<unsigned char> bytes = Vec<unsigned char>::new();
+    for (size_t i = 0; i < size; ++i) bytes.push(0xa5);
+    FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(bytes);
+    Ptr<unsigned char> result = Ptr<unsigned char>::alloc_array(array); return result;
+}
+_Safe static Ptr<int> descriptors(void) {
+    Vec<int> values = Vec<int>::new(); values.push(-1); values.push(-1);
+    FixedArray<int> array = FixedArray<int>::from_vec(values);
+    Ptr<int> result = Ptr<int>::alloc_array(array); return result;
+}
+_Unsafe static Ptr<Sockaddr> blank_address(void) {
+    SockaddrStorage zero = (SockaddrStorage){ .ss_family = 0, .__pad = c2tc_socket_zero_bytes<unsigned char>(126) };
+    Ptr<SockaddrStorage> root = Ptr<SockaddrStorage>::alloc(zero);
+    Ptr<Sockaddr> result = c2tc_reinterpret_cast_with_both<SockaddrStorage, Sockaddr>(
+        &_Const root, (const C2TCByteRepr<SockaddrStorage> *_Borrow)&c2tc_sockaddr_storage_repr,
+        (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr); return result;
+}
+_Unsafe static Ptr<Sockaddr> loopback(void) {
+    SockaddrIn value = (SockaddrIn){ .sin_family = 0, .sin_port = 0, .sin_addr = (InAddr){0}, .sin_zero = c2tc_socket_zero_bytes<unsigned char>(8) }; value.sin_family = AF_INET; value.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    Ptr<Sockaddr> result = blank_address();
+    Ptr<SockaddrIn> typed = c2tc_reinterpret_cast_with_both<Sockaddr, SockaddrIn>(&_Const result,
+        (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr, (const C2TCByteRepr<SockaddrIn> *_Borrow)&c2tc_sockaddr_in_repr);
+    typed.write(value); return result;
+}
+_Unsafe static int check_pair(void) {
+    Ptr<int> pair = descriptors();
+    if (refcount_socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair.clone())) return 10;
+    int a = pair.read_at(0), b = pair.read_at(1);
+    if (!(fcntl(a, F_GETFL) & O_NONBLOCK) || fcntl(b, F_GETFD) != FD_CLOEXEC) return 11;
+    Ptr<int> word = Ptr<int>::alloc(0x12345678), received = Ptr<int>::alloc(0);
+    if (refcount_send(a, word.to_any(), 4, MSG_NOSIGNAL | MSG_CONFIRM) != 4 || socket_test_flags(0) != (MSG_NOSIGNAL | MSG_CONFIRM)) return 12;
+    if (refcount_recv(b, received.to_any(), 4, MSG_PEEK | MSG_CONFIRM) != 4 || socket_test_flags(1) != (MSG_PEEK | MSG_CONFIRM) || received.read() != word.read()) return 13;
+    if (refcount_recv(b, received.to_any(), 4, 0) != 4 || received.read() != word.read()) return 14;
+    Ptr<int> error = cpp2rust_errno(); error.write(111);
+    if (refcount_recv(b, error.to_any(), 4, 0) != -1 || error.read() != EAGAIN) return 15;
+    Ptr<uint32_t> length = Ptr<uint32_t>::alloc(0);
+    if (refcount_getsockname(a, Ptr<Sockaddr>::null(), length.clone()) || length.read() != 2) return 16;
+    length.write(0);
+    if (refcount_getpeername(b, Ptr<Sockaddr>::null(), length.clone()) || length.read() != 2) return 17;
+    if (refcount_send(a, word.to_any(), 4, 0) != 4 || refcount_recvfrom(b, received.to_any(), 4, MSG_PEEK, Ptr<Sockaddr>::null(), Ptr<uint32_t>::null()) != 4) return 18;
+    if (socket_test_flags(3) != MSG_PEEK || received.read() != word.read()) return 19;
+    // MSG_PEEK 必须保留数据，下一次普通读取才消费。
+    if (refcount_recv(b, received.to_any(), 4, 0) != 4 || refcount_recv(b, received.to_any(), 4, 0) != -1 || error.read() != EAGAIN) return 20;
+    close(a); close(b); pair.delete(); word.delete(); received.delete(); length.delete(); return 0;
+}
+_Unsafe static int check_tcp_and_options(void) {
+    int server = refcount_socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
+    if (server < 0) return 30;
+    Ptr<Sockaddr> address = loopback(); Ptr<uint32_t> length = Ptr<uint32_t>::alloc(sizeof(struct sockaddr_storage));
+    if (refcount_bind(server, address.clone(), sizeof(struct sockaddr_in)) || refcount_getsockname(server, address.clone(), length.clone()) || length.read() != sizeof(struct sockaddr_in)) return 31;
+    if (refcount_listen(server, -1) || refcount_listen(server, SOMAXCONN)) return 32;
+    Ptr<int> error = cpp2rust_errno();
+    int backlogs[2] = {-2, SOMAXCONN + 1};
+    for (size_t i = 0; i < 2; ++i) {
+        int expected = listen(server, backlogs[i]), native_error = errno;
+        error.write(111);
+        if (refcount_listen(server, backlogs[i]) != expected || (expected < 0 && error.read() != native_error)) return 33;
+    }
+    Ptr<int> option = Ptr<int>::alloc(-7);
+    if (refcount_setsockopt(server, SOL_SOCKET, SO_KEEPALIVE, option.to_any(), 4)) return 34;
+    int native_option = 0; socklen_t native_length = sizeof(native_option);
+    if (getsockopt(server, SOL_SOCKET, SO_KEEPALIVE, &native_option, &native_length) || native_option != 1) return 35;
+    Ptr<int> shared = descriptors(); shared.write_at(1, 4); Ptr<int> tail = shared.offset_by(1);
+    Ptr<uint32_t> output_length = c2tc_reinterpret_cast<int, uint32_t>(&_Const tail);
+    if (refcount_getsockopt(server, SOL_SOCKET, SO_ERROR, shared.to_any(), output_length.clone()) || shared.read_at(0) != 0 || shared.read_at(1) != 4) return 36;
+    int client = refcount_socket(AF_INET, SOCK_STREAM, 0);
+    if (client < 0 || refcount_connect(client, address.clone(), sizeof(struct sockaddr_in))) return 37;
+    // 当前上游 accept4 只提供 unsafe 规则，结果仍是原生、未登记的 fd。
+    int accepted = accept4(server, NULL, NULL, SOCK_CLOEXEC); if (accepted < 0) return 38;
+    if (refcount_getpeername(client, address.clone(), length.clone()) || length.read() != sizeof(struct sockaddr_in)) return 39;
+    close(accepted); close(client); close(server);
+    address.delete(); length.delete(); option.delete(); shared.delete(); return 0;
+}
+_Unsafe static int check_udp_and_order(void) {
+    int server = refcount_socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, IPPROTO_UDP);
+    int client = refcount_socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    if (server < 0 || client < 0) return 40;
+    Ptr<Sockaddr> address = loopback(); Ptr<uint32_t> length = Ptr<uint32_t>::alloc(sizeof(struct sockaddr_storage));
+    if (refcount_bind(server, address.clone(), sizeof(struct sockaddr_in)) || refcount_getsockname(server, address.clone(), length.clone())) return 41;
+    Ptr<unsigned char> shared = buffer(200), addr_bytes = shared.offset_by(128), len_bytes = shared.offset_by(192);
+    Ptr<Sockaddr> source = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const addr_bytes, (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr);
+    Ptr<uint32_t> out_length = c2tc_reinterpret_cast<unsigned char, uint32_t>(&_Const len_bytes);
+    out_length.write(64);
+    Ptr<int> word = Ptr<int>::alloc(0x12345678);
+    if (refcount_sendto(client, word.to_any(), 4, MSG_CONFIRM, address.clone(), sizeof(struct sockaddr_in)) != 4 || socket_test_flags(2) != MSG_CONFIRM) return 42;
+    // 数据与两个输出位于同一根对象；数据借用必须在地址写入之前结束。
+    if (refcount_recvfrom(server, shared.to_any(), 4, MSG_PEEK, source.clone(), out_length.clone()) != 4 || socket_test_flags(3) != MSG_PEEK || out_length.read() != 16) return 43;
+    Ptr<int> received = c2tc_reinterpret_cast<unsigned char, int>(&_Const shared);
+    if (received.read() != word.read()) return 44;
+    { StrongPtr<Sockaddr> held_root = source.upgrade(); BorrowRef<Sockaddr> held = held_root.borrow(); if (held.deref()->sa_family != AF_INET) return 45; }
+    Ptr<int> error = cpp2rust_errno(); error.write(111);
+    if (refcount_recv(server, shared.to_any(), 4, 0) != 4) return 46;
+    if (refcount_recvfrom(server, error.to_any(), 4, MSG_PEEK, Ptr<Sockaddr>::null(), Ptr<uint32_t>::null()) != -1 || error.read() != EAGAIN) return 46;
+    Ptr<Sockaddr> unknown = blank_address();
+    if (refcount_connect(-1, unknown.clone(), 0) != -1 || error.read() != EBADF || refcount_bind(-1, unknown.clone(), 0) != -1) return 47;
+    if (refcount_sendto(-1, word.to_any(), 4, 0, unknown.clone(), 0) != -1 || error.read() != EBADF) return 48;
+    unknown.delete();
+    for (int mode = 1; mode <= 2; ++mode) {
+        socket_test_mode(mode); length.write(99); error.write(111);
+        if (refcount_getsockname(-1, Ptr<Sockaddr>::null(), length.clone()) || error.read() != 111 || length.read() != (mode == 1 ? 1 : 129)) return 49;
+        if (refcount_getpeername(-1, Ptr<Sockaddr>::null(), length.clone()) || error.read() != 111) return 50;
+        if (refcount_recvfrom(-1, shared.to_any(), 0, -1, Ptr<Sockaddr>::null(), Ptr<uint32_t>::null()) != 0) return 51;
+    }
+    socket_test_mode(0);
+    if (refcount_getsockname(-1, Ptr<Sockaddr>::null(), Ptr<uint32_t>::null()) != -1 || error.read() != EBADF) return 52;
+    if (refcount_send(-1, error.to_any(), 4, 0) != -1 || error.read() != EBADF) return 53;
+    if (refcount_sendto(-1, error.to_any(), 4, 0, address.clone(), 0) != -1 || error.read() != EBADF) return 54;
+    close(server); close(client); address.delete(); length.delete(); shared.delete(); word.delete(); return 0;
+}
+_Unsafe static int check_errno_and_failures(void) {
+    int raw[2]; if (pipe(raw)) return 60;
+    int a = raw[0], b = raw[1];
+    Ptr<int> error = cpp2rust_errno(); error.write(111);
+    if (refcount_read(b, error.to_any(), 4) != -1 || error.read() != EBADF) return 61;
+    error.write(111);
+    if (refcount_write(a, error.to_any(), 4) != -1 || error.read() != EBADF) return 62;
+    // 注册表借用失败与原生调用失败不同；已登记的管道产生 ENOTSOCK，输出不得改写。
+    Ptr<uint32_t> length = Ptr<uint32_t>::alloc(93);
+    if (refcount_getsockopt(a, SOL_SOCKET, SO_ERROR, c2tc_any_null(), length.clone()) != -1 || error.read() != ENOTSOCK || length.read() != 93) return 63;
+    if (refcount_listen(a, 0) != -1 || error.read() != ENOTSOCK) return 64;
+    close(a); close(b); length.delete(); return 0;
+}
+_Unsafe static int check_raw(void) {
+    int pair[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return 70;
+    char word[4] = {'a','b','c','d'}, bytes[4];
+    if (send(pair[0], word, 4, 0) != 4 || recv(pair[1], bytes, 4, 0) != 4 || memcmp(word, bytes, 4)) return 71;
+    int on = 1; if (setsockopt(pair[0], SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on))) return 72;
+    struct sockaddr_storage peer; uint32_t len = sizeof(peer);
+    if (getsockname(pair[0], (struct sockaddr *)&peer, &len) || getpeername(pair[0], (struct sockaddr *)&peer, &len)) return 73;
+    if (sendto(pair[0], word, 4, 0, NULL, 0) != 4 || recvfrom(pair[1], bytes, 4, 0, NULL, NULL) != 4) return 74;
+    close(pair[0]); close(pair[1]);
+    int server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in addr = {0}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); len = sizeof(addr);
+    if (bind(server, (const struct sockaddr *)&addr, len) || getsockname(server, (struct sockaddr *)&addr, &len) || listen(server, 1)) return 75;
+    if (connect(client, (const struct sockaddr *)&addr, len)) return 76;
+    int accepted = accept4(server, NULL, NULL, 0); if (accepted < 0) return 77;
+    close(accepted); close(server); close(client); return 0;
+}
+// 原 Nix 枚举拒绝改为内核判断；逐项对照原生返回值和 errno，输出仍使用受检存储。
+_Unsafe static int check_creation(int mode) {
+    int domain = mode == 0 || mode == 3 ? -99 : AF_INET;
+    int type = mode == 1 ? SOCK_RAW : SOCK_STREAM;
+    int protocol = mode == 2 ? -99 : 0;
+    Ptr<int> error = cpp2rust_errno(); error.write(111);
+    if (mode == 3) {
+        int native_pair[2];
+        int expected = socketpair(domain, type, protocol, native_pair), native_error = errno;
+        Ptr<int> pair = descriptors();
+        int actual = refcount_socketpair(domain, type, protocol, pair.clone());
+        _Bool ok = actual == expected && (actual >= 0 || error.read() == native_error);
+        if (expected == 0) { close(native_pair[0]); close(native_pair[1]); }
+        if (actual == 0) { close(pair.read_at(0)); close(pair.read_at(1)); }
+        pair.delete(); return ok ? 0 : 81;
+    }
+    int expected = socket(domain, type, protocol), native_error = errno;
+    int actual = refcount_socket(domain, type, protocol);
+    _Bool ok = (actual >= 0) == (expected >= 0) && (actual >= 0 || error.read() == native_error);
+    if (expected >= 0) close(expected);
+    if (actual >= 0) close(actual);
+    return ok ? 0 : 82;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc >= 2 && argc <= 5) return check_creation(argc - 2);
+        if (argc == 6) { int result = refcount_getsockopt(-1, -1, -1, c2tc_any_null(), Ptr<uint32_t>::null()); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 92; }
+        if (argc == 7) return refcount_socketpair(AF_UNIX, SOCK_STREAM, 0, Ptr<int>::null());
+        if (argc == 8) { int result = refcount_listen(-1, 0); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 90; }
+        if (argc == 9) { int result = refcount_getsockopt(-1, SOL_SOCKET, SO_ERROR, c2tc_any_null(), Ptr<uint32_t>::null()); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 91; }
+        // len=0 的 recv 允许空缓冲：直接返回原生结果（-1/EBADF），不再走旧 with_slice 的 null trap。
+        if (argc == 10) { ssize_t n = refcount_recv(-1, c2tc_any_null(), 0, 0); return n == -1 ? 0 : 91; }
+        if (argc >= 11 && argc <= 13) {
+            Ptr<unsigned char> bytes = buffer(1); if (argc == 11) bytes.delete();
+            if (argc == 11 || argc == 12) { ssize_t n = refcount_recv(-1, bytes.to_any(), argc == 12 ? 2 : 1, 0); return n; }
+            StrongPtr<unsigned char> held_root = bytes.upgrade();
+            BorrowRef<unsigned char> held = held_root.borrow(); ssize_t n = refcount_recv(-1, bytes.to_any(), 1, 0); int x = *held.deref(); return n + x;
+        }
+        if (argc >= 14 && argc <= 16) {
+            int fd = refcount_socket(AF_INET, SOCK_DGRAM, 0);
+            if (argc == 14) { int code = refcount_getsockname(fd, Ptr<Sockaddr>::null(), Ptr<uint32_t>::null()); Ptr<int> error = cpp2rust_errno(); int saved = error.read(); close(fd); return code == -1 && saved == EFAULT ? 0 : 95; }
+            Ptr<int> value = Ptr<int>::alloc(0); Ptr<uint32_t> length = Ptr<uint32_t>::alloc(4);
+            if (argc == 15) { socket_test_mode(3); int code = refcount_getsockopt(fd, SOL_SOCKET, SO_ERROR, value.to_any(), length.clone()); uint32_t used = length.read(); return code == 0 && used == 1 ? 0 : 93; }
+            StrongPtr<int> held_root = value.upgrade();
+            BorrowRef<int> held = held_root.borrow(); int code = refcount_getsockopt(fd, SOL_SOCKET, SO_ERROR, value.to_any(), length.clone()); int x = *held.deref(); return code + x;
+        }
+        if (argc == 17) { int code = refcount_connect(-1, Ptr<Sockaddr>::null(), 0); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return code == -1 && saved_error == EBADF ? 0 : 94; }
+        int result = socket_defaults(); if (!result) result = check_pair(); if (!result) result = check_tcp_and_options();
+        if (!result) result = check_udp_and_order(); if (!result) result = check_errno_and_failures(); if (!result) result = check_raw(); return result;
+    }
+}

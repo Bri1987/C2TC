@@ -1,0 +1,8 @@
+#include "libc2tc.th"
+_Safe void invalid(void) {
+#if defined(BAD_NONNUMERIC)
+    int *value = nullptr; c2tc_prefix_dec<int *>(&_Mut value);
+#else
+    _Bool value = 0; c2tc_prefix_inc<_Bool>(&_Mut value);
+#endif
+}

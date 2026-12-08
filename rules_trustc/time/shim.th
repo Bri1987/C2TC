@@ -1,0 +1,54 @@
+#ifndef C2TC_RULE_SHIM_TIME_H
+#define C2TC_RULE_SHIM_TIME_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include <time.h>
+#include <sys/time.h>
+#include "libc2tc_macros.th"
+
+// 时间字段内联，tm_zone 通过 Ptr 引用时区名。
+_Owned struct Tm {
+_Public:
+    int tm_sec;
+    int tm_min;
+    int tm_hour;
+    int tm_mday;
+    int tm_mon;
+    int tm_year;
+    int tm_wday;
+    int tm_yday;
+    int tm_isdst;
+    long tm_gmtoff;
+    Ptr<char> tm_zone;
+
+    ~Tm(Tm this) {
+    }
+};
+
+_Safe Tm Tm::clone(const This * _Borrow this);
+
+// 对应 Record/ByteRepr 派生；按源 C 布局提供定位和编解码。
+C2TC_DECLARE_NATIVE_RECORD(Tm)
+_Safe C2TCByteRepr<Tm> c2tc_tm_byte_repr(void);
+
+// 数值字段沿用原生 C 布局和按值复制。
+typedef struct timeval Timeval;
+
+// 对应 Record/ByteRepr 派生；按源 C 布局提供定位和编解码。
+C2TC_DECLARE_NATIVE_RECORD(Timeval)
+_Safe C2TCByteRepr<Timeval> c2tc_timeval_byte_repr(void);
+
+// 数值字段沿用原生 C 布局和按值复制。
+typedef struct timespec Timespec;
+
+// 对应 Record/ByteRepr 派生；按源 C 布局提供定位和编解码。
+C2TC_DECLARE_NATIVE_RECORD(Timespec)
+_Safe C2TCByteRepr<Timespec> c2tc_timespec_byte_repr(void);
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Tm, c2tc_tm_byte_repr())
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Timeval, c2tc_timeval_byte_repr())
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Timespec, c2tc_timespec_byte_repr())
+
+#endif

@@ -1,0 +1,44 @@
+#include "reinterpret.th"
+
+typedef struct BytePair { int first; int second; } BytePair;
+
+// 对应原 ByteRepr 派生：具体类型直接返回，字段访问只通过原生切片。
+_Safe BytePair pair_from_bytes(Slice<unsigned char> bytes) {
+    bytes = bytes.sub(0, 2 * sizeof(int));
+    BytePair pair = {
+        .first = c2tc_byte_repr_decode<int>(nullptr, bytes.sub(0, sizeof(int))),
+        .second = c2tc_byte_repr_decode<int>(nullptr, bytes.sub(sizeof(int), 2 * sizeof(int)))
+    };
+    return pair;
+}
+_Safe void pair_to_bytes(const BytePair *_Borrow pair, SliceMut<unsigned char> bytes) {
+    bytes = bytes.sub_mut(0, 2 * sizeof(int));
+    c2tc_byte_repr_encode<int>(nullptr, &_Const pair->first, bytes.sub_mut(0, sizeof(int)));
+    c2tc_byte_repr_encode<int>(nullptr, &_Const pair->second, bytes.sub_mut(sizeof(int), 2 * sizeof(int)));
+}
+
+// 安全调用者无需裸地址、类型标记核对或 _Unsafe。
+_Safe int roundtrip(Slice<unsigned char> input, SliceMut<unsigned char> output) {
+    C2TCByteRepr<BytePair> repr = { .byte_size = 2 * sizeof(int),
+        .to_bytes = pair_to_bytes, .from_bytes = pair_from_bytes, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+    C2TCByteReprOps erased = c2tc_erase_byte_repr<BytePair>(&_Const repr);
+    BytePair pair = c2tc_erased_byte_repr_decode<BytePair>(&_Const erased, input);
+    c2tc_erased_byte_repr_encode<BytePair>(&_Const erased, &_Const pair, output);
+    return pair.first != 17 || pair.second != 29;
+}
+_Safe int main(int argc, char **argv) {
+    // 仅从实际本地缓冲区构造切片时需要原生 Unsafe 边界。
+    _Unsafe {
+        int values[2] = {17, 29};
+        unsigned char input[sizeof(values)] = {0}, output[sizeof(values)] = {0};
+        memcpy(input, values, sizeof(values));
+        size_t read_len = argc == 2 ? sizeof(int) : sizeof(input);
+        size_t write_len = argc == 3 ? sizeof(int) : sizeof(output);
+        Slice<unsigned char> source = Slice<unsigned char>::new(&_Const input[0], read_len);
+        SliceMut<unsigned char> target = SliceMut<unsigned char>::new(&_Mut output[0], write_len);
+        if (argc == 4) { BytePair pair = pair_from_bytes(source.sub(0, sizeof(int))); return pair.first; }
+        if (argc == 5) { BytePair pair = { .first = 1, .second = 2 }; pair_to_bytes(&_Const pair, target.sub_mut(0, sizeof(int))); return 99; }
+        int result = roundtrip(source, target);
+        return result != 0 || memcmp(input, output, sizeof(input)) != 0;
+    }
+}

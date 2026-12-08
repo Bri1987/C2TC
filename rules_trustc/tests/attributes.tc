@@ -1,0 +1,151 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "termios/termios.th"
+#include "xattr/xattr.th"
+#include "attributes_shim.h"
+#include "void.th"
+#include "compat.th"
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+_Safe int attributes_defaults(void);
+_Unsafe void c2tc_test_close_source(int logical) { close(logical); }
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<Termios> terminal(void) {
+    Termios value = Termios::from_libc(&_Const (struct termios){0}); Ptr<Termios> result = Ptr<Termios>::alloc(value); return result;
+}
+_Unsafe static int check_terminal(void) {
+    int master = posix_openpt(O_RDWR | O_NOCTTY); if (master < 0 || grantpt(master) || unlockpt(master)) return 3;
+    int slave = open(ptsname(master), O_RDWR | O_NOCTTY); if (slave < 0) return 4;
+    struct termios original; if (tcgetattr(slave, &original) != 0) return 5;
+    int logical = slave; Ptr<Termios> target = terminal();
+    Ptr<unsigned char> minimum = c2tc_array_field_ptr<Termios, unsigned char>(&_Const target, Termios::record(), offsetof(struct termios, c_cc));
+    Ptr<unsigned char> at_minimum = minimum.offset_by(VMIN); Ptr<int> error = cpp2rust_errno(); error.write(73);
+    c2tc_test_terminal_unknown(1);
+    if (refcount_tcgetattr(logical, target.clone()) != 0 || error.read() != 73 || at_minimum.read() != original.c_cc[VMIN]) return 6;
+    {
+        StrongPtr<Termios> held_root = target.upgrade();
+        BorrowRef<Termios> held = held_root.borrow();
+        if (!(held.deref()->c_iflag & IUCLC) || !(held.deref()->c_oflag & OFILL) ||
+            !(held.deref()->c_cflag & 0x20000000U) || !(held.deref()->c_lflag & XCASE)) return 7;
+    }
+    struct termios native;
+    { StrongPtr<Termios> held_root = target.upgrade(); BorrowRef<Termios> held = held_root.borrow(); native = held.deref()->to_libc(); }
+    // 相同完整字段先交给原生调用；额外位是否被内核接受不由规则决定。
+    for (int action = 0; action < 3; ++action) {
+        errno = 0; int expected = tcsetattr(slave, action, &native); int native_error = errno;
+        error.write(73);
+        int code = refcount_tcsetattr(logical, action, target.clone());
+        const struct termios *sent = c2tc_test_terminal_snapshot();
+        if (sent->c_iflag != native.c_iflag || sent->c_oflag != native.c_oflag ||
+            sent->c_cflag != native.c_cflag || sent->c_lflag != native.c_lflag || sent->c_cc[VMIN] != native.c_cc[VMIN]) return 9;
+        if (code != expected || c2tc_test_terminal_action() != action || error.read() != (code < 0 ? native_error : 73)) return 8;
+    }
+    // 原生 API 判断未知 action；不在适配层复现 Nix 枚举的提前终止。
+    errno = 0; int invalid_action = tcsetattr(slave, 7, &native), invalid_error = errno;
+    error.write(73);
+    int invalid_result = refcount_tcsetattr(logical, 7, target.clone());
+    if (invalid_result != invalid_action || error.read() != (invalid_result < 0 ? invalid_error : 73)) return 16;
+    // 短数组使用原生有效标志；to_libc 补零，替代旧规则对 NCCS 的严格拒绝。
+    Termios valid = Termios::from_libc(&_Const original); target.write(valid);
+    {
+        Vec<unsigned char> chars = Vec<unsigned char>::new(); chars.push(7); chars.push(8);
+        FixedArray<unsigned char> short_array = FixedArray<unsigned char>::from_vec(chars);
+        StrongPtr<Termios> held_root = target.upgrade();
+        BorrowMut<Termios> held = held_root.borrow_mut(); safe_swap<FixedArray<unsigned char>>(&_Mut held.deref()->c_cc, &_Mut short_array);
+    }
+    if (refcount_tcsetattr(logical, 0, target.clone()) != 0) return 10;
+    const struct termios *sent = c2tc_test_terminal_snapshot();
+    if (sent->c_cc[0] != 7 || sent->c_cc[1] != 8 || sent->c_cc[2] != 0 || sent->c_cc[NCCS-1] != 0) return 11;
+    c2tc_test_terminal_unknown(0);
+    if (tcsetattr(slave, TCSANOW, &original) != 0 || refcount_tcgetattr(logical, target.clone()) != 0 || at_minimum.read() != original.c_cc[VMIN]) return 12;
+    // 源记录借用只覆盖快照；只读外层 guard 与 tcsetattr 共存。
+    { StrongPtr<Termios> held_root = target.upgrade(); BorrowRef<Termios> held = held_root.borrow(); int code = refcount_tcsetattr(logical, 0, target.clone()); if (code || held.deref()->c_cc.length() != 32) return 13; }
+    int regular = open("/dev/null", O_RDONLY);
+    if (refcount_tcgetattr(regular, Ptr<Termios>::null()) != -1 || error.read() != ENOTTY) return 14;
+    if (refcount_tcsetattr(regular, 0, target.clone()) != -1 || error.read() != ENOTTY) return 15;
+    close(regular); close(logical); close(master); target.delete(); return 0;
+}
+_Unsafe static int check_xattr(void) {
+    char path[] = "/tmp/cpp2trustc-attributes-XXXXXX"; int raw = mkstemp(path); if (raw < 0) return 20;
+    int logical = raw; Ptr<int> error = cpp2rust_errno(); error.write(79);
+    Ptr<char> name = text("user.cpp2trustc-\377"); Ptr<int32_t> value = Ptr<int32_t>::alloc(0x12345678);
+    if (refcount_fsetxattr(logical, name.clone(), value.to_any(), sizeof(int32_t), XATTR_CREATE) != 0 || error.read() != 79) return 21;
+    int32_t readback = 0; if (fgetxattr(raw, "user.cpp2trustc-\377", &readback, sizeof(readback)) != sizeof(readback) || readback != 0x12345678) return 22;
+    int used = c2tc_test_xattr_fd(); if (used != raw || fcntl(raw, F_GETFD) == -1) return 23;
+    const int flags[3] = {XATTR_CREATE, XATTR_REPLACE, 0x40000000};
+    for (size_t i = 0; i < 3; ++i) {
+        int native_result = fsetxattr(raw, "user.cpp2trustc-\377", &readback, sizeof(readback), flags[i]); int native_error = errno;
+        error.write(79); int result = refcount_fsetxattr(logical, name.clone(), value.to_any(), sizeof(int32_t), flags[i]);
+        if (result != native_result || error.read() != (result < 0 ? native_error : 79)) return 31;
+        used = c2tc_test_xattr_fd(); if (used != raw || fcntl(raw, F_GETFD) == -1) return 32;
+    }
+    Ptr<char> absent = text("user.cpp2trustc-missing");
+    int absent_result = fsetxattr(raw, "user.cpp2trustc-missing", &readback, sizeof(readback), XATTR_REPLACE); int absent_error = errno;
+    if (absent_result != -1 || refcount_fsetxattr(logical, absent.clone(), value.to_any(), sizeof(int32_t), XATTR_REPLACE) != absent_result || error.read() != absent_error) return 33;
+    absent.delete();
+    Ptr<char> invalid = text("invalid_namespace.name");
+    int native_result = fsetxattr(raw, "invalid_namespace.name", NULL, 0, 0); int native_error = errno;
+    if (native_result != -1 || refcount_fsetxattr(logical, invalid.clone(), value.to_any(), 0, 0) != -1 || error.read() != native_error) return 25;
+    used = c2tc_test_xattr_fd(); if (used != raw || fcntl(raw, F_GETFD) == -1) return 26;
+    if (fsetxattr(raw, "user.cpp2trustc-raw", "raw", 3, XATTR_CREATE) != 0) return 27;
+    if (fsetxattr(raw, "user.cpp2trustc-raw", "x", 1, XATTR_CREATE) != -1 || errno != EEXIST) return 28;
+    // 原生调用直接借用实际 fd，不产生额外的 dup/关闭行为。
+    if (refcount_fsetxattr(logical, name.clone(), c2tc_any_null(), 0, 0) != 0) return 29;
+    used = c2tc_test_xattr_fd(); if (used != raw || fcntl(raw, F_GETFD) == -1) return 30;
+    close(logical); if (fcntl(raw, F_GETFD) != -1 || errno != EBADF) return 34;
+    unlink(path); name.delete(); invalid.delete(); value.delete(); return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc == 2) return refcount_tcsetattr(-1, 7, Ptr<Termios>::null());
+        if (argc == 3) return refcount_tcsetattr(-1, 0, Ptr<Termios>::null());
+        if (argc == 4) { int result = refcount_tcgetattr(1000000, Ptr<Termios>::null()); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 90; }
+        if (argc == 5) { Ptr<Termios> value = terminal(); value.delete(); return refcount_tcsetattr(-1, 0, value); }
+        if (argc == 6 || argc == 7) {
+            // master 在当前进程内保持打开，避免 slave 因对端关闭而报 EIO。
+            int master = posix_openpt(O_RDWR | O_NOCTTY); grantpt(master); unlockpt(master); int slave = open(ptsname(master), O_RDWR | O_NOCTTY);
+            int fd = slave; Ptr<Termios> value = terminal();
+            if (argc == 6) { StrongPtr<Termios> held_root = value.upgrade(); BorrowRef<Termios> held = held_root.borrow(); int code = refcount_tcgetattr(fd, value); uint32_t bits = held.deref()->c_iflag; return code + (int)bits; }
+            StrongPtr<Termios> held_root = value.upgrade();
+            BorrowMut<Termios> held = held_root.borrow_mut(); int code = refcount_tcsetattr(fd, 0, value); uint32_t bits = held.deref()->c_iflag; return code + (int)bits;
+        }
+        if (argc == 8) return refcount_fsetxattr(-1, Ptr<char>::null(), c2tc_any_null(), 0, 1);
+        if (argc == 9) { Ptr<char> name = text("user.test"); int result = refcount_fsetxattr(1000000, name, c2tc_any_null(), 0, 0); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 92; }
+        if (argc >= 10 && argc <= 13) {
+            int fd = open("/dev/null", O_RDONLY); Ptr<char> name = text("user.test");
+            int expected = fsetxattr(fd, "user.test", NULL, 0, 0), expected_error = errno;
+            Ptr<int> error = cpp2rust_errno();
+            if (argc == 10) { int code = refcount_fsetxattr(fd, name, c2tc_any_null(), 0, 0); int saved_error = error.read(); return code == expected && saved_error == expected_error ? 0 : 93; }
+            Ptr<unsigned char> value = Ptr<unsigned char>::alloc(1);
+            if (argc == 11) { value.delete(); AnyPtr erased = value.to_any(); int code = refcount_fsetxattr(fd, name, erased, 0, 0); int saved_error = error.read(); return code == expected && saved_error == expected_error ? 0 : 94; }
+            if (argc == 12) { AnyPtr erased = value.to_any(); int code = refcount_fsetxattr(fd, name, erased, 2, 0); return code; }
+            StrongPtr<unsigned char> held_root = value.upgrade();
+            BorrowMut<unsigned char> held = held_root.borrow_mut(); int code = refcount_fsetxattr(fd, name, value.to_any(), 0, 0); int byte = *held.deref(); int saved_error = error.read(); return code == expected && saved_error == expected_error && byte == 1 ? 0 : 95;
+        }
+        if (argc == 14) {
+            int fd = open("/dev/null", O_RDONLY); Ptr<char> name = text("user.test");
+            Ptr<unsigned char> value = Ptr<unsigned char>::alloc(1);
+            c2tc_test_xattr_close_source(fd);
+            AnyPtr erased = value.to_any(); int result = refcount_fsetxattr(fd, name, erased, 1, 0); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 91;
+        }
+        if (argc >= 15 && argc <= 17) {
+            Ptr<char> name = text("user.test");
+            if (argc == 15) return refcount_fsetxattr(-1, name, c2tc_any_null(), 1, 0);
+            Ptr<unsigned char> value = Ptr<unsigned char>::alloc(1);
+            if (argc == 16) { value.delete(); AnyPtr erased = value.to_any(); int code = refcount_fsetxattr(-1, name, erased, 1, 0); return code; }
+            StrongPtr<unsigned char> held_root = value.upgrade(); BorrowMut<unsigned char> held = held_root.borrow_mut();
+            int code = refcount_fsetxattr(-1, name, value.to_any(), 1, 0); int byte = *held.deref(); return code + byte;
+        }
+        int result = attributes_defaults(); if (!result) result = check_terminal(); if (!result) result = check_xattr(); return result;
+    }
+}

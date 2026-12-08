@@ -1,0 +1,2 @@
+#include "../src/entry.th"
+_Safe int main(void) { C2TCArgv forged = {}; return 0; }

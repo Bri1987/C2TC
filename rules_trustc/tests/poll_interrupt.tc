@@ -1,0 +1,22 @@
+#include "poll/poll.th"
+#include "compat.th"
+#include <errno.h>
+#include <stdio.h>
+
+_Unsafe int c2tc_wait_arm_interrupt(void);
+_Safe int main(void) {
+    _Unsafe {
+        struct pollfd native = {.fd = -1, .events = POLLIN, .revents = POLLPRI};
+        if (c2tc_wait_arm_interrupt() != 0) return 1;
+        int expected = poll(&native, 1, -1), expected_error = errno;
+        Ptr<Pollfd> item = Ptr<Pollfd>::alloc((Pollfd){.fd = -1, .events = POLLIN, .revents = POLLPRI});
+        if (c2tc_wait_arm_interrupt() != 0) return 2;
+        int actual = refcount_poll(item.clone(), 1, -1);
+        Ptr<int> error = cpp2rust_errno();
+        Pollfd result = item.read(); item.delete();
+        int actual_error = error.read();
+        printf("interrupt:%d:%d:%d:%d\n", expected, actual, native.revents, result.revents);
+        return expected == -1 && expected_error == EINTR && actual == expected &&
+            actual_error == expected_error && native.revents == result.revents ? 0 : 3;
+    }
+}

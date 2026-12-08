@@ -1,0 +1,13 @@
+#include "poll/shim.th"
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_POLLFD_FIELDS(F, C) \
+    F(C, Value, (int), fd, offsetof(struct pollfd, fd), 0) \
+    F(C, Value, (short), events, offsetof(struct pollfd, events), 0) \
+    F(C, Value, (short), revents, offsetof(struct pollfd, revents), 0)
+
+// 对应 Record 派生；原生方法表在本模块只生成一次。
+C2TC_DEFINE_NATIVE_RECORD(Pollfd, sizeof(struct pollfd), C2TC_POLLFD_FIELDS)
+
+// 对应 ByteRepr 派生；按源字段偏移编码，不覆盖 C padding。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Pollfd, sizeof(struct pollfd), c2tc_pollfd, C2TC_POLLFD_FIELDS)

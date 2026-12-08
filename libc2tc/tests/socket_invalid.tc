@@ -1,0 +1,16 @@
+#include "socket_repr_basic.th"
+_Safe int wrong_socket_repr(void);
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 2) return wrong_socket_repr();
+    SockaddrIn6 value = (SockaddrIn6){ .sin6_family = 0, .sin6_port = 0, .sin6_flowinfo = 0, .sin6_addr = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) }, .sin6_scope_id = 0 };
+    Ptr<SockaddrIn6> root = Ptr<SockaddrIn6>::alloc(value);
+    Ptr<unsigned char> field = c2tc_array_field_ptr<SockaddrIn6, unsigned char>(&_Const root, SockaddrIn6::record(), 8);
+    if (argc == 3) { root.delete(); int result = field.read(); return result; }
+    if (argc == 4) { StrongPtr<SockaddrIn6> held_root = root.upgrade(); BorrowRef<SockaddrIn6> held = held_root.borrow(); field.write(1); }
+    if (argc == 5) { int result = field.read_at(16); return result; }
+    return 2;
+
+    }
+}

@@ -1,0 +1,15 @@
+#include "netdb/shim.th"
+
+_Safe Ptr<Addrinfo> make_dangling_addrinfo(void) {
+    Addrinfo node = {.ai_flags = 0, .ai_family = 0, .ai_socktype = 0, .ai_protocol = 0, .ai_addrlen = 0,
+        .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(), .ai_next = Ptr<Addrinfo>::null()};
+    Value<Addrinfo> owner = Value<Addrinfo>::new(RefCell<Addrinfo>::new(node));
+    return Ptr<Addrinfo>::from_stack_single(&_Const owner);
+}
+
+_Safe int netdb_dangling_invalid(void) {
+    Ptr<Addrinfo> dangling = make_dangling_addrinfo();
+    Addrinfo value = dangling.read();
+    int flags = value.ai_flags;
+    return flags;
+}

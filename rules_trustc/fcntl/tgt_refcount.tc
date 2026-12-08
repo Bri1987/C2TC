@@ -1,0 +1,34 @@
+#include "fcntl.th"
+#include "common/native.th"
+
+// 当前变参表示能直接提取整数；命令与返回值由原生 fcntl 处理。
+_Safe int refcount_fcntl(int fd, int command, Slice<VaArg> va) {
+    // F_GETOWN 的负进程组号也是成功值；仅用 errno 区分返回 -1 的情形。
+    int previous_error = 0;
+    if (command == F_GETOWN) _Unsafe { previous_error = errno; errno = 0; }
+    int result;
+    if (va.length() == 0) _Unsafe result = fcntl(fd, command);
+    else {
+        int argument = c2tc_va_get_integer<int>(va.get(0));
+        _Unsafe result = fcntl(fd, command, argument);
+    }
+    if (result == -1 && (command != F_GETOWN || _Unsafe(errno) != 0)) c2tc_rule_capture_errno();
+    else if (command == F_GETOWN) _Unsafe errno = previous_error;
+    return result;
+}
+
+// 路径使用受检 C 字节表示。
+// 保留源调用实际提供的 mode；不为缺少 mode 的调用虚构权限值。
+_Safe int refcount_open(Ptr<char> path, int flags, Slice<VaArg> va) {
+    Vec<unsigned char> name = c2tc_rule_c_string(path);
+    int result;
+    const unsigned char *_Borrow data = name.get(0);
+    if (va.length() == 0) {
+        result = _Unsafe(open((const char *)(const unsigned char *)data, flags));
+    } else {
+        mode_t mode = c2tc_va_get_integer<mode_t>(va.get(0));
+        result = _Unsafe(open((const char *)(const unsigned char *)data, flags, mode));
+    }
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}

@@ -1,0 +1,152 @@
+#include "cstdlib.th"
+#include "common/native.th"
+#include "extern.th"
+#include <stdlib.h>
+#include <string.h>
+
+// 分配委托运行库，其余规则算法仍在本模块。
+// 名称和结果保留 C 字节；返回值沿用原模型的独立副本。
+_Safe Ptr<char> refcount_getenv(Ptr<char> a0) {
+    Vec<unsigned char> name = c2tc_rule_c_string(a0);
+    const unsigned char *_Borrow native_name = name.get(0);
+    char *value = _Unsafe(getenv((const char *)(const unsigned char *)native_name));
+    if (value == nullptr) return Ptr<char>::null();
+    _Unsafe Slice<unsigned char> view = c2tc_rule_c_string_view((const char *_Borrow)value);
+    Ptr<char> result = Ptr<char>::alloc_c_str(view);
+    return result;
+}
+
+// 副本仅保活到原生调用结束。
+_Safe int refcount_setenv(Ptr<char> a0, Ptr<char> a1, int a2) {
+    Vec<unsigned char> name = c2tc_rule_c_string(a0);
+    Vec<unsigned char> value = c2tc_rule_c_string(a1);
+    const unsigned char *_Borrow native_name = name.get(0);
+    const unsigned char *_Borrow native_value = value.get(0);
+    int result = _Unsafe(setenv((const char *)(const unsigned char *)native_name,
+                                (const char *)(const unsigned char *)native_value, a2));
+    if (result != 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+// 复用原生 realpath、复制及 errno 边界。
+// TrustC 扩展：NULL 目标对应源 C 新分配，实际 char Rc 交给 HeapOwner。
+_Safe Ptr<char> refcount_realpath(Ptr<char> a0, Ptr<char> a1) {
+    Vec<unsigned char> path = c2tc_rule_c_string(a0);
+    const unsigned char *_Borrow native_path = path.get(0);
+    char *resolved = _Unsafe(realpath((const char *)(const unsigned char *)native_path, NULL));
+    if (resolved == nullptr) {
+        c2tc_rule_capture_errno();
+        return Ptr<char>::null();
+    }
+    // 原生 Owned 跟踪临时系统分配；成功分支都须消费它。
+    _Unsafe char *_Owned native_owner = __take_from_raw(resolved);
+    size_t length = _Unsafe(strlen(resolved)) + 1;
+    if (a1.is_null()) {
+        Vec<char> chars = c2tc_rule_vec_with_capacity<char>(length);
+        for (size_t i = 0; i < length; ++i) chars.push(_Unsafe(resolved[i]));
+        safe_free((void *_Owned)native_owner);
+        FixedArray<char> array = FixedArray<char>::from_vec(chars);
+        Ptr<char> result = c2tc_alloc_c_array<char>(array);
+        return result;
+    }
+    _Unsafe Slice<unsigned char> view = Slice<unsigned char>::new(
+        (const unsigned char *_Borrow)(const unsigned char *)resolved, length);
+    a1.write_c_bytes(view);
+    safe_free((void *_Owned)native_owner);
+    return a1;
+}
+
+// Parse a temporary C string, then map endptr back into the original allocation.
+static _Safe T c2tc_parse_number<T>(Ptr<char> text, Ptr<Ptr<char>> end, int base) {
+    _Bool write_end = !end.is_null();
+    if (write_end)
+        c2tc_discard<size_t>(c2tc_pointer_slot_address(&_Const end));
+    Vec<unsigned char> bytes = c2tc_rule_c_string(text.clone());
+    size_t extent = bytes.length();
+    const unsigned char *_Borrow native = bytes.get(0);
+    Ptr<int> error = cpp2rust_errno();
+    int previous_error = error.read();
+    char *native_end = nullptr;
+    T result = (T)0;
+    _Unsafe {
+        errno = previous_error;
+        const char *input = (const char *)(const unsigned char *)native;
+        char **output = write_end ? &native_end : nullptr;
+        if constexpr (is_same<T, double>()) result = strtod(input, output);
+        else if constexpr (is_same<T, long>()) result = strtol(input, output, base);
+        else if constexpr (is_same<T, long long>()) result = strtoll(input, output, base);
+        else {
+            _Static_assert(is_same<T, unsigned long long>(), "unsupported numeric result");
+            result = strtoull(input, output, base);
+        }
+    }
+    c2tc_rule_capture_errno();
+    if (write_end && native_end != nullptr) {
+        ptrdiff_t offset = _Unsafe(c2tc_boundary_offset(
+            (const void *)native_end, (const void *)(const unsigned char *)native,
+            extent, sizeof(char)));
+        if (offset < 0 || (size_t)offset >= extent)
+            c2tc_fail("ub: invalid numeric conversion end pointer");
+        end.write(text.offset_by(offset));
+    }
+    return result;
+}
+
+_Safe double refcount_strtod(Ptr<char> text, Ptr<Ptr<char>> end) {
+    return c2tc_parse_number<double>(text, end, 0);
+}
+
+_Safe long refcount_strtol(Ptr<char> text, Ptr<Ptr<char>> end, int base) {
+    return c2tc_parse_number<long>(text, end, base);
+}
+
+_Safe long long refcount_strtoll(Ptr<char> text, Ptr<Ptr<char>> end, int base) {
+    return c2tc_parse_number<long long>(text, end, base);
+}
+
+_Safe unsigned long long refcount_strtoull(Ptr<char> text, Ptr<Ptr<char>> end, int base) {
+    return c2tc_parse_number<unsigned long long>(text, end, base);
+}
+
+// 比较器接收查找键和当前元素，参数顺序遵循 bsearch。
+_Safe AnyPtr refcount_bsearch(AnyPtr a0, AnyPtr a1, size_t a2, size_t a3,
+                               C2TCCompareFn a4) {
+    Ptr<unsigned char> base = c2tc_ptr_from_any_default<unsigned char>(&_Const a1);
+    ptrdiff_t lo = 0;
+    ptrdiff_t hi = (ptrdiff_t)a2 - 1;
+    while (lo <= hi) {
+        ptrdiff_t mid = lo + (hi - lo) / 2;
+        Ptr<unsigned char> element = base.offset_by((ptrdiff_t)((size_t)mid * a3));
+        int result = a4(a0.clone(), element.to_any());
+        if (result == 0) {
+            AnyPtr found = element.to_any();
+            return found;
+        }
+        if (result < 0) hi = mid - 1;
+        else lo = mid + 1;
+    }
+    AnyPtr missing = c2tc_any_null();
+    return missing;
+}
+
+// 交换元素时一并移动字节和指针来源。
+// 此处是 qsort 的规则算法, 不放入通用 Ptr::sort 或核心库.
+_Safe void refcount_qsort(AnyPtr a0, size_t a1, size_t a2,
+                             C2TCCompareFn a3) {
+    Ptr<unsigned char> base = c2tc_ptr_from_any_default<unsigned char>(&_Const a0);
+    for (size_t i = 0; i < a1; ++i) {
+        size_t minimum = i;
+        for (size_t j = i + 1; j < a1; ++j) {
+            Ptr<unsigned char> left = base.offset_by((ptrdiff_t)(j * a2));
+            Ptr<unsigned char> right = base.offset_by((ptrdiff_t)(minimum * a2));
+            int compared = a3(left.to_any(), right.to_any());
+            if (compared < 0)
+                minimum = j;
+        }
+        if (minimum == i) continue;
+        Ptr<unsigned char> left = base.offset_by((ptrdiff_t)(i * a2));
+        Ptr<unsigned char> right = base.offset_by((ptrdiff_t)(minimum * a2));
+        c2tc_swap_object_bytes(&_Const left, &_Const right, a2);
+    }
+}
+

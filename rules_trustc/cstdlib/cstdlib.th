@@ -1,0 +1,19 @@
+#ifndef C2TC_RULE_CSTDLIB_H
+#define C2TC_RULE_CSTDLIB_H
+#include "alloc.th"
+#include <stdlib.h>
+
+// refcount 保留受检指针和比较器；原生调用集中在实现内部。
+typedef C2TCCompareFn = _Safe int (*)(AnyPtr, AnyPtr);
+_Safe Ptr<char> refcount_getenv(Ptr<char> a0);
+_Safe int refcount_setenv(Ptr<char> a0, Ptr<char> a1, int a2);
+_Safe Ptr<char> refcount_realpath(Ptr<char> a0, Ptr<char> a1);
+_Safe double refcount_strtod(Ptr<char> text, Ptr<Ptr<char>> end);
+_Safe long refcount_strtol(Ptr<char> text, Ptr<Ptr<char>> end, int base);
+_Safe long long refcount_strtoll(Ptr<char> text, Ptr<Ptr<char>> end, int base);
+_Safe unsigned long long refcount_strtoull(Ptr<char> text, Ptr<Ptr<char>> end, int base);
+_Safe AnyPtr refcount_bsearch(AnyPtr a0, AnyPtr a1, size_t a2, size_t a3,
+                               C2TCCompareFn a4);
+_Safe void refcount_qsort(AnyPtr a0, size_t a1, size_t a2,
+                             C2TCCompareFn a3);
+#endif

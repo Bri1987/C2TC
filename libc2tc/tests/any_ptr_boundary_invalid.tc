@@ -1,0 +1,41 @@
+#include "void.th"
+
+#if defined(RAW_RECOVER)
+_Safe Ptr<int> recover(const AnyPtr *_Borrow pointer) {
+    const AnyPtrState *_Borrow _Nullable state = pointer->borrow_state();
+    if (state == nullptr) return Ptr<int>::null();
+    const ErasedPtr *_Borrow stored = state->stored_pointer();
+    PtrKind<int> kind = PtrKind<int>::from_stored(stored->kind.clone());
+    return Ptr<int>::from_kind_at(kind, stored->offset);
+}
+#elif defined(RAW_STATE)
+_Safe AnyPtr forge(void) {
+    Ptr<int> pointer = Ptr<int>::null();
+    ErasedPtr stored = pointer.erase();
+    AnyPtrState state = AnyPtrState::create(nullptr, stored, nullptr);
+    return AnyPtr::from_state(state);
+}
+#elif defined(PRIVATE_RELEASE)
+_Unsafe void release_internal(AnyPtr pointer) {
+    pointer.drop_control();
+}
+#elif defined(RAW_ESCAPE)
+_Safe const void *escape(const AnyPtr *_Borrow source) {
+    AnyPtr copy = source->clone();
+    const AnyPtrState *_Borrow state = copy.borrow_state();
+    return state;
+}
+#elif defined(REPR_ESCAPE)
+_Safe const C2TCByteReprOps *_Borrow _Nullable escape(const AnyPtr *_Borrow source) {
+    AnyPtr copy = source->clone();
+    const AnyPtrState *_Borrow _Nullable state = copy.borrow_state();
+    if (state == nullptr) return nullptr;
+    return state->byte_repr();
+}
+#else
+_Safe const AnyPtrState *_Borrow _Nullable escape(const AnyPtr *_Borrow source) {
+    AnyPtr copy = source->clone();
+    const AnyPtrState *_Borrow _Nullable state = copy.borrow_state();
+    return state;
+}
+#endif

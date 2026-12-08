@@ -1,0 +1,204 @@
+#ifndef C2TC_RC_SLOT_H
+#define C2TC_RC_SLOT_H
+
+#include "rc_root.th"
+#include <stdint.h>
+
+// These callbacks operate on the same upstream control block for every view.
+struct C2TCControlOps {
+    _Unsafe void (*retain_weak)(void *);
+    _Unsafe void (*release_weak)(void *);
+    _Unsafe unsigned (*strong_count)(void *);
+    _Unsafe void (*lock_strong)(void *);
+    _Unsafe void (*release_strong)(void *);
+};
+
+struct C2TCSliceRootOps;
+
+struct C2TCSliceRoot {
+    void *control;
+    const struct C2TCSliceRootOps *ops;
+};
+_Static_assert(sizeof(struct C2TCSliceRoot) == 2 * sizeof(void *), "slice root handle width");
+_Unsafe static const struct C2TCControlOps *c2tc_slice_control_ops(struct C2TCSliceRoot root);
+
+_Unsafe static void c2tc_slice_retain_weak(struct C2TCSliceRoot root) {
+    if (root.control != nullptr) c2tc_slice_control_ops(root)->retain_weak(root.control);
+}
+
+_Unsafe static void c2tc_slice_release_weak(struct C2TCSliceRoot root) {
+    if (root.control != nullptr) c2tc_slice_control_ops(root)->release_weak(root.control);
+}
+
+_Unsafe static void c2tc_slice_release_strong(struct C2TCSliceRoot root) {
+    c2tc_slice_control_ops(root)->release_strong(root.control);
+}
+
+_Unsafe static void c2tc_slice_lock_strong(struct C2TCSliceRoot root) {
+    if (root.control == nullptr) c2tc_ptr_fail("Cannot acquire access through a pointer with no source object.");
+    c2tc_slice_control_ops(root)->lock_strong(root.control);
+}
+
+// Only a live strong metadata reference may read this prefix. Weak references
+// carry their operation table separately so they survive payload destruction.
+_Owned struct C2TCMetadataHeader {
+_Private:
+    const struct C2TCSliceRootOps *ops;
+_Public:
+    ~C2TCMetadataHeader(C2TCMetadataHeader this) {}
+    _Safe C2TCMetadataHeader empty(void) {
+        C2TCMetadataHeader header = { .ops = nullptr };
+        return header;
+    }
+    _Unsafe void set_ops(This *_Borrow this, const struct C2TCSliceRootOps *ops) {
+        this->ops = ops;
+    }
+    _Safe const struct C2TCSliceRootOps *_Borrow _Nullable operations(const This *_Borrow this) {
+        if (this->ops == nullptr) return nullptr;
+        return &_Const *this->ops;
+    }
+};
+
+_Unsafe static struct C2TCSliceRoot c2tc_metadata_root(void *control) {
+    const C2TCMetadataHeader *_Borrow header = (const C2TCMetadataHeader *_Borrow)control;
+    return (struct C2TCSliceRoot){ control, (const struct C2TCSliceRootOps *)header->operations() };
+}
+
+_Unsafe static void c2tc_metadata_retain(void *control) {
+    if (control != nullptr) c2tc_slice_lock_strong(c2tc_metadata_root(control));
+}
+
+_Unsafe static void c2tc_metadata_release(void *control) {
+    if (control != nullptr) c2tc_slice_release_strong(c2tc_metadata_root(control));
+}
+
+// Owns one strong reference to projection metadata. The live header selects
+// its concrete Rc operations without storing a second pointer in the handle.
+_Owned struct ErasedRc {
+_Private:
+    C2TCMetadataHeader *_Nullable control;
+_Public:
+    _Unsafe ErasedRc take_root(void *control) {
+        ErasedRc result = { .control = (C2TCMetadataHeader *)control };
+        return result;
+    }
+    _Unsafe ErasedRc retain(void *control) {
+        c2tc_metadata_retain(control);
+        return ErasedRc::take_root(control);
+    }
+    _Safe ErasedRc empty(void) {
+        ErasedRc result = { .control = nullptr };
+        return result;
+    }
+    _Safe ErasedRc clone(const This *_Borrow this) {
+        _Unsafe {
+            ErasedRc copy = ErasedRc::retain(this->identity());
+            return copy;
+        }
+    }
+    _Safe void *identity(const This *_Borrow this) { return __builtin_bit_cast(void *, this->control); }
+    _Safe const C2TCMetadataHeader *_Borrow metadata_ref(const This *_Borrow this) {
+        if (this->control == nullptr) rc_type_mismatch();
+        return &_Const *this->control;
+    }
+    _Safe void *into_raw(This this) {
+        void *control = this.identity();
+        this.control = nullptr;
+        return control;
+    }
+    ~ErasedRc(ErasedRc this) {
+        _Unsafe c2tc_metadata_release(this.identity());
+    }
+}
+_NOT_SEND _NOT_SYNC;
+
+_Safe static const T *_Borrow c2tc_metadata_value<T>(const C2TCMetadataHeader *_Borrow header);
+
+// A slot owns one reference. The auxiliary word holds a projection
+// coordinate or the operation table of a typed object control block.
+_Owned struct RcSlot<Tag> {
+_Private:
+    void *control;
+    size_t auxiliary;
+    Tag tag;
+    _Bool typed;
+
+    _Safe RcSlot<Tag> from_metadata(void *control, Tag tag, size_t coordinate) {
+        _Static_assert(!is_move_semantic<Tag>(), "Rc slot tag must be copyable");
+        RcSlot<Tag> result = { .control = control, .auxiliary = coordinate,
+            .tag = tag, .typed = false };
+        return result;
+    }
+    _Unsafe RcSlot<Tag> from_weak_root(
+        struct C2TCSliceRoot root, Tag tag, _Bool retain) {
+        _Static_assert(!is_move_semantic<Tag>(), "Rc slot tag must be copyable");
+        if (root.control == nullptr || root.ops == nullptr) rc_type_mismatch();
+        if (retain) c2tc_slice_retain_weak(root);
+        RcSlot<Tag> result = { .control = root.control, .tag = tag,
+            .auxiliary = __builtin_bit_cast(size_t, root.ops), .typed = true };
+        return result;
+    }
+_Public:
+    _Safe uintptr_t identity(const This *_Borrow this) {
+        return __builtin_bit_cast(uintptr_t, this->control);
+    }
+    _Safe void *raw_control(const This *_Borrow this) {
+        return __builtin_bit_cast(void *, this->control);
+    }
+    _Safe RcSlot<Tag> from_owner(ErasedRc owner, Tag tag, size_t coordinate);
+    _Unsafe RcSlot<Tag> retain_metadata(void *control, Tag tag, size_t coordinate) {
+        c2tc_metadata_retain(control);
+        return RcSlot<Tag>::from_metadata(control, tag, coordinate);
+    }
+    _Safe RcSlot<Tag> empty(Tag tag);
+    _Safe _Bool has_typed_root(const This *_Borrow this) { return this->typed; }
+    _Safe struct C2TCSliceRoot source_root(const This *_Borrow this) {
+        const struct C2TCSliceRootOps *ops = this->typed
+            ? __builtin_bit_cast(const struct C2TCSliceRootOps *, this->auxiliary) : nullptr;
+        return (struct C2TCSliceRoot){ this->raw_control(), ops };
+    }
+    _Safe size_t coordinate(const This *_Borrow this) {
+        if (this->typed) rc_type_mismatch();
+        return this->auxiliary;
+    }
+    _Unsafe RcSlot<Tag> take_weak_root(struct C2TCSliceRoot root, Tag tag) {
+        return RcSlot<Tag>::from_weak_root(root, tag, false);
+    }
+    _Unsafe RcSlot<Tag> retain_weak_root(struct C2TCSliceRoot root, Tag tag) {
+        return RcSlot<Tag>::from_weak_root(root, tag, true);
+    }
+    _Safe RcSlot<Tag> clone(const This *_Borrow this);
+    _Safe Tag get_tag(const This *_Borrow this);
+    _Safe _Bool holds_owner(const This *_Borrow this) { return !this->typed && this->control != nullptr; }
+    _Safe const C2TCMetadataHeader *_Borrow metadata_ref(const This *_Borrow this) {
+        if (!this->holds_owner()) rc_type_mismatch();
+        _Unsafe return (const C2TCMetadataHeader *_Borrow)this->control;
+    }
+    ~RcSlot(RcSlot<Tag> this) {
+        _Unsafe if (this.typed) c2tc_slice_release_weak(this.source_root());
+        else c2tc_metadata_release(this.control);
+    }
+}
+_NOT_SEND _NOT_SYNC;
+_Safe RcSlot<Tag> RcSlot<Tag>::from_owner(
+    ErasedRc owner, Tag tag, size_t coordinate) {
+    void *control = owner.into_raw();
+    return RcSlot<Tag>::from_metadata(control, tag, coordinate);
+}
+_Safe RcSlot<Tag> RcSlot<Tag>::empty(Tag tag) {
+    return RcSlot<Tag>::from_metadata(nullptr, tag, 0);
+}
+_Safe RcSlot<Tag> RcSlot<Tag>::clone(const This *_Borrow this) {
+    _Unsafe {
+        if (this->typed) return RcSlot<Tag>::retain_weak_root(this->source_root(), this->tag);
+        RcSlot<Tag> copy = RcSlot<Tag>::retain_metadata(this->control, this->tag, this->auxiliary);
+        return copy;
+    }
+}
+_Safe Tag RcSlot<Tag>::get_tag(const This *_Borrow this) {
+    return this->tag;
+}
+_Safe const T *_Borrow rc_slot_borrow_as<T, Tag>(const RcSlot<Tag> *_Borrow slot) {
+    return c2tc_metadata_value<T>(slot->metadata_ref());
+}
+#endif

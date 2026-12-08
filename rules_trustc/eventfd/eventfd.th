@@ -1,0 +1,6 @@
+#ifndef C2TC_RULE_EVENTFD_H
+#define C2TC_RULE_EVENTFD_H
+#include <sys/eventfd.h>
+
+_Safe int refcount_eventfd(unsigned int a0, int a1);
+#endif

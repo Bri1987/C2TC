@@ -1,0 +1,45 @@
+#ifndef C2TC_TEST_BYTE_SAMPLE_H
+#define C2TC_TEST_BYTE_SAMPLE_H
+
+#include "reinterpret.th"
+#include "rc_test_counts.th"
+
+static int sample_drops = 0;
+static void *observed_control = NULL;
+static _Bool require_mut = 0;
+_Owned struct ByteSample {
+_Public:
+    int left;
+    FixedArray<int> right;
+    ~ByteSample(ByteSample this) { _Unsafe sample_drops++; }
+};
+_Safe ByteSample sample(int left, int right) {
+    Vec<int> items = Vec<int>::new(); items.push(right);
+    ByteSample value = { .left = left, .right = FixedArray<int>::from_vec(items) }; return value;
+}
+// 手写 derive(ByteRepr) 的等价操作：源为两个内联 int，目标含 FixedArray 包装。
+_Safe void sample_to_bytes(const ByteSample *_Borrow value, SliceMut<unsigned char> output) {
+    output = output.sub_mut(0, 2 * sizeof(int));
+    _Unsafe { unsigned char *out = output.as_mut_ptr();
+
+    if (require_mut && c2tc_test_borrow_count<ByteSample>(observed_control) != -1)
+        c2tc_ptr_fail("sample encoder lost mutable root borrow");
+    int left = value->left; int right = *value->right.get(0);
+    memcpy(out, &left, sizeof(int)); memcpy(out + sizeof(int), &right, sizeof(int));
+    }
+}
+_Safe ByteSample sample_from_bytes(Slice<unsigned char> input) {
+    input = input.sub(0, 2 * sizeof(int));
+    _Unsafe { const unsigned char *bytes = input.as_ptr();
+    int left = 0; int right = 0;
+    memcpy(&left, bytes, sizeof(int)); memcpy(&right, bytes + sizeof(int), sizeof(int));
+    ByteSample value = sample(left, right);
+    return value;
+    }
+}
+static const C2TCByteRepr<ByteSample> sample_ops = { .byte_size = 2 * sizeof(int),
+     .to_bytes = sample_to_bytes, .from_bytes = sample_from_bytes, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+static const C2TCByteRepr<ByteSample> decode_only = { .byte_size = 2 * sizeof(int),
+     .to_bytes = NULL, .from_bytes = sample_from_bytes, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+
+#endif

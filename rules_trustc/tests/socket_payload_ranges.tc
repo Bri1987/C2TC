@@ -1,0 +1,33 @@
+#include "socket/socket.th"
+#include "compat.th"
+#include <errno.h>
+
+_Safe static ssize_t call(int operation, AnyPtr data, size_t size, Ptr<Sockaddr> address) {
+    if (operation == 0) return refcount_recv(-1, data, size, 0);
+    if (operation == 1) return refcount_send(-1, data, size, 0);
+    return refcount_sendto(-1, data, size, 0, address, 0);
+}
+_Safe int main(int argc, char **argv) {
+    int operation = (argc - 2) / 6, mode = (argc - 2) % 6;
+    Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc(42);
+    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const bytes, &_Const c2tc_sockaddr_repr);
+    Ptr<int> error = cpp2rust_errno();
+    ssize_t result;
+    if (mode == 0 || mode == 3) bytes.delete();
+    if (mode == 2 || mode == 4) {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        if (operation == 0 && mode == 2) {
+            BorrowRef<unsigned char> held = root.borrow();
+            result = call(operation, bytes.to_any(), 1, address.clone());
+            if (*held.deref() != 42) return 2;
+        } else {
+            BorrowMut<unsigned char> held = root.borrow_mut();
+            result = call(operation, bytes.to_any(), mode == 4 ? 0 : 1, address.clone());
+            if (*held.deref() != 42) return 2;
+        }
+    } else {
+        result = call(operation, mode == 5 ? c2tc_any_null() : bytes.to_any(), mode >= 3 ? 0 : mode == 1 ? 2 : 1, address.clone());
+    }
+    int saved_error = error.read();
+    return result == -1 && saved_error == EBADF ? 0 : 3;
+}

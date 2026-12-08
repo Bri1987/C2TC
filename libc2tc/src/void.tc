@@ -1,0 +1,316 @@
+#include "void.th"
+#include <pthread.h>
+
+_Unsafe static Rc<AnyPtrState> c2tc_any_owner(void *control) {
+    Rc<AnyPtrState> owner = { .ptr = (RcData<AnyPtrState> *)control };
+    return owner;
+}
+
+_Safe void AnyPtr::drop_control(AnyPtr this) {
+    void *control = this.control;
+    forget<AnyPtr>(this);
+    _Unsafe {
+        Rc<AnyPtrState> owner = c2tc_any_owner(control);
+        _Safe { c2tc_drop_guarded_owner<AnyPtrState>(&_Mut owner); }
+    }
+}
+
+_Safe AnyPtr AnyPtr::clone(const This *_Borrow this) {
+    if (this->control == nullptr) return AnyPtr::default_ptr();
+    _Unsafe {
+        Rc<AnyPtrState> original = c2tc_any_owner(this->control);
+        c2tc_check_count(original.strong_ref_count());
+        Rc<AnyPtrState> owner = original.clone();
+        forget<Rc<AnyPtrState>>(original);
+        AnyPtr result = { .control = c2tc_handle_into_raw<Rc<AnyPtrState>>(owner) };
+        return result;
+    }
+}
+
+_Safe const AnyPtrState *_Borrow _Nullable AnyPtr::borrow_state(const This *_Borrow this) {
+    if (this->control == nullptr) return nullptr;
+    _Unsafe return &_Const ((const RcData<AnyPtrState> *)this->control)->data;
+}
+
+_Safe AnyPtr AnyPtr::from_state(AnyPtrState state) {
+    Rc<AnyPtrState> owner = Rc<AnyPtrState>::new(state);
+    AnyPtr result = { .control = c2tc_handle_into_raw<Rc<AnyPtrState>>(owner) };
+    return result;
+}
+
+// TrustC 适配 Default 的按值入口。
+_Safe AnyPtr c2tc_any_null(void) {
+    AnyPtr result = AnyPtr::default_ptr();
+    return result;
+}
+
+_Safe _Bool AnyPtr::is_null(const This * _Borrow this) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    _Bool result = state == nullptr;
+    return result;
+}
+
+_Safe _Bool AnyPtr::eq(const This *_Borrow this, const AnyPtr *_Borrow other) {
+    return c2tc_position_equal(this->position(), other->position());
+}
+_Safe size_t AnyPtr::address(const This *_Borrow this) {
+    return c2tc_position_address(this->position());
+}
+_Safe struct C2TCPointerPosition AnyPtr::position(const This *_Borrow this) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    return state == nullptr ? (struct C2TCPointerPosition){0} : state->position();
+}
+_Safe struct C2TCPointerRange AnyPtr::source_range(const This *_Borrow this) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    return state == nullptr ? (struct C2TCPointerRange){0} : state->source_range();
+}
+_Safe void AnyPtr::delete(const This *_Borrow this) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    if (state != nullptr) state->delete();
+}
+
+// 不读取源负载。
+_Safe Ptr<unsigned char> AnyPtr::as_bytes(const This * _Borrow this) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    Ptr<unsigned char> result = state == nullptr ? Ptr<unsigned char>::null() : state->as_bytes();
+    return result;
+}
+
+// 源 C 字符串的 Ptr<char> 可直接按字符访问。
+_Safe void AnyPtr::memcpy(const This *_Borrow this, const AnyPtr *_Borrow src, size_t length) {
+    const AnyPtrState *_Borrow _Nullable dst = this->borrow_state();
+    const AnyPtrState *_Borrow _Nullable source = src->borrow_state();
+    if (dst != nullptr && source != nullptr) { dst->memcpy(source, length); return; }
+    Ptr<unsigned char> left = this->as_bytes(), right = src->as_bytes();
+    left.memcpy(&_Const right, length);
+}
+_Safe void AnyPtr::memset(const This *_Borrow this, unsigned char value, size_t length) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    if (state != nullptr) { state->memset(value, length); return; }
+    Ptr<unsigned char> bytes = this->as_bytes(); bytes.memset(value, length);
+}
+_Safe int AnyPtr::memcmp(const This *_Borrow this, const AnyPtr *_Borrow other, size_t length) {
+    const AnyPtrState *_Borrow _Nullable left = this->borrow_state();
+    const AnyPtrState *_Borrow _Nullable right = other->borrow_state();
+    if (left != nullptr && right != nullptr) return left->memcmp(right, length);
+    Ptr<unsigned char> a = this->as_bytes(), b = other->as_bytes();
+    int result = a.memcmp(&_Const b, length); return result;
+}
+
+// 已公开存储的数值坐标通过弱视图恢复权限；未登记的整数只保留为无访问权限的哨兵。
+_Owned struct C2TCIntegerView {
+_Public:
+    AnyPtr source;
+    struct C2TCPointerRange range;
+    ~C2TCIntegerView(C2TCIntegerView this) {}
+};
+_Owned struct C2TCIntegerRoot {
+_Public:
+    struct C2TCPointerRange range;
+    size_t address;
+    Vec<C2TCIntegerView> views;
+    ~C2TCIntegerRoot(C2TCIntegerRoot this) {}
+};
+// 区域和指针表示共用登记设施，但不同种类的键不能互相命中。
+enum C2TCIdentityKind { C2TCVectorIdentity, C2TCNativeIdentity, C2TCPointerIdentity };
+// source 只保留弱元数据；登记不向整数 roots/views 公开访问权限。
+_Owned struct C2TCStorageIdentity {
+_Public:
+    struct C2TCPointerPosition place;
+    size_t native_buffer;
+    enum C2TCIdentityKind kind;
+    size_t number;
+    C2TCSliceWeak root;
+    ~C2TCStorageIdentity(C2TCStorageIdentity this) {}
+};
+_Owned struct C2TCIntegerContext {
+_Public:
+    Vec<C2TCIntegerRoot> roots;
+    Vec<C2TCStorageIdentity> identities;
+    ~C2TCIntegerContext(C2TCIntegerContext this) {}
+};
+static pthread_key_t c2tc_integer_key;
+static pthread_mutex_t c2tc_integer_lock = PTHREAD_MUTEX_INITIALIZER;
+// Keep small opaque integer tokens outside the modeled allocation ranges.
+static size_t c2tc_integer_next = 0x10000;
+
+// 与 heap_owner.tc 相同：静态/TLS 槽仅放盒子地址，取回拥有型值后正常析构。
+_Unsafe static void c2tc_drop_integer_context(void *raw) {
+    if (raw == nullptr) return;
+    if (pthread_setspecific(c2tc_integer_key, nullptr) != 0)
+        c2tc_fail("integer provenance TLS cleanup failed");
+    C2TCIntegerContext *_Owned boxed = __take_from_raw((C2TCIntegerContext *)raw);
+    C2TCIntegerContext context = *boxed;
+    safe_free((void *_Owned)boxed);
+}
+_Unsafe static void c2tc_drop_current_integers(void) {
+    c2tc_drop_integer_context(pthread_getspecific(c2tc_integer_key));
+}
+__attribute__((constructor(102))) _Unsafe static void c2tc_integer_setup(void) {
+    if (pthread_key_create(&c2tc_integer_key, c2tc_drop_integer_context) != 0 ||
+        atexit(c2tc_drop_current_integers) != 0)
+        c2tc_fail("integer provenance setup failed");
+}
+_Unsafe static C2TCIntegerContext *c2tc_integer_context(void) {
+    C2TCIntegerContext *context = (C2TCIntegerContext *)pthread_getspecific(c2tc_integer_key);
+    if (context != nullptr) return context;
+    C2TCIntegerContext value = { .roots = Vec<C2TCIntegerRoot>::new(), .identities = Vec<C2TCStorageIdentity>::new() };
+    C2TCIntegerContext *_Owned boxed = safe_malloc(value);
+    context = __move_to_raw(boxed);
+    if (pthread_setspecific(c2tc_integer_key, (const void *)context) != 0)
+        c2tc_fail("integer provenance TLS registration failed");
+    return context;
+}
+
+// 所有线程共用不复用的数值区间，但弱句柄不跨线程。
+// sizeof(对象) 是其对齐的倍数；额外满足 malloc 的基本对齐，并为尾后一位留空隙。
+_Safe static size_t c2tc_integer_reserve(size_t length) {
+    size_t alignment = _Alignof(max_align_t);
+    if (length != 0) {
+        size_t divisor = length & (~length + 1);
+        if (divisor > alignment) alignment = divisor;
+    }
+    _Unsafe {
+        if (pthread_mutex_lock(&c2tc_integer_lock) != 0) c2tc_fail("integer address lock failed");
+        if (c2tc_integer_next > SIZE_MAX - (alignment - 1)) c2tc_fail("integer address space exhausted");
+        size_t start = (c2tc_integer_next + alignment - 1) & ~(alignment - 1);
+        if (length >= SIZE_MAX - start) c2tc_fail("integer address space exhausted");
+        c2tc_integer_next = start + length + 1;
+        if (pthread_mutex_unlock(&c2tc_integer_lock) != 0) c2tc_fail("integer address unlock failed");
+        return start;
+    }
+}
+_Safe static _Bool c2tc_integer_contains(struct C2TCPointerRange range, size_t offset) {
+    return offset >= range.begin.offset && offset - range.begin.offset <= range.length;
+}
+// 复用 heap_owner 的 pop+swap 删除方式；只移除失效根，不保活已释放的对象。
+_Safe static void c2tc_integer_sweep(C2TCIntegerContext *_Borrow context) {
+    size_t i = 0;
+    while (i < context->roots.length()) {
+        const AnyPtrState *_Borrow _Nullable state = context->roots.get(i)->views.get(0)->source.borrow_state();
+        if (state != nullptr && state->is_alive()) { ++i; continue; }
+        C2TCIntegerRoot dead = context->roots.pop();
+        if (i < context->roots.length()) safe_swap<C2TCIntegerRoot>(context->roots.get_mut(i), &_Mut dead);
+    }
+    i = 0;
+    while (i < context->identities.length()) {
+        if (context->identities.get(i)->root.is_alive()) { ++i; continue; }
+        C2TCStorageIdentity dead = context->identities.pop();
+        if (i < context->identities.length()) safe_swap<C2TCStorageIdentity>(context->identities.get_mut(i), &_Mut dead);
+    }
+}
+
+// place 保留完整源坐标；native_buffer 只参与原生缓冲的键。
+_Unsafe static size_t c2tc_storage_identity(enum C2TCIdentityKind kind,
+    struct C2TCPointerPosition place, size_t native_buffer, struct C2TCSliceRoot root) {
+    C2TCIntegerContext *_Borrow context = (C2TCIntegerContext *_Borrow)c2tc_integer_context();
+    c2tc_integer_sweep(context);
+    for (size_t i = 0; i < context->identities.length(); ++i) {
+        const C2TCStorageIdentity *_Borrow saved = context->identities.get(i);
+        if (saved->kind == kind && saved->native_buffer == native_buffer &&
+            c2tc_position_equal(saved->place, place)) return saved->number;
+    }
+    size_t number = c2tc_integer_reserve(0);
+    C2TCStorageIdentity entry = { .place = place, .native_buffer = native_buffer,
+        .kind = kind, .number = number, .root = C2TCSliceWeak::retain(root) };
+    context->identities.push(entry);
+    return number;
+}
+
+
+_Unsafe size_t c2tc_storage_region_from_root(struct C2TCPointerPosition place, size_t native_buffer,
+    struct C2TCSliceRoot root) {
+    return c2tc_storage_identity(native_buffer == 0 ? C2TCVectorIdentity : C2TCNativeIdentity,
+        place, native_buffer, root);
+}
+
+// 只查询位置和弱来源；已有可变 guard 不妨碍复制指针值的对象表示。
+_Safe size_t c2tc_pointer_bits(const AnyPtr *_Borrow pointer) {
+    const AnyPtrState *_Borrow _Nullable state = pointer->borrow_state();
+    if (state == nullptr) return 0;
+    if (state->stored_pointer()->kind.tag() == PtrAddress)
+        return state->position().offset;
+    _Unsafe return c2tc_storage_identity(C2TCPointerIdentity, state->position(), 0, state->source_root());
+}
+
+_Safe size_t AnyPtr::to_int(const This *_Borrow this) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    if (state == nullptr) return 0;
+    if (state->stored_pointer()->kind.tag() == PtrAddress)
+        return state->position().offset;
+    if (!state->is_alive()) c2tc_fail("The integer address does not identify a live object.");
+    struct C2TCPointerRange root = state->source_range(), view = state->view_range();
+    struct C2TCPointerPosition position = state->position();
+    if (position.root != root.begin.root || position.region != root.begin.region ||
+        view.begin.root != root.begin.root || view.begin.region != root.begin.region ||
+        !c2tc_integer_contains(root, position.offset) || !c2tc_integer_contains(view, position.offset) ||
+        !c2tc_integer_contains(root, view.begin.offset) ||
+        view.length > root.length - (view.begin.offset - root.begin.offset))
+        c2tc_fail("integer pointer source range mismatch");
+    _Unsafe C2TCIntegerContext *_Borrow context = (C2TCIntegerContext *_Borrow)c2tc_integer_context();
+    c2tc_integer_sweep(context);
+    size_t index = 0;
+    while (index < context->roots.length() &&
+        !c2tc_position_equal(context->roots.get(index)->range.begin, root.begin)) ++index;
+    if (index == context->roots.length()) {
+        C2TCIntegerRoot entry = { .range = root, .address = c2tc_integer_reserve(root.length),
+            .views = Vec<C2TCIntegerView>::new() };
+        context->roots.push(entry);
+    }
+    C2TCIntegerRoot *_Borrow entry = context->roots.get_mut(index);
+    if (entry->range.length != root.length) c2tc_fail("exposed storage changed size");
+    size_t i = 0;
+    while (i < entry->views.length()) {
+        const C2TCIntegerView *_Borrow saved = entry->views.get(i);
+        const AnyPtrState *_Borrow _Nullable saved_state = saved->source.borrow_state();
+        if (saved_state != nullptr && saved->range.length == view.length &&
+            c2tc_position_equal(saved->range.begin, view.begin) && saved_state->same_layout(state)) break;
+        ++i;
+    }
+    if (i == entry->views.length()) {
+        C2TCIntegerView saved = { .source = this->clone(), .range = view };
+        entry->views.push(saved);
+    }
+    return entry->address + position.offset - root.begin.offset;
+}
+
+_Safe AnyPtr AnyPtr::from_int(size_t value) {
+    if (value == 0) return c2tc_any_null();
+    _Unsafe C2TCIntegerContext *_Borrow _Nullable context =
+        (C2TCIntegerContext *_Borrow _Nullable)pthread_getspecific(c2tc_integer_key);
+    if (context != nullptr) {
+        c2tc_integer_sweep(context);
+        for (size_t i = 0; i < context->roots.length(); ++i) {
+            const C2TCIntegerRoot *_Borrow entry = context->roots.get(i);
+            if (value < entry->address || value - entry->address > entry->range.length) continue;
+            size_t offset = entry->range.begin.offset + value - entry->address;
+            size_t selected = SIZE_MAX, extent = 0;
+            unsigned capabilities = 0;
+            for (size_t j = 0; j < entry->views.length(); ++j) {
+                const C2TCIntegerView *_Borrow view = entry->views.get(j);
+                const AnyPtrState *_Borrow _Nullable state = view->source.borrow_state();
+                if (state == nullptr) continue;
+                unsigned available = (state->has_slots() ? 2u : 0u) + (state->byte_repr() != nullptr ? 1u : 0u);
+                if (c2tc_integer_contains(view->range, offset) &&
+                    (selected == SIZE_MAX || view->range.length > extent ||
+                     (view->range.length == extent && available > capabilities))) {
+                    selected = j; extent = view->range.length;
+                    capabilities = available;
+                }
+            }
+            if (selected != SIZE_MAX) {
+                const AnyPtrState *_Borrow _Nullable state = entry->views.get(selected)->source.borrow_state();
+                if (state != nullptr) return state->at(offset);
+            }
+        }
+    }
+    Ptr<unsigned char> pointer = Ptr<unsigned char>::address_only(value);
+    AnyPtr result = pointer.to_any();
+    return result;
+}
+
+// 原生 %p 只打印公开的数值，不向 libc 交出可解引用的目标地址。
+_Safe void *c2tc_any_pointer_value(const AnyPtr *_Borrow value) {
+    size_t address = value->to_int();
+    _Unsafe { return (void *)address; }
+}

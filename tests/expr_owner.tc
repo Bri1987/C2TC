@@ -1,0 +1,24 @@
+#include "expr.th"
+
+_Safe int main(void) {
+    Value<int> owner = c2tc_value_new<int>(7);
+    c2tc_discard<Value<int>>(owner.clone());
+    _Unsafe if (owner.strong_ref_count() != 1) return 1;
+    {
+        Option<Value<int>> slot = Option<Value<int>>::None();
+        c2tc_option_insert<Value<int>>(&_Mut slot, owner.clone());
+        _Unsafe if (owner.strong_ref_count() != 2) return 2;
+        c2tc_option_insert<Value<int>>(&_Mut slot, owner.clone());
+        _Unsafe if (owner.strong_ref_count() != 2) return 3;
+    }
+    _Unsafe if (owner.strong_ref_count() != 1) return 4;
+#ifndef C2TC_RUNTIME_V1
+    {
+        Value<int> target = owner.clone();
+        _Unsafe c2tc_raw_write<Value<int>>(&target, owner.clone());
+        _Unsafe if (owner.strong_ref_count() != 2) return 5;
+    }
+    _Unsafe if (owner.strong_ref_count() != 1) return 6;
+#endif
+    return 0;
+}

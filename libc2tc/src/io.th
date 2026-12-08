@@ -1,0 +1,108 @@
+#ifndef C2TC_IO_H
+#define C2TC_IO_H
+
+#include "void.th"
+#include "va_args.th"
+#include "extern.th"
+#include <stdlib.h>
+#include "static_storage.th"
+#include "print.th"
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdarg.h>
+#include "stdio/shim.th"
+#include <stdio.h>
+
+// printf 族原生转发：format 引擎退役后，safe_printf 由 libtc 提供。
+// snprintf/dprintf 照 safe_printf 模式：_Borrow 参数保持调用点 Safe，
+// 唯一 _Unsafe 在包装内一次转发 vsnprintf/vdprintf。
+// 字符串语义（NUL 终止等）由源 C 契约承担，不在此检查。
+// asprintf 族原生变参：接管 GNU 格式化分配，长度包括结尾的 NUL。
+extern int vasprintf(char **strp, const char *fmt, va_list ap);
+__attribute__((format(printf, 2, 3), unused))
+static _Safe int c2tc_native_asprintf(Ptr<Ptr<char>> out, const char *_Borrow fmt, ...) {
+    Vec<char> formatted = Vec<char>::new();
+    int result;
+    _Unsafe {
+        char *raw = nullptr;
+        va_list ap;
+        va_start(ap, fmt);
+        result = vasprintf(&raw, (const char *)fmt, ap);
+        va_end(ap);
+        size_t length = result >= 0 && raw != nullptr ? (size_t)result + 1 : 0;
+        Vec<char> adopted = c2tc_vec_adopt<char>(raw, length, length);
+        _Safe { safe_swap<Vec<char>>(&_Mut formatted, &_Mut adopted); }
+    }
+    if (formatted.length() != 0 && !out.is_null()) {
+        Ptr<char> text = Ptr<char>::alloc_array(FixedArray<char>::from_vec(formatted));
+        out.write(text);
+        return result;
+    }
+    return result;
+}
+
+// 一次格式化后，按实际输出长度借用目标，保留后续字节的指针来源。
+// 不用整块分配长度充当剩余容量，也不把未检查的目标交给 vsprintf。
+__attribute__((format(printf, 2, 3), unused))
+static _Safe int c2tc_native_sprintf(Ptr<char> out, const char *_Borrow fmt, ...) {
+    Vec<char> formatted = Vec<char>::new();
+    int result;
+    _Unsafe {
+        char *raw = nullptr;
+        va_list ap;
+        va_start(ap, fmt);
+        result = vasprintf(&raw, (const char *)fmt, ap);
+        va_end(ap);
+        size_t length;
+        _Safe { length = result >= 0 && raw != nullptr ? (size_t)result + 1 : 0; }
+        Vec<char> adopted = c2tc_vec_adopt<char>(raw, length, length);
+        _Safe { safe_swap<Vec<char>>(&_Mut formatted, &_Mut adopted); }
+    }
+    if (result >= 0) {
+        size_t length = formatted.length();
+        if (length == 0) c2tc_fail("successful sprintf returned no buffer");
+        StrongPtr<char> root = out.upgrade();
+        ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const root, length, 1, 0);
+        char *_Borrow target = guard.write_data();
+        const char *_Borrow source = formatted.get(0);
+        _Unsafe __builtin_memcpy((char *)target, (const char *)source, length);
+    }
+    return result;
+}
+
+// dprintf 族原生变参：格式属性保证 Safe 变参入口，唯一 _Unsafe 在 va_list 转发。
+__attribute__((format(printf, 2, 3), unused))
+static _Safe int c2tc_native_dprintf(int fd, const char *_Borrow fmt, ...) {
+    int result = 0;
+    _Unsafe {
+        va_list ap;
+        va_start(ap, fmt);
+        result = vdprintf(fd, (const char *)fmt, ap);
+        va_end(ap);
+    }
+    return result;
+}
+// printf 族函数值：原生变参 Safe 转发，替代 VaArg 包渲染路径。
+__attribute__((format(printf, 1, 2)))
+_Safe int c2tc_native_printf(const char *_Borrow fmt, ...);
+__attribute__((format(printf, 3, 4)))
+_Safe int c2tc_native_snprintf(Ptr<char> out, size_t size, const char *_Borrow fmt, ...);
+_Safe int c2tc_packed_printf(Ptr<char> fmt, FixedArray<VaArg> args);
+_Safe int c2tc_packed_fprintf(Ptr<CFile> stream, Ptr<char> fmt, FixedArray<VaArg> args);
+_Safe int c2tc_packed_snprintf(Ptr<char> out, size_t size, Ptr<char> fmt,
+                              FixedArray<VaArg> args);
+_Safe int c2tc_vsnprintf(Ptr<char> out, size_t size, Ptr<char> fmt, Ptr<VaArg> arguments);
+_Safe int c2tc_vsprintf(Ptr<char> out, Ptr<char> fmt, Ptr<VaArg> arguments);
+_Safe int c2tc_vasprintf(Ptr<Ptr<char>> out, Ptr<char> fmt, Ptr<VaArg> arguments);
+_Safe int c2tc_vprintf(Ptr<char> fmt, Ptr<VaArg> arguments);
+_Safe int c2tc_vfprintf(Ptr<CFile> stream, Ptr<char> fmt, Ptr<VaArg> arguments);
+
+// 三个标准流的原生 FILE* 由 TLS 内的 CFile 包装。
+_Safe Ptr<CFile> c_stdin(void);
+_Safe Ptr<CFile> c_stdout(void);
+_Safe Ptr<CFile> c_stderr(void);
+// 缓冲借用覆盖原生调用，零总长度直接返回。
+_Safe size_t refcount_fread(AnyPtr dst, size_t size, size_t count, Ptr<CFile> stream);
+_Safe size_t refcount_fwrite(AnyPtr src, size_t size, size_t count, Ptr<CFile> stream);
+
+#endif

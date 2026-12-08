@@ -1,0 +1,76 @@
+#include "dirent_basic.th"
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
+
+// 原生零初始化和值复制；内联数组的容量由语言类型固定。
+_Safe int check_record(void) {
+    Dirent zero = {0};
+    if (zero.d_ino || zero.d_type || zero.d_name[0] || sizeof(zero.d_name) != sizeof(((struct dirent){0}).d_name)) return 1;
+    Dirent entry = {0}; entry.d_ino = 42; entry.d_type = DT_REG;
+    for (size_t i = 0; i + 1 < sizeof(entry.d_name); ++i) entry.d_name[i] = 'x';
+    Dirent copy = entry; copy.d_name[0] = 'z';
+    if (entry.d_name[0] != 'x' || copy.d_name[0] != 'z') return 3;
+    return 0;
+}
+_Safe int check_projection_and_bytes(void) {
+    _Unsafe {
+
+    {
+        Dirent entry = {0}; entry.d_ino = 42; entry.d_type = DT_REG;
+        entry.d_name[0] = 'a';
+        __typeof(c2tc_dirent_byte_repr()) repr = c2tc_dirent_byte_repr();
+        if (repr.byte_size != sizeof(struct dirent) || repr.byte_size != sizeof(Dirent)) return 4;
+        unsigned char bytes[sizeof(struct dirent)]; memset(bytes, 0xa5, sizeof(bytes));
+        c2tc_byte_repr_to<Dirent>(&_Const repr, &_Const entry, SliceMut<unsigned char>::new(&_Mut bytes[0], sizeof(bytes)));
+        struct dirent expected; memset(&expected, 0xa5, sizeof(expected));
+        expected.d_ino = 42;
+#if defined(__APPLE__)
+        expected.d_seekoff = 0;
+#else
+        expected.d_off = 0;
+#endif
+         expected.d_reclen = 0; expected.d_type = DT_REG;
+        memset(expected.d_name, 0, sizeof(expected.d_name)); expected.d_name[0] = 'a';
+        if (memcmp(bytes, &expected, sizeof(bytes)) != 0) return 5;
+        Dirent decoded = c2tc_byte_repr_from<Dirent>(&_Const repr, Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes)));
+        if (decoded.d_ino != 42 || decoded.d_name[0] != 'a') return 6;
+        Value<Dirent> owner = Value<Dirent>::new(RefCell<Dirent>::new(decoded));
+        Ptr<Dirent> root = Ptr<Dirent>::from_stack_single(&_Const owner);
+        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const root, Dirent::record(), offsetof(struct dirent, d_name));
+        Ptr<uint64_t> ino = c2tc_field_ptr<Dirent, uint64_t>(&_Const root, Dirent::record(), offsetof(struct dirent, d_ino));
+        if (name.read() != 'a' || name.length() != sizeof(expected.d_name) || ino.read() != 42) return 7;
+        name.write_at(1, 'b');
+        Ptr<unsigned char> view = c2tc_reinterpret_cast_with_source<Dirent, unsigned char>(&_Const root, &_Const repr);
+        view.write_at(offsetof(struct dirent, d_type), DT_DIR);
+        StrongPtr<Dirent> held_root = root.upgrade();
+        BorrowRef<Dirent> held = held_root.borrow();
+        if (held.deref()->d_type != DT_DIR || held.deref()->d_name[1] != 'b') return 8;
+    }
+    return 0;
+
+    }
+}
+_Safe int check_directory(void) {
+    _Unsafe {
+        DIR *missing = opendir("/this/path/does/not/exist/c2tc");
+        if (missing != NULL) return 9;
+        DIR *raw = opendir("."); if (raw == NULL) return 10;
+        int raw_fd = dirfd(raw);
+        {
+            CDir dir = CDir::adopt(raw);
+            if (fcntl(raw_fd, F_GETFD) == -1) return 11;
+            int checked = c2tc_test_dirent_other(&_Const dir); if (checked) return 12 + checked;
+        }
+        // 普通对象析构不替源程序关闭原生目录流。
+        if (fcntl(raw_fd, F_GETFD) == -1) return 15;
+        if (closedir(raw) != 0) return 16;
+    }
+    return 0;
+}
+_Safe int main(void) {
+    int result = check_record(); if (result) return result;
+    result = check_projection_and_bytes(); if (result) return result;
+    result = check_directory(); return result;
+}

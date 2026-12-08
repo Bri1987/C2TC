@@ -1,0 +1,27 @@
+#ifndef C2TC_MACROS_DERIVE_H
+#define C2TC_MACROS_DERIVE_H
+#include "clone.th"
+#include "default.th"
+#include "record.th"
+#include "byte_repr.th"
+#include "va_arg.th"
+
+// 联合体只有一份字节负载，构造、复制和编解码共享源布局大小。
+#define C2TC_DERIVE_UNION_NAMED(T, source_size, PROVIDER) \
+    __attribute__((weak)) _Safe T T::default_value(void) { \
+        Vec<unsigned char> bytes = c2tc_zeroed_bytes(source_size); \
+        FixedArray<unsigned char> storage = FixedArray<unsigned char>::from_vec(bytes); \
+        T value = { .__bytes = storage }; \
+        return value; \
+    } \
+    __attribute__((weak)) _Safe T T::clone(const This *_Borrow this) { \
+        FixedArray<unsigned char> bytes = this->__bytes.clone(); \
+        T value = { .__bytes = bytes }; \
+        return value; \
+    } \
+    C2TC_DEFINE_RECORD((T), source_size, C2TC_NO_FIELDS) \
+    C2TC_DEFINE_VA_ARG_ATTR(__attribute__((weak)), T) \
+    C2TC_DEFINE_UNION_BYTE_REPR((T), source_size) \
+    C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(T, PROVIDER)
+
+#endif

@@ -1,0 +1,166 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "fcntl/fcntl.th"
+#include "unistd/unistd.th"
+#include "compat.th"
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/socket.h>
+
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<char> buffer(size_t count) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0; i < count; ++i) bytes.push(0);
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<int> descriptors(void) {
+    Vec<int> values = Vec<int>::new(); values.push(-1); values.push(-1);
+    FixedArray<int> array = FixedArray<int>::from_vec(values);
+    Ptr<int> result = Ptr<int>::alloc_array(array); return result;
+}
+_Unsafe static int check_file(const char *name) {
+    Ptr<char> path = text(name), input = text("ab\xff\n"), output = buffer(16);
+    VaArg permission = VaArg::from_int(0100000 | 0640), unused = VaArg::from_int(0);
+    Slice<VaArg> mode = Slice<VaArg>::new(&_Const permission, 1), empty = Slice<VaArg>::new(&_Const unused, 0);
+    mode_t previous_mask = umask(0);
+    int fd = refcount_open(path.clone(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, mode);
+    umask(previous_mask); if (fd < 0) return 1;
+    struct stat metadata; if (fstat(fd, &metadata) != 0 || (metadata.st_mode & 07777) != 0640) return 2;
+    if (refcount_fcntl(fd, F_GETFD, empty) != FD_CLOEXEC) return 3;
+    VaArg clear = VaArg::from_uint(0); Slice<VaArg> clear_arg = Slice<VaArg>::new(&_Const clear, 1);
+    if (refcount_fcntl(fd, F_SETFD, clear_arg) != 0 || refcount_fcntl(fd, F_GETFD, empty) != 0) return 4;
+    int flags = refcount_fcntl(fd, F_GETFL, empty);
+    VaArg nonblocking = VaArg::from_long(flags | O_NONBLOCK); Slice<VaArg> flag_arg = Slice<VaArg>::new(&_Const nonblocking, 1);
+    if (refcount_fcntl(fd, F_SETFL, flag_arg) != 0 || !(refcount_fcntl(fd, F_GETFL, empty) & O_NONBLOCK)) return 5;
+    if (refcount_write(fd, input.to_any(), 4) != 4 || refcount_lseek(fd, 0, SEEK_CUR) != 4 || refcount_lseek(fd, 0, SEEK_SET) != 0) return 6;
+    if (refcount_read(fd, output.to_any(), 12) != 4 || output.read_at(0) != 'a' || (unsigned char)output.read_at(2) != 255) return 7;
+    if (refcount_read(fd, output.to_any(), 1) != 0 || refcount_write(fd, input.to_any(), 0) != 0) return 8;
+    if (refcount_ftruncate(fd, 2) != 0 || refcount_lseek(fd, 0, SEEK_END) != 2) return 9;
+    Ptr<int> error = cpp2rust_errno();
+    if (refcount_lseek(fd, 0, 99) != -1 || error.read() != EINVAL) return 22;
+#ifdef SEEK_DATA
+    off_t data_offset = lseek(fd, 0, SEEK_DATA); int data_error = errno;
+    if (refcount_lseek(fd, 0, SEEK_DATA) != data_offset || (data_offset == (off_t)-1 && error.read() != data_error)) return 25;
+#endif
+    if (refcount_ftruncate(fd, -1) != -1 || error.read() != EINVAL || refcount_isatty(fd) != 0 || error.read() != ENOTTY) return 10;
+    if (close(fd) != 0 || fcntl(fd, F_GETFD) != -1) return 11;
+    int reader = refcount_open(path.clone(), O_RDONLY, empty); if (reader < 0) return 12;
+    if (refcount_write(reader, input.to_any(), 1) != -1 || error.read() != EBADF || close(reader) != 0) return 13;
+    if (refcount_unlink(path.clone()) != 0 || refcount_unlink(path.clone()) != -1 || error.read() != ENOENT) return 14;
+    // 创建文件必须显式给 mode；不执行缺少 mode 的源 C 未定义调用。
+    VaArg zero_mode = VaArg::from_uint(0); Slice<VaArg> zero_arg = Slice<VaArg>::new(&_Const zero_mode, 1);
+    int blank = refcount_open(path.clone(), O_CREAT | O_EXCL | O_RDWR, zero_arg);
+    if (blank < 0 || fstat(blank, &metadata) != 0 || (metadata.st_mode & 07777) != 0) return 15;
+    close(blank); refcount_unlink(path.clone());
+    if (refcount_open(path.clone(), O_RDONLY, empty) != -1 || error.read() != ENOENT) return 16;
+    char hostname[256] = {0}; if (gethostname(hostname, sizeof(hostname)) != 0) return 18;
+    Ptr<char> host = buffer(256);
+    if (refcount_gethostname(host.clone(), 256) != 0) return 19;
+    for (size_t i = 0; i < sizeof(hostname); ++i) if (host.read_at(i) != (char)hostname[i]) return 20;
+    // 短缓冲和零长度按本机 C API 比较，不能假定截断后补 NUL 并成功。
+    char short_host[4] = {0}; int short_result = gethostname(short_host, sizeof(short_host)), short_error = errno;
+    if (refcount_gethostname(output.clone(), 4) != short_result || (short_result < 0 && error.read() != short_error)) return 21;
+    for (size_t i = 0; i < sizeof(short_host); ++i) if (output.read_at(i) != (char)short_host[i]) return 23;
+    char empty_host = 0; int empty_result = gethostname(&empty_host, 0), empty_error = errno;
+    if (refcount_gethostname(Ptr<char>::null(), 0) != empty_result || (empty_result < 0 && error.read() != empty_error)) return 24;
+    path.delete(); input.delete(); output.delete(); host.delete(); return 0;
+}
+_Unsafe static int check_pipe(void) {
+    Ptr<int> pair = descriptors(); if (refcount_pipe(pair.clone()) != 0) return 30;
+    int read_fd = pair.read_at(0), write_fd = pair.read_at(1);
+    Ptr<int> word = Ptr<int>::alloc(0); Ptr<char> input = text("ABCD"), output = buffer(8);
+    if (refcount_write(write_fd, input.to_any(), 4) != 4 || refcount_read(read_fd, word.to_any(), 4) != 4) return 31;
+    int expected; memcpy(&expected, "ABCD", 4); if (word.read() != expected) return 32;
+    VaArg mode = VaArg::from_int(O_NONBLOCK); Slice<VaArg> flag = Slice<VaArg>::new(&_Const mode, 1);
+    if (refcount_fcntl(read_fd, F_SETFL, flag) != 0) return 33;
+    Ptr<int> error = cpp2rust_errno();
+    if (refcount_read(read_fd, output.to_any(), 1) != -1 || error.read() != EAGAIN) return 34;
+    // 错误槽本身也可作为读缓冲；快照结束后才写最终 errno。
+    error.write(-123);
+    if (refcount_read(read_fd, error.to_any(), sizeof(int)) != -1 || error.read() != EAGAIN) return 38;
+    if (refcount_lseek(read_fd, 0, SEEK_SET) != -1 || error.read() != ESPIPE) return 35;
+    if (refcount_write(write_fd, input.to_any(), 3) != 3 || close(write_fd) != 0 || refcount_read(read_fd, output.to_any(), 8) != 3) return 36;
+    if (refcount_read(read_fd, output.to_any(), 1) != 0 || close(read_fd) != 0) return 37;
+    // 无登记 API 创建的 fd 也能直接交给受检规则；错误保留原生 -1/errno。
+    int native_pair[2]; if (pipe(native_pair) != 0) return 39;
+    if (refcount_write(native_pair[1], input.to_any(), 1) != 1 || refcount_read(native_pair[0], output.to_any(), 1) != 1) return 48;
+    if (refcount_close(native_pair[0]) != 0 || refcount_close(native_pair[0]) != -1 || error.read() != EBADF) return 49;
+    if (refcount_read(native_pair[0], output.to_any(), 1) != -1 || error.read() != EBADF) return 50;
+    if (refcount_close(native_pair[1]) != 0 || refcount_close(-1) != -1 || error.read() != EBADF) return 51;
+    pair.delete(); word.delete(); input.delete(); output.delete(); return 0;
+}
+_Unsafe static int check_raw(const char *name) {
+    int fd = open(name, O_CREAT | O_TRUNC | O_RDWR, 0600); if (fd < 0) return 40;
+    if (fcntl(fd, F_GETFL) < 0 || write(fd, "abc", 3) != 3 || lseek(fd, 0, SEEK_SET) != 0) return 41;
+    char out[256]; if (read(fd, out, 3) != 3 || memcmp(out, "abc", 3) || ftruncate(fd, 1) != 0) return 42;
+    if (isatty(fd) != 0 || gethostname(out, sizeof(out)) != 0) return 43;
+    if (close(fd) != 0 || unlink(name) != 0) return 44;
+    int pair[2]; if (pipe(pair) != 0) return 45;
+    close(pair[0]); close(pair[1]); return 0;
+}
+_Unsafe static int check_path_bytes(void) {
+    char name[] = "/tmp/cpp2trustc-\xff-XXXXXX";
+    int fd = mkstemp(name); if (fd < 0) return 46;
+    close(fd);
+    Ptr<char> path = text(name);
+    if (refcount_unlink(path.clone()) != 0 || mkdir(name, 0700) != 0 || refcount_rmdir(path.clone()) != 0) return 47;
+    path.delete(); return 0;
+}
+// 原生零/整数变参命令不受旧 Nix 四命令列表限制。
+_Unsafe static int check_commands(void) {
+    VaArg unused = VaArg::from_int(0); Slice<VaArg> empty = Slice<VaArg>::new(&_Const unused, 0);
+    int fd = open("/dev/null", O_RDONLY); if (fd < 0) return 72;
+    VaArg minimum = VaArg::from_int(fd + 8); Slice<VaArg> arg = Slice<VaArg>::new(&_Const minimum, 1);
+    int duplicate = refcount_fcntl(fd, F_DUPFD, arg);
+    if (duplicate < fd + 8 || fcntl(duplicate, F_GETFD) != 0) return 73;
+    close(duplicate);
+#ifdef F_DUPFD_CLOEXEC
+    duplicate = refcount_fcntl(fd, F_DUPFD_CLOEXEC, arg);
+    if (duplicate < fd + 8 || !(fcntl(duplicate, F_GETFD) & FD_CLOEXEC)) return 74;
+    close(duplicate);
+#endif
+    Ptr<int> error = cpp2rust_errno();
+    if (refcount_fcntl(fd, -98765, empty) != -1 || error.read() != EINVAL) return 75;
+    close(fd);
+    fd = socket(AF_UNIX, SOCK_DGRAM, 0); if (fd < 0) return 76;
+    VaArg owner = VaArg::from_int(-getpgrp()); Slice<VaArg> owner_arg = Slice<VaArg>::new(&_Const owner, 1);
+    if (refcount_fcntl(fd, F_SETOWN, owner_arg) != 0) return 77;
+    error.write(EDOM); errno = EBUSY;
+    int observed_owner = refcount_fcntl(fd, F_GETOWN, empty);
+    if (observed_owner != -getpgrp() || error.read() != EDOM || errno != EBUSY) return 78;
+    close(fd);
+    if (refcount_fcntl(-1, F_GETOWN, empty) != -1 || error.read() != EBADF) return 79;
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        VaArg dummy = VaArg::from_int(0); Slice<VaArg> empty = Slice<VaArg>::new(&_Const dummy, 0);
+        if (argc == 2) { int fd = open("/dev/null", O_RDONLY); int result = refcount_fcntl(fd, -98765, empty); Ptr<int> error = cpp2rust_errno(); int code = error.read(); close(fd); return result == -1 && code == EINVAL ? 0 : 91; }
+        if (argc == 3) { VaArg value = VaArg::from_float(0.0); Slice<VaArg> bad = Slice<VaArg>::new(&_Const value, 1); return refcount_fcntl(-1, F_SETFL, bad) == -1 ? 0 : 91; }
+        if (argc == 4) { Ptr<int> pair = descriptors(); refcount_pipe(pair.clone()); int fd = pair.read_at(0); refcount_close(fd); int result = refcount_close(fd); Ptr<int> error = cpp2rust_errno(); refcount_close(pair.read_at(1)); pair.delete(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 90; }
+        if (argc == 5) { int fd = open("/dev/null", O_RDONLY); if (fd < 0) return 92; ssize_t expected = read(fd, NULL, 0); int expected_error = errno; ssize_t count = refcount_read(fd, c2tc_any_null(), 0); Ptr<int> error = cpp2rust_errno(); int code = error.read(); close(fd); return count == expected && (expected != -1 || code == expected_error) ? 0 : 93; }
+        if (argc == 6) { Ptr<char> stale = text("a"); stale.delete(); ssize_t count = refcount_write(1, stale.to_any(), 1); return (int)count; }
+        if (argc == 7) { Ptr<char> tiny = buffer(1); ssize_t count = refcount_read(0, tiny.to_any(), 4); return (int)count; }
+        if (argc == 8) { Ptr<char> value = text("a"); StrongPtr<char> guard_root = value.upgrade(); BorrowMut<char> guard = guard_root.borrow_mut(); ssize_t count = refcount_write(1, value.to_any(), 1); return (int)count; }
+        if (argc == 9) { Ptr<char> tiny = buffer(1); return refcount_gethostname(tiny, 4); }
+        char name[] = "/tmp/cpp2trustc-fd-XXXXXX"; int seed = mkstemp(name); if (seed < 0) return 70; close(seed); unlink(name);
+        int result = check_file(name); if (result == 0) result = check_pipe(); if (result == 0) result = check_raw(name);
+        if (result == 0) {
+            if (mkdir(name, 0700) != 0) return 71;
+            Ptr<char> directory = text(name); result = refcount_rmdir(directory.clone()); directory.delete();
+            if (result == 0 && mkdir(name, 0700) == 0) result = rmdir(name);
+        }
+        if (result == 0) result = check_commands();
+        if (result == 0) result = check_path_bytes();
+        unlink(name); rmdir(name); return result;
+    }
+}

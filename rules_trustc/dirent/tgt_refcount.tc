@@ -1,0 +1,51 @@
+#include "dirent.th"
+#include "common/native.th"
+
+// 原生 opendir，源程序显式关闭。
+_Safe Ptr<CDir> refcount_opendir(Ptr<char> a0) {
+    Vec<unsigned char> path = c2tc_rule_c_string(a0);
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous;
+    DIR *raw = nullptr;
+    const unsigned char *_Borrow data = path.get(0);
+    _Unsafe {
+        errno = previous;
+        raw = opendir((const char *)(const unsigned char *)data);
+        failure = errno;
+    }
+    error.write(failure);
+    if (raw == nullptr) return Ptr<CDir>::null();
+    _Unsafe CDir directory = CDir::adopt(raw);
+    return Ptr<CDir>::alloc(directory);
+}
+// 原生返回记录借用目录流的存储；不另分配独立快照。
+_Safe Ptr<Dirent> refcount_readdir(Ptr<CDir> a0) {
+    StrongPtr<CDir> directory_root = a0.upgrade();
+    BorrowMut<CDir> directory = directory_root.borrow_mut();
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous;
+    struct dirent *native = nullptr;
+    _Unsafe { errno = previous; native = readdir(directory.deref()->raw_dir()); failure = errno; }
+    error.write(failure);
+    if (native == nullptr) return Ptr<Dirent>::null();
+    // 固定的原生 Rc 身份随 CDir 移动，不把外层可交换的载荷地址当存储期。
+    _Unsafe Ptr<unsigned char> bytes = directory.deref()->entry_bytes(native);
+    C2TCByteRepr<Dirent> repr = c2tc_dirent_byte_repr();
+    Ptr<Dirent> result = c2tc_reinterpret_cast_with_target<unsigned char, Dirent>(&_Const bytes, &_Const repr);
+    return result;
+}
+// 原生 closedir：先结束借用并回收受检句柄，再关闭，保留真实返回值和 errno。
+_Safe int refcount_closedir(Ptr<CDir> a0) {
+    DIR *raw = nullptr;
+    {
+        StrongPtr<CDir> root = a0.upgrade();
+        BorrowMut<CDir> directory = root.borrow_mut();
+        _Unsafe raw = directory.deref()->closing_raw();
+    }
+    a0.delete();
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), result = 0, failure = previous;
+    _Unsafe { errno = previous; result = closedir(raw); failure = errno; }
+    error.write(failure);
+    return result;
+}

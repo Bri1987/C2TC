@@ -1,0 +1,66 @@
+#include "socket/socket.th"
+#include "compat.th"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+_Unsafe static int option_fd(void) {
+    int raw = socket(AF_INET, SOCK_STREAM, 0); if (raw < 0) c2tc_ptr_fail("test socket creation failed");
+    return raw;
+}
+_Unsafe static int option_get(int fd, int level, int name) {
+    int value = -1; socklen_t length = sizeof(value);
+    if (getsockopt(fd, level, name, &value, &length) != 0 || length != sizeof(value)) return -999;
+    return value;
+}
+_Safe static AnyPtr expired_option(void) {
+    Value<int32_t> owner = Value<int32_t>::new(RefCell<int32_t>::new(1));
+    Ptr<int32_t> pointer = Ptr<int32_t>::from_stack_single(&_Const owner); AnyPtr result = pointer.to_any(); return result;
+}
+_Unsafe int main(int argc, char **argv) {
+    if (argc == 2) { int result = refcount_setsockopt(-1, -99, -99, AnyPtr::default_ptr(), 0); Ptr<int> error = cpp2rust_errno(); int saved = error.read(); return result == -1 && saved == EBADF ? 0 : 91; }
+    int fd = option_fd();
+    if (argc == 3) { int code = refcount_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, AnyPtr::default_ptr(), 4); Ptr<int> error = cpp2rust_errno(); int saved = error.read(); return code == -1 && saved == EFAULT ? 0 : 95; }
+    if (argc == 4) return refcount_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, expired_option(), 4);
+    Value<int32_t> owner = Value<int32_t>::new(RefCell<int32_t>::new(-7));
+    Ptr<int32_t> pointer = Ptr<int32_t>::from_stack_single(&_Const owner);
+    if (argc == 5) { int result = refcount_setsockopt(-1, IPPROTO_TCP, TCP_NODELAY, pointer.to_any(), 4); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 90; }
+    if (argc == 6) { StrongPtr<int32_t> guard_root = pointer.upgrade(); BorrowMut<int32_t> guard = guard_root.borrow_mut(); int result = refcount_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, pointer.to_any(), 4); return result; }
+    if (argc == 7) { AnyPtr value = pointer.to_any(); int code = refcount_setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, value, 5); return code; }
+    if (argc == 8) { int code = refcount_setsockopt(-1, SOL_SOCKET, SO_KEEPALIVE, expired_option(), 0); Ptr<int> error = cpp2rust_errno(); int saved = error.read(); return code == -1 && saved == EBADF ? 0 : 92; }
+    if (argc == 9) { StrongPtr<int32_t> root = pointer.upgrade(); BorrowMut<int32_t> held = root.borrow_mut(); int code = refcount_setsockopt(-1, SOL_SOCKET, SO_KEEPALIVE, pointer.to_any(), 0); int byte = *held.deref(); return code == -1 && byte == -7 ? 0 : 93; }
+    if (argc >= 10 && argc <= 12) {
+        Ptr<uint32_t> length = Ptr<uint32_t>::alloc(argc == 10 ? 0 : 8);
+        if (argc == 10) { int code = refcount_getsockopt(fd, SOL_SOCKET, SO_ERROR, expired_option(), length.clone()); uint32_t used = length.read(); return code == 0 && used == 0 ? 0 : 94; }
+        if (argc == 12) length.delete();
+        AnyPtr value = pointer.to_any(); int code = refcount_getsockopt(fd, SOL_SOCKET, SO_ERROR, value, length); return code;
+    }
+    Ptr<int> modeled = cpp2rust_errno(); modeled.write(777);
+    if (refcount_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, pointer.to_any(), 4) != 0 || option_get(fd, IPPROTO_TCP, TCP_NODELAY) != 1 || modeled.read() != 777) return 1;
+    pointer.write(0); if (refcount_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, pointer.to_any(), 4) != 0 || option_get(fd, IPPROTO_TCP, TCP_NODELAY) != 0) return 2;
+    pointer.write(1); if (refcount_setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, pointer.to_any(), 4) != 0 || option_get(fd, SOL_SOCKET, SO_KEEPALIVE) != 1) return 3;
+    Value<uint32_t> unsigned_owner = Value<uint32_t>::new(RefCell<uint32_t>::new(3));
+    Ptr<uint32_t> unsigned_value = Ptr<uint32_t>::from_stack_single(&_Const unsigned_owner);
+    if (refcount_setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, unsigned_value.to_any(), 4) != 0 || option_get(fd, IPPROTO_TCP, TCP_KEEPINTVL) != 3) return 4;
+    if (refcount_setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, unsigned_value.to_any(), 4) != 0 || option_get(fd, IPPROTO_TCP, TCP_KEEPCNT) != 3) return 5;
+    if (refcount_setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, unsigned_value.to_any(), 4) != 0 || option_get(fd, IPPROTO_TCP, TCP_KEEPIDLE) != 3) return 6;
+    pointer.write(16); if (refcount_setsockopt(fd, IPPROTO_IP, IP_TOS, pointer.to_any(), 4) != 0 || option_get(fd, IPPROTO_IP, IP_TOS) != 16) return 7;
+    pointer.write(6); if (refcount_setsockopt(fd, SOL_SOCKET, SO_PRIORITY, pointer.to_any(), 4) != 0 || option_get(fd, SOL_SOCKET, SO_PRIORITY) != 6) return 8;
+    pointer.write(1); if (refcount_setsockopt(fd, IPPROTO_IP, IP_BIND_ADDRESS_NO_PORT, pointer.to_any(), 4) != 0 || option_get(fd, IPPROTO_IP, IP_BIND_ADDRESS_NO_PORT) != 1) return 9;
+    if (refcount_setsockopt(fd, IPPROTO_TCP, TCP_FASTOPEN_CONNECT, pointer.to_any(), 4) != 0 || option_get(fd, IPPROTO_TCP, TCP_FASTOPEN_CONNECT) != 1) return 10;
+    int ipv6 = socket(AF_INET6, SOCK_STREAM, 0); if (ipv6 < 0) return 11;
+
+    pointer.write(32); if (refcount_setsockopt(ipv6, IPPROTO_IPV6, IPV6_TCLASS, pointer.to_any(), 4) != 0 || option_get(ipv6, IPPROTO_IPV6, IPV6_TCLASS) != 32) return 12;
+    close(ipv6);
+    // 用普通文件获取确定的 ENOTSOCK，不依赖绑定网卡所需权限。
+    int regular = open("/dev/null", O_RDONLY); if (regular < 0) return 13;
+
+    if (refcount_setsockopt(regular, SOL_SOCKET, SO_KEEPALIVE, pointer.to_any(), 4) != -1 || modeled.read() != ENOTSOCK) return 14;
+    Value<signed char> empty = Value<signed char>::new(RefCell<signed char>::new(0));
+    Ptr<signed char> name = Ptr<signed char>::from_stack_single(&_Const empty);
+    if (refcount_setsockopt(regular, SOL_SOCKET, SO_BINDTODEVICE, name.to_any(), 1) != -1 || modeled.read() != ENOTSOCK) return 15;
+    close(regular); close(fd); return 0;
+}

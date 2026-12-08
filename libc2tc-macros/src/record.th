@@ -1,0 +1,168 @@
+#ifndef C2TC_MACROS_RECORD_H
+#define C2TC_MACROS_RECORD_H
+#include "fields.th"
+
+// Record 递归失败时继续查找先前字段；数组/Vec 本身是定位叶子，长度单独派发。
+#define C2TC_LOCATE_Leaf(field_type, name, start, width) \
+    if (offset == start && type == c2tc_scalar_field_token<C2TC_UNPAREN field_type>()) return (const void *)&this->name;
+#define C2TC_LOCATE_MUT_Leaf(field_type, name, start, width) \
+    _Static_assert(__is_same(__typeof__(this->name), C2TC_UNPAREN field_type), "record field type mismatch"); \
+    if (offset == start && type == c2tc_scalar_field_token<C2TC_UNPAREN field_type>()) return (void *)&this->name;
+#define C2TC_LOCATE_Record(field_type, name, start, width) \
+    if (offset >= start) { \
+        const void *field = this->name.locate(offset - start, type); \
+        if (field != NULL) return field; \
+    }
+#define C2TC_LOCATE_MUT_Record(field_type, name, start, width) \
+    if (offset >= start) { \
+        void *field = this->name.locate_mut(offset - start, type); \
+        if (field != NULL) return field; \
+    }
+// 单字节字符数组可直接提供对象字节；类型和真实长度仍由同一字段描述验证。
+#define C2TC_LOCATE_Array(field_type, name, start, width) \
+    C2TC_LOCATE_Leaf(field_type, name, start, width) \
+    if constexpr (is_same<C2TC_UNPAREN field_type, FixedArray<char>>() || is_same<C2TC_UNPAREN field_type, FixedArray<signed char>>() || is_same<C2TC_UNPAREN field_type, FixedArray<unsigned char>>()) { \
+        if (offset == start && type == c2tc_field_type_token<unsigned char>) return (const void *)this->name.get(0); \
+    }
+#define C2TC_LOCATE_EmptyArray C2TC_LOCATE_Leaf
+#define C2TC_LOCATE_MUT_Array(field_type, name, start, width) \
+    C2TC_LOCATE_MUT_Leaf(field_type, name, start, width) \
+    if constexpr (is_same<C2TC_UNPAREN field_type, FixedArray<char>>() || is_same<C2TC_UNPAREN field_type, FixedArray<signed char>>() || is_same<C2TC_UNPAREN field_type, FixedArray<unsigned char>>()) { \
+        if (offset == start && type == c2tc_field_type_token<unsigned char>) return (void *)this->name.get_mut(0); \
+    }
+#define C2TC_LOCATE_MUT_EmptyArray C2TC_LOCATE_MUT_Leaf
+#define C2TC_LEN_Leaf(field_type, name, start, width)
+#define C2TC_LOCATE_FunctionPointer C2TC_LOCATE_Leaf
+#define C2TC_LOCATE_MUT_FunctionPointer C2TC_LOCATE_MUT_Leaf
+#define C2TC_LEN_FunctionPointer C2TC_LEN_Leaf
+// The converter uses a concrete qualified lvalue while borrowing its parent.
+// A raw offset lookup cannot restore that qualifier.
+#define C2TC_LOCATE_Volatile C2TC_LEN_Leaf
+#define C2TC_LOCATE_MUT_Volatile C2TC_LEN_Leaf
+#define C2TC_LEN_Volatile C2TC_LEN_Leaf
+#define C2TC_LOCATE_BitField C2TC_LEN_Leaf
+#define C2TC_LOCATE_MUT_BitField C2TC_LEN_Leaf
+#define C2TC_LEN_BitField C2TC_LEN_Leaf
+#define C2TC_LEN_Record(field_type, name, start, width) \
+    if (offset >= start) { \
+        size_t length = this->name.len_at(offset - start); \
+        if (length != SIZE_MAX) return length; \
+    }
+#define C2TC_LEN_Array(field_type, name, start, width) \
+    if (offset == start) { \
+        const C2TC_UNPAREN field_type *_Borrow field = (const C2TC_UNPAREN field_type *_Borrow)&this->name; \
+        return field->length(); \
+    }
+#define C2TC_LEN_EmptyArray C2TC_LEN_Array
+#define C2TC_FIELD_LOCATE(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_LOCATE_##kind(field_type, name, start, width)
+#define C2TC_FIELD_LOCATE_MUT(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_LOCATE_MUT_##kind(field_type, name, start, width)
+#define C2TC_FIELD_LEN(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_LEN_##kind(field_type, name, start, width)
+
+// 与定位共用字段表。只查内联记录；数组元素的父记录由 Nested 投影保留。
+#define C2TC_RECORD_AT_Leaf(field_type, name, start, width)
+#define C2TC_RECORD_AT_Array C2TC_RECORD_AT_Leaf
+#define C2TC_RECORD_AT_EmptyArray C2TC_RECORD_AT_Leaf
+#define C2TC_RECORD_AT_FunctionPointer C2TC_RECORD_AT_Leaf
+#define C2TC_RECORD_AT_Volatile C2TC_RECORD_AT_Leaf
+#define C2TC_RECORD_AT_BitField C2TC_RECORD_AT_Leaf
+#define C2TC_RECORD_AT_Record(field_type, name, start, width) \
+    if (offset >= start && offset - start < width) { \
+        size_t found = c2tc_record_size_at(C2TC_UNPAREN field_type::record(), offset - start, type); \
+        if (found != 0) return found; \
+    }
+#define C2TC_FIELD_RECORD_AT(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_RECORD_AT_##kind(field_type, name, start, width)
+
+#define C2TC_RECORD_METHODS(T, byte_size, require_struct, inline_hint, at, read, edit, length) \
+    __attribute__((weak)) _Safe size_t C2TC_UNPAREN T::__c2tc_record_at(size_t offset, C2TCFieldType type) { \
+        at return 0; \
+    } \
+    __attribute__((weak)) inline_hint _Unsafe const void *C2TC_UNPAREN T::locate(const This *this, size_t offset, C2TCFieldType type) { \
+        if (offset == 0 && type == c2tc_field_type_token<C2TC_UNPAREN T>) return (const void *)this; \
+        read return NULL; \
+    } \
+    __attribute__((weak)) inline_hint _Unsafe void *C2TC_UNPAREN T::locate_mut(This *this, size_t offset, C2TCFieldType type) { \
+        if (offset == 0 && type == c2tc_field_type_token<C2TC_UNPAREN T>) return (void *)this; \
+        edit return NULL; \
+    } \
+    __attribute__((weak)) inline_hint _Unsafe size_t C2TC_UNPAREN T::len_at(const This *this, size_t offset) { \
+        length return SIZE_MAX; \
+    } \
+    __attribute__((weak)) _Safe struct C2TCRecordLayout C2TC_UNPAREN T::record(void) { \
+        _Static_assert(!(require_struct) || is_struct<C2TC_UNPAREN T>(), "Record requires a struct"); \
+        struct C2TCRecordLayout layout = c2tc_record<C2TC_UNPAREN T>(byte_size); \
+        layout.record_at = C2TC_UNPAREN T::__c2tc_record_at; return layout; \
+    }
+
+// Reuse the generated field order and its recursive fallback.
+#define C2TC_DEFINE_RECORD(T, byte_size, search) \
+    C2TC_RECORD_METHODS(T, byte_size, 1, C2TC_FORCE_INLINE_GENERATED, \
+        search(C2TC_FIELD_RECORD_AT), search(C2TC_FIELD_LOCATE), \
+        search(C2TC_FIELD_LOCATE_MUT), search(C2TC_FIELD_LEN))
+
+// 按源声明顺序查找字段，返回首个匹配项。
+// 与 converter 的倒序/递归回退搜索不同，不改变重叠字段和嵌套记录的查找规则。
+#define C2TC_DECLARE_NATIVE_RECORD(T) \
+    _Unsafe const void *T::locate(const This *this, size_t offset, C2TCFieldType type); \
+    _Unsafe void *T::locate_mut(This *this, size_t offset, C2TCFieldType type); \
+    _Unsafe size_t T::len_at(const This *this, size_t offset); \
+    _Safe struct C2TCRecordLayout T::record(void);
+#define C2TC_NATIVE_LOCATE_Leaf(C, kind, T, name, start, width) \
+    if (offset == start) return c2tc_locate_leaf<C2TC_NATIVE_TYPE(kind, T)>(&this->name, 0, type);
+#define C2TC_NATIVE_LOCATE_MUT_Leaf(C, kind, T, name, start, width) \
+    if (offset == start) return c2tc_locate_leaf_mut<C2TC_NATIVE_TYPE(kind, T)>(&this->name, 0, type);
+#define C2TC_NATIVE_LOCATE_Value C2TC_NATIVE_LOCATE_Leaf
+#define C2TC_NATIVE_LOCATE_Pointer C2TC_NATIVE_LOCATE_Leaf
+#define C2TC_NATIVE_LOCATE_Array(C, kind, T, name, start, width) \
+    if constexpr (C2TC_IS_CCHAR(C2TC_UNPAREN T)) { \
+        if (offset == start && type == c2tc_field_type_token<unsigned char>) return (const void *)this->name.get(0); \
+    } \
+    C2TC_NATIVE_LOCATE_Leaf(C, kind, T, name, start, width)
+#define C2TC_NATIVE_LOCATE_MUT_Value C2TC_NATIVE_LOCATE_MUT_Leaf
+#define C2TC_NATIVE_LOCATE_MUT_Pointer C2TC_NATIVE_LOCATE_MUT_Leaf
+#define C2TC_NATIVE_LOCATE_MUT_Array(C, kind, T, name, start, width) \
+    if constexpr (C2TC_IS_CCHAR(C2TC_UNPAREN T)) { \
+        if (offset == start && type == c2tc_field_type_token<unsigned char>) return (void *)this->name.get_mut(0); \
+    } \
+    C2TC_NATIVE_LOCATE_MUT_Leaf(C, kind, T, name, start, width)
+// 原生内联数组暴露元素地址，容量来自原生字段类型。
+#define C2TC_NATIVE_LOCATE_CArray(C, kind, T, name, start, width) \
+    if (offset == start && (type == c2tc_field_type_token<C2TC_UNPAREN T> || \
+        ((C2TC_IS_CCHAR(C2TC_UNPAREN T)) && type == c2tc_field_type_token<unsigned char>))) return (const void *)&this->name[0];
+#define C2TC_NATIVE_LOCATE_MUT_CArray(C, kind, T, name, start, width) \
+    if (offset == start && (type == c2tc_field_type_token<C2TC_UNPAREN T> || \
+        ((C2TC_IS_CCHAR(C2TC_UNPAREN T)) && type == c2tc_field_type_token<unsigned char>))) return (void *)&this->name[0];
+#define C2TC_NATIVE_LEN_CArray(C, kind, T, name, start, width) \
+    if (offset == start) return sizeof(this->name) / sizeof(this->name[0]);
+#define C2TC_NATIVE_LOCATE_Record(C, kind, T, name, start, width) \
+    if (offset >= start && offset < start + width) return this->name.locate(offset - start, type);
+#define C2TC_NATIVE_LOCATE_MUT_Record(C, kind, T, name, start, width) \
+    if (offset >= start && offset < start + width) return this->name.locate_mut(offset - start, type);
+#define C2TC_NATIVE_LEN_Value(C, kind, T, name, start, width)
+#define C2TC_NATIVE_LEN_Pointer C2TC_NATIVE_LEN_Value
+#define C2TC_NATIVE_LEN_Array(C, kind, T, name, start, width) \
+    if (offset == start) { \
+        const C *_Borrow record = (const C *_Borrow)this; return record->name.length(); \
+    }
+#define C2TC_NATIVE_LEN_Record(C, kind, T, name, start, width) \
+    if (offset >= start && offset < start + width) { \
+        const C *_Borrow record = (const C *_Borrow)this; return record->name.len_at(offset - start); \
+    }
+#define C2TC_NATIVE_FIELD_LOCATE(C, kind, T, name, start, width) C2TC_NATIVE_LOCATE_##kind(C, kind, T, name, start, width)
+#define C2TC_NATIVE_FIELD_LOCATE_MUT(C, kind, T, name, start, width) C2TC_NATIVE_LOCATE_MUT_##kind(C, kind, T, name, start, width)
+#define C2TC_NATIVE_FIELD_LEN(C, kind, T, name, start, width) C2TC_NATIVE_LEN_##kind(C, kind, T, name, start, width)
+#define C2TC_NATIVE_RECORD_AT_Value(T, name, start, width)
+#define C2TC_NATIVE_RECORD_AT_Pointer C2TC_NATIVE_RECORD_AT_Value
+#define C2TC_NATIVE_RECORD_AT_Array C2TC_NATIVE_RECORD_AT_Value
+#define C2TC_NATIVE_RECORD_AT_CArray C2TC_NATIVE_RECORD_AT_Value
+#define C2TC_NATIVE_RECORD_AT_Record C2TC_RECORD_AT_Record
+#define C2TC_NATIVE_FIELD_RECORD_AT(C, kind, T, name, start, width) C2TC_NATIVE_RECORD_AT_##kind(T, name, start, width)
+#define C2TC_DEFINE_NATIVE_RECORD(T, source_size, fields) \
+    C2TC_RECORD_METHODS((T), source_size, 0, , \
+        fields(C2TC_NATIVE_FIELD_RECORD_AT, T), fields(C2TC_NATIVE_FIELD_LOCATE, T), \
+        fields(C2TC_NATIVE_FIELD_LOCATE_MUT, T), fields(C2TC_NATIVE_FIELD_LEN, T))
+
+#endif

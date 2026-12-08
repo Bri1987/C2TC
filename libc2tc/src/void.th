@@ -1,0 +1,546 @@
+#ifndef C2TC_VOID_H
+#define C2TC_VOID_H
+
+#include "rc.th"
+#include "cstr.th"
+
+// An AnyPtr owns one concrete payload. Its operation table describes the
+// element type of the saved pointer; the saved pointer itself has no T fields.
+_Safe void c2tc_any_type_token<T>(void) {}
+typedef void (*C2TCAnyConversion)(void);
+struct C2TCAnyConversions { C2TCAnyConversion erase_value, restore_value; };
+_Owned struct C2TCAnyExtras {
+_Public:
+    C2TCByteReprOps repr;
+    struct C2TCAnyConversions conversions;
+    C2TCTypeToken function_type;
+    ~C2TCAnyExtras(C2TCAnyExtras this) {}
+};
+struct C2TCAnyOps {
+    C2TCTypeToken type_token;
+    _Safe Ptr<unsigned char> (*as_bytes)(const AnyPtrState *_Borrow);
+    _Safe Ptr<AnyPtr> (*as_slots)(const AnyPtrState *_Borrow);
+    _Safe void (*cchar_memcpy)(const AnyPtrState *_Borrow, const AnyPtrState *_Borrow, size_t);
+    _Safe void (*cchar_memset)(const AnyPtrState *_Borrow, unsigned char, size_t);
+    _Safe int (*cchar_memcmp)(const AnyPtrState *_Borrow, const AnyPtrState *_Borrow, size_t);
+    _Safe _Bool (*memcpy_values)(const AnyPtrState *_Borrow, const AnyPtrState *_Borrow, size_t);
+    _Safe struct C2TCPointerRange (*source_range)(const AnyPtrState *_Borrow);
+    _Safe struct C2TCPointerRange (*view_range)(const AnyPtrState *_Borrow);
+    _Safe AnyPtr (*at)(const AnyPtrState *_Borrow, size_t);
+    _Safe void (*delete)(const AnyPtrState *_Borrow);
+};
+
+_Owned struct AnyPtrState {
+_Private:
+    // Create pairs the saved pointer with its static typed operations.
+    const struct C2TCAnyOps *_Nonnull ops;
+    ErasedPtr pointer;
+    C2TCAnyExtras *_Owned _Nullable extras;
+
+    _Safe const struct C2TCAnyOps *_Borrow operations(const This *_Borrow this) {
+        return &_Const *this->ops;
+    }
+
+_Public:
+    ~AnyPtrState(AnyPtrState this) {
+        C2TCAnyExtras *_Owned _Nullable extras = this.extras;
+        if (extras != nullptr) {
+            _TC_UNUSED C2TCAnyExtras value = *extras;
+        }
+        safe_free((void *_Owned)extras);
+        _Safe { this.pointer.kind.reset(); }
+    }
+    _Unsafe AnyPtrState create(const struct C2TCAnyOps *_Nonnull ops, ErasedPtr pointer,
+        const C2TCAnyExtras *_Borrow _Nullable extras) {
+        C2TCAnyExtras *_Owned _Nullable descriptor = nullptr;
+        if (extras != nullptr) {
+            C2TCAnyExtras copy = { .repr = extras->repr.clone(),
+                .conversions = extras->conversions, .function_type = extras->function_type };
+            descriptor = safe_malloc<C2TCAnyExtras>(copy);
+        }
+        AnyPtrState state = { .ops = ops, .pointer = pointer, .extras = descriptor };
+        return state;
+    }
+    _Safe const ErasedPtr *_Borrow stored_pointer(const This *_Borrow this) {
+        return &_Const this->pointer;
+    }
+    _Safe _Bool matches_type_token(const This *_Borrow this, C2TCTypeToken token) {
+        return this->operations()->type_token == token;
+    }
+    _Safe const C2TCByteReprOps *_Borrow _Nullable byte_repr(const This *_Borrow this) {
+        if (this->extras == nullptr || !this->extras->repr.has_type()) return nullptr;
+        return &_Const this->extras->repr;
+    }
+    _Safe _Bool layout_matches(const This *_Borrow this, C2TCTypeToken layout) {
+        const C2TCByteReprOps *_Borrow _Nullable repr = this->byte_repr();
+        return repr != nullptr && repr->layout_token == layout;
+    }
+    _Safe C2TCTypeToken function_type(const This *_Borrow this) {
+        return this->extras == nullptr ? nullptr : this->extras->function_type;
+    }
+    _Safe _Bool has_slots(const This *_Borrow this) { return this->operations()->as_slots != nullptr; }
+    _Safe struct C2TCAnyConversions slot_conversions(const This *_Borrow this) {
+        if (this->extras == nullptr || !this->has_slots()) c2tc_fail("pointer value conversion requires slot operations");
+        return this->extras->conversions;
+    }
+    _Safe Ptr<AnyPtr> as_slots(const This *_Borrow this) {
+        if (!this->has_slots()) c2tc_fail("pointer value conversion requires slot operations");
+        return this->operations()->as_slots(this);
+    }
+
+    _Safe struct C2TCPointerPosition position(const This *_Borrow this) {
+        return this->pointer.kind.position_at(this->pointer.offset);
+    }
+    _Safe struct C2TCPointerRange source_range(const This *_Borrow this) {
+        return this->operations()->source_range(this);
+    }
+    _Safe struct C2TCPointerRange view_range(const This *_Borrow this) {
+        return this->operations()->view_range(this);
+    }
+    _Safe struct C2TCSliceRoot source_root(const This *_Borrow this) {
+        return this->pointer.kind.source_root();
+    }
+    _Safe _Bool is_alive(const This *_Borrow this) {
+        return this->pointer.kind.is_alive();
+    }
+    _Safe _Bool same_layout(const This *_Borrow this, const This *_Borrow other) {
+        const C2TCByteReprOps *_Borrow _Nullable first = this->byte_repr();
+        const C2TCByteReprOps *_Borrow _Nullable second = other->byte_repr();
+        return this->operations()->type_token == other->operations()->type_token &&
+            this->operations()->as_slots == other->operations()->as_slots &&
+            (first == nullptr ? second == nullptr : second != nullptr &&
+             first->layout_token == second->layout_token && first->byte_size == second->byte_size);
+    }
+    // Integer recovery selects the registered view before shifting its pointer.
+    _Safe AnyPtr at(const This *_Borrow this, size_t offset) { return this->operations()->at(this, offset); }
+    _Safe void delete(const This *_Borrow this) { this->operations()->delete(this); }
+    _Safe Ptr<unsigned char> as_bytes(const This *_Borrow this) {
+        return this->operations()->as_bytes(this);
+    }
+    _Safe void memcpy(const This *_Borrow this, const AnyPtrState *_Borrow source, size_t length) {
+        if (this->operations()->cchar_memcpy != nullptr && source->matches_type_token(this->operations()->type_token)) {
+            this->operations()->cchar_memcpy(this, source, length);
+            return;
+        }
+        const C2TCByteReprOps *_Borrow _Nullable repr = this->byte_repr();
+        if (repr != nullptr && repr->variable_size && this->operations()->memcpy_values(this, source, length)) return;
+        Ptr<unsigned char> dst = this->as_bytes(), src = source->as_bytes();
+        dst.memcpy(&_Const src, length);
+    }
+    _Safe void memset(const This *_Borrow this, unsigned char value, size_t length) {
+        if (this->operations()->cchar_memset != nullptr) {
+            this->operations()->cchar_memset(this, value, length);
+            return;
+        }
+        Ptr<unsigned char> dst = this->as_bytes();
+        dst.memset(value, length);
+    }
+    _Safe int memcmp(const This *_Borrow this, const AnyPtrState *_Borrow other, size_t length) {
+        if (this->operations()->cchar_memcmp != nullptr && other->matches_type_token(this->operations()->type_token))
+            return this->operations()->cchar_memcmp(this, other, length);
+        Ptr<unsigned char> left = this->as_bytes(), right = other->as_bytes();
+        int result = left.memcmp(&_Const right, length);
+        return result;
+    }
+};
+
+_Safe static void c2tc_any_require_type<T>(
+    const AnyPtrState *_Borrow state) {
+    if (state == nullptr || !state->matches_type_token(c2tc_any_type_token<T>))
+        c2tc_fail("ub: AnyPtr type mismatch");
+}
+_Safe static Ptr<T> c2tc_any_recover_checked<T>(
+    const AnyPtrState *_Borrow state) {
+    c2tc_any_require_type<T>(state);
+    const ErasedPtr *_Borrow stored = state->stored_pointer();
+    _Unsafe {
+        PtrKind<T> kind = PtrKind<T>::from_stored(stored->kind.clone());
+        Ptr<T> result = Ptr<T>::from_kind_at(kind, stored->offset);
+        return result;
+    }
+}
+_Safe struct C2TCPointerRange c2tc_any_range<T, _Bool SourceRange>(const AnyPtrState *_Borrow state) {
+    Ptr<T> pointer = c2tc_any_recover_checked<T>(state);
+    if constexpr (SourceRange) return pointer.source_range();
+    else return pointer.view_range();
+}
+_Safe AnyPtr c2tc_any_at<T, _Bool Slots>(const AnyPtrState *_Borrow state, size_t offset);
+_Safe void c2tc_any_delete<T>(const AnyPtrState *_Borrow state) {
+    c2tc_any_require_type<T>(state);
+    const ErasedPtr *_Borrow stored = state->stored_pointer();
+    _Unsafe c2tc_stored_delete_at<T>(&_Const stored->kind, stored->offset);
+}
+_Safe Ptr<unsigned char> c2tc_any_as_bytes<T>(const AnyPtrState *_Borrow state) {
+    Ptr<T> pointer = c2tc_any_recover_checked<T>(state);
+    return c2tc_reinterpret_cast_impl<T, unsigned char>(&_Const pointer, state->byte_repr(), nullptr);
+}
+_Safe void c2tc_any_cchar_memcpy<T>(const AnyPtrState *_Borrow dst, const AnyPtrState *_Borrow src, size_t length) {
+    if constexpr (C2TC_IS_CCHAR(T)) {
+        Ptr<T> target = c2tc_any_recover_checked<T>(dst), source = c2tc_any_recover_checked<T>(src);
+        target.memcpy(&_Const source, length);
+    } else c2tc_fail("ub: invalid character payload");
+}
+_Safe void c2tc_any_cchar_memset<T>(const AnyPtrState *_Borrow dst, unsigned char value, size_t length) {
+    if constexpr (C2TC_IS_CCHAR(T)) {
+        Ptr<T> target = c2tc_any_recover_checked<T>(dst);
+        target.memset(c2tc_cchar_from_byte<T>(value), length);
+    } else c2tc_fail("ub: invalid character payload");
+}
+_Safe int c2tc_any_cchar_memcmp<T>(const AnyPtrState *_Borrow left, const AnyPtrState *_Borrow right, size_t length) {
+    if constexpr (C2TC_IS_CCHAR(T)) {
+        Ptr<T> first = c2tc_any_recover_checked<T>(left), second = c2tc_any_recover_checked<T>(right);
+        return first.memcmp(&_Const second, length);
+    } else c2tc_fail("ub: invalid character payload");
+}
+
+// 同类型的变长值逐个复制，保留目标长度。
+_Safe _Bool c2tc_any_memcpy_values<T>(const AnyPtrState *_Borrow dst_state,
+    const AnyPtrState *_Borrow src_state, size_t length) {
+    if (src_state == nullptr || !src_state->matches_type_token(c2tc_any_type_token<T>)) return false;
+    c2tc_any_require_type<T>(dst_state);
+    const C2TCByteReprOps *_Borrow _Nullable destination = dst_state->byte_repr();
+    if (destination == nullptr || !destination->variable_size) return false;
+    const C2TCByteReprOps *_Borrow _Nullable source = src_state->byte_repr();
+    C2TCByteRepr<T> repr = c2tc_restore_byte_repr<T>(destination);
+    C2TCByteRepr<T> source_repr = source != nullptr ? c2tc_restore_byte_repr<T>(source) : repr;
+    Ptr<T> dst = c2tc_any_recover_checked<T>(dst_state);
+    Ptr<T> src = c2tc_any_recover_checked<T>(src_state);
+    size_t copied = 0;
+    while (copied < length) {
+        Vec<unsigned char> bytes = Vec<unsigned char>::new();
+        {
+            StrongPtr<T> guard_root = src.upgrade();
+            BorrowRef<T> guard = guard_root.borrow();
+            Vec<unsigned char> storage = c2tc_zeroed_bytes(
+                c2tc_byte_repr_value_size<T>(&_Const source_repr, guard.deref()));
+            size_t size = storage.length();
+            unsigned char empty = 0;
+            unsigned char *_Borrow start = size == 0 ? &_Mut empty : storage.get_mut(0);
+            SliceMut<unsigned char> view = { .ptr = start, .len = size };
+            c2tc_byte_repr_to<T>(&_Const source_repr, guard.deref(), view);
+            safe_swap<Vec<unsigned char>>(&_Mut bytes, &_Mut storage);
+        }
+        {
+            StrongPtr<T> guard_root = dst.upgrade();
+            BorrowMut<T> guard = guard_root.borrow_mut();
+            unsigned char empty = 0;
+            const unsigned char *_Borrow start = bytes.is_empty() ? &_Const empty : bytes.get(0);
+            Slice<unsigned char> view = { .ptr = start, .len = bytes.length() };
+            c2tc_byte_repr_assign<T>(&_Const repr, guard.deref(), view);
+        }
+        copied += bytes.length();
+        dst.advance(1);
+        src.advance(1);
+    }
+    if (copied != length) c2tc_fail("ub: memcpy of part of an array");
+    return true;
+}
+
+_Safe Ptr<AnyPtr> c2tc_any_as_slots<T, _Bool Slots>(const AnyPtrState *_Borrow state) {
+    if constexpr (Slots) {
+        Ptr<T> pointer = c2tc_any_recover_checked<T>(state);
+        struct C2TCAnyConversions conversions = state->slot_conversions();
+        return c2tc_value_view_cast<T, AnyPtr>(&_Const pointer,
+            __builtin_bit_cast(C2TCValueConvert<T, AnyPtr>, conversions.erase_value),
+            __builtin_bit_cast(C2TCValueConvert<AnyPtr, T>, conversions.restore_value));
+    } else return Ptr<AnyPtr>::null();
+}
+
+_Safe const struct C2TCAnyOps *_Nonnull c2tc_any_ops<T, _Bool Slots>(void) {
+    _Unsafe {
+        constexpr _Bool character = C2TC_IS_CCHAR(T);
+        static const struct C2TCAnyOps ops = {
+            .type_token = c2tc_any_type_token<T>,
+            .as_bytes = c2tc_any_as_bytes<T>,
+            .cchar_memcpy = character ? c2tc_any_cchar_memcpy<T> : nullptr,
+            .cchar_memset = character ? c2tc_any_cchar_memset<T> : nullptr,
+            .cchar_memcmp = character ? c2tc_any_cchar_memcmp<T> : nullptr,
+            .memcpy_values = c2tc_any_memcpy_values<T>,
+            .source_range = c2tc_any_range<T, true>,
+            .view_range = c2tc_any_range<T, false>, .at = c2tc_any_at<T, Slots>,
+            .delete = c2tc_any_delete<T>,
+            .as_slots = Slots ? c2tc_any_as_slots<T, Slots> : nullptr
+        };
+        return &ops;
+    }
+}
+
+_Unsafe AnyPtr c2tc_any_pack<T, _Bool Slots>(const Ptr<T> *_Borrow pointer,
+    const C2TCAnyExtras *_Borrow _Nullable extras) {
+    AnyPtrState state = AnyPtrState::create(c2tc_any_ops<T, Slots>(), pointer->erase(), extras);
+    return AnyPtr::from_state(state);
+}
+
+_Safe AnyPtr c2tc_ptr_to_any<T>(const Ptr<T> *_Borrow pointer,
+    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    if (pointer->is_null()) return c2tc_any_null();
+    _Unsafe {
+        if (repr == nullptr) return c2tc_any_pack<T, false>(pointer, nullptr);
+        C2TCAnyExtras extras = { .repr = c2tc_erase_byte_repr<T>(repr), .conversions = {0}, .function_type = nullptr };
+        return c2tc_any_pack<T, false>(pointer, &_Const extras);
+    }
+}
+
+// POSIX permits a function pointer to round-trip through void *. The stored
+// address grants no byte access. Only the saved function type grants recovery.
+_Safe AnyPtr c2tc_function_to_any<F>(const F *_Borrow function) {
+    if (*function == nullptr) return c2tc_any_null();
+    C2TCByteValue value = c2tc_function_byte_value<F>(function);
+    Ptr<unsigned char> address = Ptr<unsigned char>::address_only(value.bits());
+    C2TCAnyExtras extras = { .repr = C2TCByteReprOps::empty(), .conversions = {0}, .function_type = c2tc_byte_repr_type_token<F> };
+    _Unsafe return c2tc_any_pack<unsigned char, false>(&_Const address, &_Const extras);
+}
+
+_Safe void c2tc_function_from_any_into<F>(AnyPtr pointer, F *_Borrow target) {
+    _Static_assert(is_pointer<F>() && is_function<__remove_pointer<F>>() &&
+        sizeof(F) == sizeof(size_t), "expected a machine-width function pointer");
+    const AnyPtrState *_Borrow _Nullable state = pointer.borrow_state();
+    F function = nullptr;
+    if (state != nullptr) {
+        if (state->function_type() != c2tc_byte_repr_type_token<F>)
+            c2tc_fail("ub: erased function pointer type mismatch");
+        size_t bits = state->position().offset;
+        _Unsafe __builtin_memcpy(&function, &bits, sizeof(F));
+    }
+    c2tc_pointer_copy_into<F>(&_Const function, target);
+}
+
+// The spelling at the call site preserves the callback's safety qualifier
+// when its signature carries owned parameters.
+#define C2TC_FUNCTION_TO_ANY(type, value) ({ \
+    type __c2tc_fn = (value); \
+    AnyPtr __c2tc_erased = c2tc_function_to_any<type>(&_Const __c2tc_fn); \
+    __c2tc_erased; \
+})
+#define C2TC_FUNCTION_FROM_ANY(type, value) ({ \
+    type __c2tc_fn = nullptr; \
+    c2tc_function_from_any_into<type>((value), &_Mut __c2tc_fn); \
+    __c2tc_fn; \
+})
+
+_Safe AnyPtr Ptr<T>::to_any(const This * _Borrow this) {
+    AnyPtr result = c2tc_ptr_to_any<T>(this, nullptr);
+    return result;
+}
+
+// 擦除结构体指针时同时保存源 C 字节布局。
+_Safe AnyPtr Ptr<T>::to_any_with_repr(
+    const This *_Borrow this, const C2TCByteRepr<T> *_Borrow repr) {
+    AnyPtr result = c2tc_ptr_to_any<T>(this, repr); return result;
+}
+
+_Safe AnyPtr AnyPtr::default_ptr(void);
+// 避免当前前端把 (AnyPtr::default_ptr()) 误解析为类型转换.
+_Safe AnyPtr c2tc_any_null(void);
+_Safe AnyPtr AnyPtr::clone(const This * _Borrow this);
+_Safe _Bool AnyPtr::is_null(const This * _Borrow this);
+_Safe _Bool AnyPtr::eq(const This * _Borrow this, const AnyPtr * _Borrow other);
+_Safe size_t AnyPtr::address(const This *_Borrow this);
+_Safe struct C2TCPointerPosition AnyPtr::position(const This *_Borrow this);
+_Safe struct C2TCPointerRange AnyPtr::source_range(const This *_Borrow this);
+_Safe void AnyPtr::delete(const This *_Borrow this);
+_Safe Ptr<unsigned char> AnyPtr::as_bytes(const This * _Borrow this);
+
+// 显式布局与默认布局共用恢复路径。
+_Safe Ptr<T> c2tc_ptr_from_any<T>(
+    const AnyPtr *_Borrow source, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    const AnyPtrState *_Borrow _Nullable state = source->borrow_state();
+    if (state == nullptr) return Ptr<T>::null();
+    if (state->stored_pointer()->kind.tag() == PtrAddress) {
+        Ptr<T> result = Ptr<T>::address_only(state->position().offset);
+        if (repr != nullptr && repr->has_fixed_size && repr->byte_size != 0)
+            result.set_source_size(repr->byte_size);
+        return result;
+    }
+    if (state->matches_type_token(c2tc_any_type_token<T>) &&
+        (repr == nullptr || repr->layout_token == nullptr ||
+         state->layout_matches(repr->layout_token)))
+        return c2tc_any_recover_checked<T>(state);
+    if (repr != nullptr && (!repr->has_fixed_size || repr->byte_size == 0))
+        c2tc_fail("The cast needs a fixed-size byte representation with a nonzero size.");
+    Ptr<unsigned char> bytes = source->as_bytes();
+    Ptr<T> result = repr != nullptr
+        ? c2tc_reinterpret_cast_with_target<unsigned char, T>(&_Const bytes, repr)
+        : c2tc_reinterpret_cast<unsigned char, T>(&_Const bytes);
+    return result;
+}
+_Safe Ptr<T> c2tc_ptr_from_any_default<T>(const AnyPtr *_Borrow source) {
+    Ptr<T> result = c2tc_ptr_from_any<T>(source, nullptr); return result;
+}
+
+// 临时接收者的所有权留在函数参数中, 擦除/恢复语义仍使用原有库接口.
+_Safe AnyPtr c2tc_ptr_to_any_default_owned<P>(P pointer) {
+    AnyPtr result = pointer.to_any();
+    return result;
+}
+
+// Owned arguments retain the handle through the borrowed conversion.
+_Safe AnyPtr c2tc_ptr_to_any_owned<T>(
+    Ptr<T> pointer, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    AnyPtr result = c2tc_ptr_to_any<T>(&_Const pointer, repr);
+    return result;
+}
+_Safe Ptr<T> c2tc_ptr_from_any_owned<T>(
+    AnyPtr pointer, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    Ptr<T> result = c2tc_ptr_from_any<T>(&_Const pointer, repr);
+    return result;
+}
+_Safe Ptr<T> c2tc_ptr_from_any_default_owned<T>(AnyPtr pointer) {
+    Ptr<T> result = c2tc_ptr_from_any_owned<T>(pointer, nullptr);
+    return result;
+}
+
+// Slot conversion is deferred until a cross-type slot is accessed.
+_Safe AnyPtr c2tc_ptr_to_any_with_slots<T>(const Ptr<T> *_Borrow source,
+    C2TCValueConvert<T, AnyPtr> erase_value, C2TCValueConvert<AnyPtr, T> restore_value,
+    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    if (source->is_null()) return c2tc_any_null();
+    _Unsafe {
+        C2TCAnyExtras extras = { .repr = repr == nullptr ? C2TCByteReprOps::empty() : c2tc_erase_byte_repr<T>(repr),
+            .function_type = nullptr, .conversions = {
+            __builtin_bit_cast(C2TCAnyConversion, erase_value),
+            __builtin_bit_cast(C2TCAnyConversion, restore_value)
+        } };
+        return c2tc_any_pack<T, true>(source, &_Const extras);
+    }
+}
+_Safe AnyPtr c2tc_ptr_to_any_with_slots_owned<T>(Ptr<T> source,
+    C2TCValueConvert<T, AnyPtr> erase_value, C2TCValueConvert<AnyPtr, T> restore_value,
+    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    // Keep source alive until the borrowed call finishes (TrustC A04).
+    AnyPtr result = c2tc_ptr_to_any_with_slots<T>(&_Const source, erase_value, restore_value, repr);
+    return result;
+}
+_Safe Ptr<T> c2tc_ptr_from_any_with_slots<T>(const AnyPtr *_Borrow source,
+    C2TCValueConvert<AnyPtr, T> restore_value, C2TCValueConvert<T, AnyPtr> erase_value,
+    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    const AnyPtrState *_Borrow _Nullable state = source->borrow_state();
+    if (state == nullptr) return Ptr<T>::null();
+    if (state->matches_type_token(c2tc_any_type_token<T>) || !state->has_slots()) {
+        Ptr<T> result = c2tc_ptr_from_any<T>(source, repr);
+        return result;
+    }
+    Ptr<AnyPtr> slots = state->as_slots();
+    if constexpr (is_same<T, AnyPtr>()) return slots;
+    else return c2tc_value_view_cast_owned<AnyPtr, T>(slots, restore_value, erase_value);
+}
+_Safe Ptr<T> c2tc_ptr_from_any_with_slots_owned<T>(AnyPtr source,
+    C2TCValueConvert<AnyPtr, T> restore_value, C2TCValueConvert<T, AnyPtr> erase_value,
+    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    Ptr<T> result = c2tc_ptr_from_any_with_slots<T>(&_Const source, restore_value, erase_value, repr);
+    return result;
+}
+
+_Safe Ptr<T> c2tc_ptr_from_any_slot<T>(const Value<AnyPtr> *_Borrow slot) {
+    RefImmut<AnyPtr> guard = slot->deref()->borrow_immut();
+    Ptr<T> result = c2tc_ptr_from_any_default<T>(guard.deref());
+    return result;
+}
+
+// 对象指针的 C 表示携带原句柄来源，不复制 Ptr/AnyPtr 的目标控制块。
+_Safe void c2tc_pointer_to_object<T, Repr>(const Ptr<T> *_Borrow value, C2TCObjectSliceMut out) {
+    C2TCByteRepr<T> pointee = c2tc_byte_repr_ops<Repr>();
+    out.pointer(c2tc_ptr_to_any<T>(value, &_Const pointee));
+}
+_Safe Ptr<T> c2tc_pointer_from_object<T, Repr>(C2TCObjectSlice bytes) {
+    AnyPtr pointer = bytes.pointer();
+    C2TCByteRepr<T> pointee = c2tc_byte_repr_ops<Repr>();
+    Ptr<T> result = c2tc_ptr_from_any_owned<T>(pointer, &_Const pointee);
+    return result;
+}
+_Safe void c2tc_pointer_to_bytes<T, Repr>(const Ptr<T> *_Borrow value, SliceMut<unsigned char> out) {
+    c2tc_pointer_to_object<T, Repr>(value, (C2TCObjectSliceMut){ out, nullptr, 0 });
+}
+_Safe Ptr<T> c2tc_pointer_from_bytes<T, Repr>(Slice<unsigned char> bytes) {
+    Ptr<T> result = c2tc_pointer_from_object<T, Repr>((C2TCObjectSlice){ bytes, nullptr, 0 }); return result;
+}
+_Safe void c2tc_pointer_layout_token<T, Repr>(void) {}
+struct C2TCPointerByteRepr<T, Repr> {};
+_Safe C2TCByteRepr<Ptr<T>> C2TCPointerByteRepr<T, Repr>::ops(const This *_Borrow this) {
+    C2TCByteRepr<Ptr<T>> result = { .byte_size = sizeof(void *),
+        .to_bytes = c2tc_pointer_to_bytes<T, Repr>, .from_bytes = c2tc_pointer_from_bytes<T, Repr>,
+        .layout_token = c2tc_pointer_layout_token<T, Repr>, .has_fixed_size = true,
+        .can_overwrite_byte = false, C2TC_BASE_BYTE_REPR_METHODS,
+        .to_object = c2tc_pointer_to_object<T, Repr>, .from_object = c2tc_pointer_from_object<T, Repr> }; return result;
+}
+static inline _Safe void c2tc_any_to_object(const AnyPtr *_Borrow value, C2TCObjectSliceMut out) {
+    out.pointer(value->clone());
+}
+static inline _Safe AnyPtr c2tc_any_from_object(C2TCObjectSlice bytes) {
+    AnyPtr value = bytes.pointer(); return value;
+}
+static inline _Safe void c2tc_any_to_bytes(const AnyPtr *_Borrow value, SliceMut<unsigned char> out) {
+    c2tc_any_to_object(value, (C2TCObjectSliceMut){ out, nullptr, 0 });
+}
+static inline _Safe AnyPtr c2tc_any_from_bytes(Slice<unsigned char> bytes) {
+    AnyPtr value = c2tc_any_from_object((C2TCObjectSlice){ bytes, nullptr, 0 }); return value;
+}
+struct C2TCAnyPointerByteRepr<Tag> {};
+_Safe C2TCByteRepr<AnyPtr> C2TCAnyPointerByteRepr<Tag>::ops(const This *_Borrow this) {
+    C2TCByteRepr<AnyPtr> result = { .byte_size = sizeof(void *),
+        .to_bytes = c2tc_any_to_bytes, .from_bytes = c2tc_any_from_bytes,
+        .layout_token = nullptr, .has_fixed_size = true, .can_overwrite_byte = false,
+        C2TC_BASE_BYTE_REPR_METHODS,
+        .to_object = c2tc_any_to_object, .from_object = c2tc_any_from_object }; return result;
+}
+
+
+// 字符直接访问，其余类型走字节视图。
+_Safe void AnyPtr::memcpy(const This *_Borrow this, const AnyPtr *_Borrow src, size_t length);
+_Safe void AnyPtr::memset(const This *_Borrow this, unsigned char value, size_t length);
+_Safe int AnyPtr::memcmp(const This *_Borrow this, const AnyPtr *_Borrow other, size_t length);
+
+// 公开来源由运行库保存弱句柄，不从整数构造裸地址。
+_Safe size_t AnyPtr::to_int(const This *_Borrow this);
+_Safe AnyPtr AnyPtr::from_int(size_t value);
+static inline _Safe size_t c2tc_pointer_to_integer(AnyPtr pointer) {
+    size_t value = pointer.to_int(); return value;
+}
+_Safe size_t Ptr<T>::to_int(const This *_Borrow this) {
+    AnyPtr source = this->to_any(); size_t value = source.to_int(); return value;
+}
+_Safe Ptr<T> Ptr<T>::from_int(size_t value) {
+    return c2tc_ptr_from_any_default_owned<T>(AnyPtr::from_int(value));
+}
+
+_Safe AnyPtr c2tc_any_at<T, _Bool Slots>(const AnyPtrState *_Borrow state, size_t offset) {
+    Ptr<T> source = c2tc_any_recover_checked<T>(state);
+    const C2TCByteReprOps *_Borrow _Nullable repr = state->byte_repr();
+    size_t previous = source.position().offset;
+    size_t amount = offset >= previous ? offset - previous : previous - offset;
+    if (amount > PTRDIFF_MAX) c2tc_fail("integer pointer offset overflow");
+    size_t width = source.element_size();
+    if (amount % width == 0) {
+        ptrdiff_t step = (ptrdiff_t)(amount / width);
+        Ptr<T> next = source.offset_by(offset >= previous ? step : -step);
+        C2TCByteRepr<T> typed = {0};
+        if (repr != nullptr) typed = c2tc_restore_byte_repr<T>(repr);
+        if constexpr (Slots) {
+            struct C2TCAnyConversions conversions = state->slot_conversions();
+            AnyPtr result = c2tc_ptr_to_any_with_slots<T>(&_Const next,
+                __builtin_bit_cast(C2TCValueConvert<T, AnyPtr>, conversions.erase_value),
+                __builtin_bit_cast(C2TCValueConvert<AnyPtr, T>, conversions.restore_value),
+                repr != nullptr ? &_Const typed : nullptr);
+            return result;
+        }
+        if (repr == nullptr) { AnyPtr result = next.to_any(); return result; }
+        AnyPtr result = next.to_any_with_repr(&_Const typed); return result;
+    }
+    Ptr<T> base = source;
+    if (base.is_field_single() && base.get_offset() != 0) {
+        Ptr<T> start = base.offset_by(-(ptrdiff_t)base.get_offset());
+        safe_swap<Ptr<T>>(&_Mut base, &_Mut start);
+    }
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_impl<T, unsigned char>(&_Const base, repr, nullptr);
+    size_t here = bytes.position().offset;
+    size_t distance = offset >= here ? offset - here : here - offset;
+    if (distance > PTRDIFF_MAX) c2tc_fail("integer pointer offset overflow");
+    ptrdiff_t delta = offset >= here ? (ptrdiff_t)distance : -(ptrdiff_t)distance;
+    Ptr<unsigned char> next = bytes.offset_by(delta);
+    AnyPtr result = next.to_any(); return result;
+}
+
+// 原生 printf %p 等需要地址值的边界；转成整数再取原生指针，Unsafe 只在本库内。
+_Safe void *c2tc_any_pointer_value(const AnyPtr *_Borrow value);
+
+#endif

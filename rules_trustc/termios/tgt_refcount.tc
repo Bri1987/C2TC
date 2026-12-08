@@ -1,0 +1,19 @@
+#include "termios.th"
+#include "common/native.th"
+
+// 受检读取记录，fd/action 直接交原生 API。
+_Safe int refcount_tcsetattr(int a0, int a1, Ptr<Termios> a2) {
+    struct termios native;
+    { StrongPtr<Termios> root = a2.upgrade(); BorrowRef<Termios> guard = root.borrow(); native = guard.deref()->to_libc(); }
+    int result = _Unsafe(tcsetattr(a0, a1, &native));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+// 失败不访问目标，成功受检写回。
+_Safe int refcount_tcgetattr(int a0, Ptr<Termios> a1) {
+    struct termios native;
+    int result = _Unsafe(tcgetattr(a0, &native));
+    if (result < 0) { c2tc_rule_capture_errno(); return result; }
+    Termios value = Termios::from_libc(&_Const native); a1.write(value); return 0;
+}

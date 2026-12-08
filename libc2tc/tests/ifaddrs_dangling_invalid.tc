@@ -1,0 +1,21 @@
+#include "ifaddrs/shim.th"
+#include "cstr.th"
+
+_Safe int ifaddrs_dangling_invalid(void) {
+    unsigned char name_bytes[2] = {'e', 'n'};
+    _Unsafe {
+        Slice<unsigned char> name = Slice<unsigned char>::new(
+            (const unsigned char * _Borrow)&name_bytes[0], 2);
+        Ptr<char> name_ptr = Ptr<char>::alloc_c_str(name);
+        Ifaddrs node = {.ifa_next = Ptr<Ifaddrs>::null(), .ifa_name = name_ptr, .ifa_flags = 0,
+            .ifa_addr = Ptr<Sockaddr>::null(), .ifa_netmask = Ptr<Sockaddr>::null()};
+        Ifaddrs copy = node.clone();
+        {
+            const Ptr<char> *_Borrow original = &_Const node.ifa_name;
+            original->delete();
+        }
+        const Ptr<char> *_Borrow alias = &_Const copy.ifa_name;
+        unsigned char value = alias->read();
+        return (int)value;
+    }
+}

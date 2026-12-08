@@ -1,0 +1,77 @@
+#include "libc2tc.th"
+#include <errno.h>
+
+_Unsafe void c2tc_test_fail_after(size_t count);
+_Unsafe size_t c2tc_test_end_failures(void);
+
+// These operations must work even when every allocation is denied.
+_Safe int check_null(void) {
+    AnyPtr empty = c2tc_any_null();
+    AnyPtr copy = empty.clone();
+    Ptr<unsigned char> bytes = copy.as_bytes();
+    Ptr<int> pointer = c2tc_ptr_from_any_default_owned<int>(copy.clone());
+    AnyPtr erased = pointer.to_any();
+    C2TCByteRepr<int> repr = c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>();
+    AnyPtr with_repr = pointer.to_any_with_repr(&_Const repr);
+    Ptr<int> restored = c2tc_ptr_from_any<int>(&_Const with_repr, &_Const repr);
+    Ptr<int> integer = Ptr<int>::from_int(0);
+    Ptr<Ptr<int>> slots = Ptr<Ptr<int>>::null();
+    AnyPtr erased_slots = c2tc_ptr_to_any_with_slots<Ptr<int>>(&_Const slots,
+        c2tc_ptr_to_any_default_owned<Ptr<int>>, c2tc_ptr_from_any_default_owned<int>, nullptr);
+    Ptr<Ptr<char>> restored_slots = c2tc_ptr_from_any_with_slots<Ptr<char>>(&_Const erased_slots,
+        c2tc_ptr_from_any_default_owned<char>, c2tc_ptr_to_any_default_owned<Ptr<char>>, nullptr);
+    C2TCByteValue value = C2TCByteValue::object(erased.clone());
+    C2TCByteValue cloned = value.clone();
+    AnyPtr recovered = cloned.pointer();
+    if (!empty.is_null() || !bytes.is_null() || !pointer.is_null() ||
+        !restored.is_null() || !integer.is_null() || !restored_slots.is_null() ||
+        !recovered.is_null() || !empty.eq(&_Const erased) ||
+        empty.to_int() != 0 || cloned.bits() != 0) return 1;
+    refcount_free(copy);
+    return 0;
+}
+
+_Safe int main(void) {
+    _Unsafe c2tc_test_fail_after(0);
+    int status = check_null();
+    _Unsafe size_t attempts = c2tc_test_end_failures();
+    if (status != 0 || attempts != 0) return 2;
+
+    // Initialize errno before fault injection; first-use metadata is a separate test.
+    Ptr<int> error = cpp2rust_errno();
+    error.write(0);
+    _Unsafe c2tc_test_fail_after(0);
+    AnyPtr failed = refcount_malloc(17);
+    _Unsafe attempts = c2tc_test_end_failures();
+    if (!failed.is_null() || attempts != 1 || error.read() != ENOMEM) return 3;
+
+    error.write(0);
+    _Unsafe c2tc_test_fail_after(0);
+    Ptr<int> typed = c2tc_malloc_typed<int>(sizeof(int));
+    _Unsafe attempts = c2tc_test_end_failures();
+    if (!typed.is_null() || attempts != 1 || error.read() != ENOMEM) return 4;
+
+    error.write(0);
+    _Unsafe c2tc_test_fail_after(0);
+    AnyPtr overflow = refcount_calloc(SIZE_MAX, 2);
+    _Unsafe attempts = c2tc_test_end_failures();
+    if (!overflow.is_null() || attempts != 0 || error.read() != ENOMEM) return 5;
+
+    AnyPtr original = refcount_malloc(7);
+    Ptr<unsigned char> bytes = original.as_bytes();
+    bytes.write(41);
+    error.write(0);
+    _Unsafe c2tc_test_fail_after(0);
+    AnyPtr next = refcount_realloc(original.clone(), 19);
+    _Unsafe attempts = c2tc_test_end_failures();
+    if (!next.is_null() || attempts != 1 || error.read() != ENOMEM || bytes.read() != 41) return 6;
+    bytes.write(43);
+    if (bytes.read() != 43) return 7;
+
+    error.write(0);
+    _Unsafe c2tc_test_fail_after(0);
+    AnyPtr zero = refcount_realloc(original, 0);
+    _Unsafe attempts = c2tc_test_end_failures();
+    if (!zero.is_null() || attempts != 0 || error.read() != 0) return 8;
+    return 0;
+}

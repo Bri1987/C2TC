@@ -1,0 +1,10 @@
+#include "cstr.th"
+_Safe void invalid(void) {
+    uint16_t units[1] = {65};
+    _Unsafe Slice<uint16_t> view = Slice<uint16_t>::new((const uint16_t *_Borrow)&units[0], 1);
+#ifdef BAD_TARGET
+    Ptr<uint64_t> result = c2tc_from_string_literal<uint64_t, uint16_t>(view);
+#else
+    Ptr<signed char> result = c2tc_from_string_literal<signed char, uint16_t>(view);
+#endif
+}

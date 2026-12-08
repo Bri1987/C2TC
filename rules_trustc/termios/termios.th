@@ -1,0 +1,8 @@
+#ifndef C2TC_RULE_TERMIOS_H
+#define C2TC_RULE_TERMIOS_H
+#include "termios/shim.th"
+#include <termios.h>
+#include <sys/ioctl.h>
+_Safe int refcount_tcsetattr(int a0, int a1, Ptr<Termios> a2);
+_Safe int refcount_tcgetattr(int a0, Ptr<Termios> a1);
+#endif

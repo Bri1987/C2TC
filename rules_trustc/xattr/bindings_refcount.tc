@@ -1,0 +1,4 @@
+#include "common/bindings.th"
+#include "xattr/xattr.th"
+
+C2TC_RULE(f1, refcount_fsetxattr)

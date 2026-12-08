@@ -1,0 +1,17 @@
+#include "common/bindings.th"
+#include "time/time.th"
+
+C2TC_TYPE_RULE(t1, (Tm), (Tm){.tm_zone = Ptr<char>::null()})
+C2TC_TYPE_RULE(t2, (Timeval), (Timeval){0})
+C2TC_TYPE_RULE(t3, (Timespec), (Timespec){0})
+C2TC_RULE(f1, refcount_time)
+C2TC_RULE(f2, refcount_clock_gettime)
+C2TC_RULE(f4, refcount_gmtime_r)
+C2TC_RULE(f5, refcount_localtime_r)
+C2TC_RULE(f7, refcount_utimes)
+C2TC_RULE(f8, refcount_gettimeofday)
+C2TC_RULE(f6, refcount_strftime)
+C2TC_RULE(f9, refcount_mktime)
+C2TC_RULE(f10, refcount_localtime)
+C2TC_RULE(f11, refcount_gmtime)
+C2TC_RULE(f12, refcount_utime)

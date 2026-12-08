@@ -1,0 +1,108 @@
+#include "void.th"
+
+#include "byte_sample.th"
+
+_Owned struct MoveOnly {
+_Public:
+    int value;
+    ~MoveOnly(MoveOnly this) {}
+};
+_Safe Ptr<int> expired(void) {
+    Value<int> owner = Value<int>::new(RefCell<int>::new(1));
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner); return pointer;
+}
+_Safe int check(void) {
+    Ptr<MoveOnly> null_record = Ptr<MoveOnly>::null();
+    AnyPtr null_any = null_record.to_any();
+    Ptr<MoveOnly> null_back = c2tc_ptr_from_any_default<MoveOnly>(&_Const null_any);
+    if (!null_back.is_null()) return 1;
+    MoveOnly value = {.value = 7};
+    Ptr<MoveOnly> move_pointer = Ptr<MoveOnly>::alloc(value);
+    AnyPtr move_erased = move_pointer.to_any();
+    Ptr<MoveOnly> move_restored = c2tc_ptr_from_any_default<MoveOnly>(&_Const move_erased);
+    { StrongPtr<MoveOnly> guard_root = move_restored.upgrade(); BorrowRef<MoveOnly> guard = guard_root.borrow(); if (guard.deref()->value != 7) return 2; }
+    move_pointer.delete();
+
+    Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(0x01020304u));
+    Ptr<unsigned int> pointer = Ptr<unsigned int>::from_stack_single(&_Const owner);
+    AnyPtr erased = pointer.to_any();
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const erased);
+    AnyPtr byte_erased = bytes.to_any();
+    if (!erased.eq(&_Const byte_erased) || !byte_erased.eq(&_Const erased)) return 3;
+    Ptr<unsigned char> second = bytes.offset_by(1); AnyPtr second_any = second.to_any();
+    if (erased.eq(&_Const second_any)) return 4;
+    Ptr<unsigned int> roundtrip = c2tc_ptr_from_any_default<unsigned int>(&_Const byte_erased);
+    if (roundtrip.read() != 0x01020304u) return 5;
+    // 比较与同类型恢复仅处理弱身份，不升级或读取源负载。
+    Ptr<int> dead = expired(); AnyPtr dead_any = dead.to_any(); AnyPtr dead_clone = dead_any.clone();
+    if (!dead_any.eq(&_Const dead_clone)) return 6;
+    Ptr<int> dead_back = c2tc_ptr_from_any_default<int>(&_Const dead_any);
+    if (!dead_back.eq(&_Const dead)) return 7;
+
+    Value<ByteSample> sample_owner = Value<ByteSample>::new(RefCell<ByteSample>::new(sample(17, 29)));
+    Ptr<ByteSample> sample_pointer = Ptr<ByteSample>::from_stack_single(&_Const sample_owner);
+    AnyPtr sample_any = c2tc_any_null();
+    { C2TCByteRepr<ByteSample> local = sample_ops; sample_any = sample_pointer.to_any_with_repr(&_Const local); }
+    Ptr<unsigned char> sample_bytes = sample_any.as_bytes(); AnyPtr bytes_any = sample_bytes.to_any();
+    if (!sample_any.eq(&_Const bytes_any)) return 8;
+    Ptr<ByteSample> sample_same = c2tc_ptr_from_any<ByteSample>(&_Const sample_any, &_Const sample_ops);
+    if (!sample_same.eq(&_Const sample_pointer)) return 9;
+    // 同类型恢复不要求 Clone、编码器或解码器；跨类型恢复才需要目标表示。
+    C2TCByteRepr<ByteSample> layout = sample_ops; layout.to_bytes = nullptr; layout.from_bytes = nullptr;
+    Ptr<ByteSample> no_decoder = c2tc_ptr_from_any<ByteSample>(&_Const sample_any, &_Const layout);
+    { StrongPtr<ByteSample> guard_root = no_decoder.upgrade(); BorrowRef<ByteSample> guard = guard_root.borrow(); if (guard.deref()->left != 17) return 10; }
+    Ptr<ByteSample> sample_view = c2tc_ptr_from_any<ByteSample>(&_Const bytes_any, &_Const sample_ops);
+    {
+        StrongPtr<ByteSample> guard_root = sample_view.upgrade();
+        BorrowMut<ByteSample> guard = guard_root.borrow_mut(); guard.deref()->left = 41;
+    }
+    {
+        RefImmut<ByteSample> guard = sample_owner.deref()->borrow_immut();
+        if (guard.deref()->left != 41 || *guard.deref()->right.get(0) != 29) return 11;
+    }
+    Ptr<ByteSample> temporary = c2tc_ptr_from_any_owned<ByteSample>(
+        c2tc_ptr_to_any_owned<ByteSample>(sample_pointer.clone(), &_Const sample_ops), &_Const sample_ops);
+    if (!temporary.eq(&_Const sample_pointer)) return 12;
+    AnyPtr owned_bytes = c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(sample_bytes.clone());
+    Ptr<ByteSample> from_temporary = c2tc_ptr_from_any_owned<ByteSample>(owned_bytes, &_Const sample_ops);
+    { StrongPtr<ByteSample> guard_root = from_temporary.upgrade(); BorrowRef<ByteSample> guard = guard_root.borrow(); if (guard.deref()->left != 41) return 13; }
+    AnyPtr unencoded = sample_pointer.to_any();
+    AnyPtr unencoded_clone = unencoded.clone();
+    { RefMut<ByteSample> guard = sample_owner.deref()->borrow_mut();
+      if (!unencoded.eq(&_Const unencoded_clone) || !unencoded.eq(&_Const sample_any)) return 14; }
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) return check();
+    Value<ByteSample> owner = Value<ByteSample>::new(RefCell<ByteSample>::new(sample(1, 2)));
+    Ptr<ByteSample> pointer = Ptr<ByteSample>::from_stack_single(&_Const owner);
+    if (argc == 2) {
+        C2TCByteReprOps wrong = c2tc_erase_byte_repr<ByteSample>(&_Const sample_ops);
+        C2TCByteRepr<int> typed = c2tc_restore_byte_repr<int>(&_Const wrong);
+        C2TCByteReprOps roundtrip = c2tc_erase_byte_repr<int>(&_Const typed);
+    } else if (argc == 3) {
+        AnyPtr erased = pointer.to_any_with_repr(&_Const sample_ops);
+        C2TCByteReprOps wrong = c2tc_erase_byte_repr<ByteSample>(&_Const sample_ops);
+        C2TCByteRepr<int> typed = c2tc_restore_byte_repr<int>(&_Const wrong);
+        Ptr<int> restored = c2tc_ptr_from_any<int>(&_Const erased, &_Const typed);
+    } else if (argc == 4) {
+        AnyPtr erased = pointer.to_any(); Ptr<unsigned char> bytes = erased.as_bytes();
+    } else if (argc == 5) {
+        Ptr<int> heap = Ptr<int>::alloc(5); AnyPtr erased = heap.to_any(); heap.delete();
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const erased);
+        int value = bytes.read();
+    } else if (argc == 6) {
+        AnyPtr erased = pointer.to_any();
+        const AnyPtrState *_Borrow _Nullable state = erased.borrow_state();
+        if (state == nullptr) return 98;
+        Ptr<int> wrong = c2tc_any_recover_checked<int>(state);
+    } else if (argc == 7) {
+        Ptr<int> heap = Ptr<int>::alloc(5);
+        AnyPtr erased = heap.to_any();
+        Ptr<unsigned char> bytes = erased.as_bytes();
+        Ptr<unsigned char> interior = bytes.offset_by(1);
+        AnyPtr alias = interior.to_any();
+        alias.delete();
+    }
+    return 99;
+}

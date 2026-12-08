@@ -1,0 +1,111 @@
+#ifndef C2TC_GENERIC_RULE_FIXTURE_H
+#define C2TC_GENERIC_RULE_FIXTURE_H
+#include "libc2tc.th"
+
+static int32_t generic_rule_factory_calls = 0;
+static int32_t generic_rule_factory_drops = 0;
+static int32_t generic_rule_expected_exit_drops = -1;
+_Unsafe static void generic_rule_check_exit(void) {
+    if (generic_rule_expected_exit_drops >= 0 &&
+        generic_rule_factory_drops != generic_rule_expected_exit_drops) abort();
+}
+// 先于静态存储登记检查，退出时在其清理之后验证成员恰好析构一次。
+__attribute__((constructor(101))) _Unsafe static void generic_rule_prepare_exit(void) {
+    if (atexit(generic_rule_check_exit) != 0) abort();
+}
+static _Safe void generic_rule_expect_exit_target(int32_t drops) {
+    _Unsafe generic_rule_expected_exit_drops = drops;
+}
+_Owned struct GenericRuleBox {
+_Public:
+    int32_t value;
+    int32_t tracked;
+    _Safe GenericRuleBox default_value(void) {
+        GenericRuleBox result = { .value = 0 }; return result;
+    }
+    _Safe GenericRuleBox clone(const GenericRuleBox *_Borrow this) {
+        GenericRuleBox result = { .value = this->value }; return result;
+    }
+    _Safe int32_t add(GenericRuleBox *_Borrow this, int32_t next) {
+        this->value += next; return this->value;
+    }
+    _Safe GenericRuleBox add_owned(GenericRuleBox *_Borrow this, int32_t next) {
+        this->value += next; GenericRuleBox result = { .value = this->value }; return result;
+    }
+    _Safe int32_t add_box(GenericRuleBox *_Borrow this, GenericRuleBox next) {
+        this->value += next.value; int32_t result = this->value; return result;
+    }
+    _Safe int32_t observed(const GenericRuleBox *_Borrow this, int32_t next) {
+        return this->value + next;
+    }
+    _Safe int32_t consume(GenericRuleBox this) { int32_t result = this.value; return result; }
+    _Safe void bump(GenericRuleBox *_Borrow this, int32_t next) { this->value += next; }
+    ~GenericRuleBox(GenericRuleBox this) {
+        _Unsafe { if (this.tracked) ++generic_rule_factory_drops; }
+    }
+};
+// 测试中的四个源成员都是规则操作，Box 作为不透明记录只承诺自身定位。
+// 外层真实 C 记录的 Field Ptr 仍须经过原 Record 类型检查，不增加裸指针捷径。
+_Unsafe const void *GenericRuleBox::locate(const This *this, size_t offset, C2TCFieldType type) {
+    return offset == 0 && type == c2tc_field_type_token<GenericRuleBox> ? (const void *)this : NULL;
+}
+_Unsafe void *GenericRuleBox::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    return offset == 0 && type == c2tc_field_type_token<GenericRuleBox> ? (void *)this : NULL;
+}
+_Unsafe size_t GenericRuleBox::len_at(const This *this, size_t offset) { return SIZE_MAX; }
+// 复合 receiver 的 owned 临时；内部参数 move 不决定最终 self 的借用方式。
+static _Safe GenericRuleBox generic_rule_factory_target(GenericRuleBox input) {
+    _Unsafe { ++generic_rule_factory_calls; }
+    GenericRuleBox result = { .value = input.value, .tracked = 1 }; return result;
+}
+static _Safe int32_t generic_rule_factory_count_target(void) {
+    _Unsafe { int32_t result = generic_rule_factory_calls * 100 + generic_rule_factory_drops; return result; }
+}
+_Owned struct GenericRuleContainer {
+_Public:
+    GenericRuleBox member;
+    _Safe GenericRuleContainer default_value(void) {
+        GenericRuleContainer result = { .member = GenericRuleBox::default_value() }; return result;
+    }
+    _Safe GenericRuleContainer clone(const GenericRuleContainer *_Borrow this) {
+        GenericRuleContainer result = { .member = this->member.clone() }; return result;
+    }
+    ~GenericRuleContainer(GenericRuleContainer this) {}
+};
+static _Safe int32_t generic_rule_copy_target(int32_t *_Borrow value) { ++*value; return *value; }
+static _Safe int32_t generic_rule_take_target(int32_t value) { return value; }
+static _Safe int32_t generic_rule_borrow_target(GenericRuleBox *_Borrow box) { ++box->value; return box->value; }
+static _Safe int32_t generic_rule_member_target(const GenericRuleBox *_Borrow box) { return box->value; }
+static _Safe int32_t generic_rule_take_box_target(GenericRuleBox box) { int32_t result = box.value; return result; }
+static _Safe void generic_rule_set_refcount(Ptr<GenericRuleBox> box, int32_t value) {
+    StrongPtr<GenericRuleBox> guard_root = box.upgrade();
+    BorrowMut<GenericRuleBox> guard = guard_root.borrow_mut(); guard.deref()->value = value;
+}
+static _Safe int32_t generic_rule_read_refcount(Ptr<GenericRuleBox> box) {
+    StrongPtr<GenericRuleBox> guard_root = box.upgrade();
+    BorrowRef<GenericRuleBox> guard = guard_root.borrow(); int32_t result = guard.deref()->value; return result;
+}
+static _Unsafe void generic_rule_set_unsafe(GenericRuleBox *box, int32_t value) { box->value = value; }
+static _Unsafe int32_t generic_rule_read_unsafe(GenericRuleBox *box) { return box->value; }
+static int32_t generic_rule_effect_count = 0;
+static _Safe int32_t generic_rule_effect_target(void) { _Unsafe { generic_rule_effect_count += 10; } return 1; }
+static _Safe int32_t generic_rule_count_target(void) { _Unsafe return generic_rule_effect_count; }
+static _Safe GenericRuleBox generic_rule_owned_source_refcount(Ptr<GenericRuleBox> box) {
+    _Unsafe { ++generic_rule_effect_count; }
+    StrongPtr<GenericRuleBox> guard_root = box.upgrade();
+    BorrowRef<GenericRuleBox> guard = guard_root.borrow(); GenericRuleBox result = guard.deref()->clone(); return result;
+}
+static _Unsafe GenericRuleBox generic_rule_owned_source_unsafe(GenericRuleBox *box) {
+    ++generic_rule_effect_count; GenericRuleBox result = box->clone(); return result;
+}
+static _Unsafe int32_t generic_rule_raw_const_target(const int32_t *value) { return *value; }
+static _Unsafe int32_t generic_rule_raw_mut_target(int32_t *value) { return ++*value; }
+static _Safe int32_t generic_rule_false_target(void) { return 0; }
+static _Safe int32_t generic_rule_true_target(void) { return 1; }
+static _Safe int32_t generic_rule_variadic_target(int32_t base, Slice<VaArg> args) {
+    int32_t result = base;
+    for (size_t i = 0; i < args.length(); ++i)
+        result += c2tc_va_get_integer<int32_t>(args.get(i));
+    return result;
+}
+#endif

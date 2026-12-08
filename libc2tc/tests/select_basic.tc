@@ -1,0 +1,43 @@
+#include "select_basic.th"
+
+_Safe int select_basic(void) {
+    fd_set set = (fd_set){0};
+    if (FD_ISSET(4, &_Const set)) return 3;
+    FD_SET(4, &_Mut set);
+    FD_SET(4, &_Mut set);
+    if (select_check_other(&_Const set) != 0) return 4;
+    fd_set copy = set;
+    FD_CLR(4, &_Mut set);
+    FD_CLR(4, &_Mut set);
+    if (FD_ISSET(4, &_Const set) || !FD_ISSET(4, &_Const copy)) return 5;
+    copy = (fd_set){0};
+    if (FD_ISSET(4, &_Const copy)) return 6;
+    set = (fd_set){0};
+    if (FD_ISSET(4, &_Const set)) return 7;
+
+    Value<fd_set> owner = Value<fd_set>::new(
+        RefCell<fd_set>::new((fd_set){0}));
+    Ptr<fd_set> ptr = Ptr<fd_set>::from_stack_single(&_Const owner);
+    {
+        StrongPtr<fd_set> guard_root = ptr.upgrade();
+        BorrowMut<fd_set> guard = guard_root.borrow_mut();
+        *guard.deref() = (fd_set){0};
+        FD_SET(3, guard.deref());
+    }
+    {
+        StrongPtr<fd_set> guard_root = ptr.upgrade();
+        BorrowRef<fd_set> guard = guard_root.borrow();
+        if (!FD_ISSET(3, guard.deref())) return 8;
+    }
+    {
+        StrongPtr<fd_set> guard_root = ptr.upgrade();
+        BorrowMut<fd_set> guard = guard_root.borrow_mut();
+        FD_CLR(3, guard.deref());
+    }
+    {
+        StrongPtr<fd_set> guard_root = ptr.upgrade();
+        BorrowRef<fd_set> guard = guard_root.borrow();
+        if (FD_ISSET(3, guard.deref())) return 9;
+    }
+    return 0;
+}

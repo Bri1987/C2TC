@@ -1,0 +1,55 @@
+#include "cstdlib/cstdlib.th"
+#include "entry.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "void.th"
+/* Auxiliary L02 variant, not the unchanged original:
+ * put record on the stack to avoid malloc-record ByteRepr, while retaining
+ * the pointer field, 32-byte payload allocation and error-path payload leak. */
+#include <stdlib.h>
+
+_Owned struct kclab_journal_record_probe {
+  _Public : Ptr<char> payload;
+  __attribute__((always_inline)) ~kclab_journal_record_probe(kclab_journal_record_probe this) {}
+};
+
+#define __c2tc_field_kclab_journal_record_probe_payload(F)                                     \
+  F((Ptr<char>), payload, 0, 8, (Ptr<char>::null()),                                           \
+    (c2tc_clone<Ptr<char>>(&_Const this->payload)), Leaf, ())
+#define __c2tc_fields_kclab_journal_record_probe(F)                                            \
+  __c2tc_field_kclab_journal_record_probe_payload(F)
+C2TC_DEFINE_DEFAULT((kclab_journal_record_probe), __c2tc_fields_kclab_journal_record_probe)
+C2TC_DEFINE_CLONE((kclab_journal_record_probe), __c2tc_fields_kclab_journal_record_probe)
+
+_Safe int kclab_bug_journal_record_payload_leak_stack(int fail) {
+  kclab_journal_record_probe record = kclab_journal_record_probe::default_value();
+  {
+    Ptr<char> __c2tc_rhs = c2tc_ptr_from_any_default_owned<char>(refcount_malloc(32));
+    safe_swap<Ptr<char>>(&_Mut record.payload, &_Mut __c2tc_rhs);
+  }
+  if ((record.payload).is_null()) {
+    int __c2tc_return_0 = -1;
+    return __c2tc_return_0;
+  }
+  if (fail) {
+    int __c2tc_return_1 = -22;
+    return __c2tc_return_1;
+  }
+  c2tc_free_typed<char>((record.payload).clone());
+  int __c2tc_return_2 = 0;
+  return __c2tc_return_2;
+}
+
+static _Safe int __c2tc_main(int, Ptr<Ptr<char>>);
+_Unsafe int main(int argc, char **argv) {
+  C2TCArgv __c2tc_args = C2TCArgv::from_native(argv);
+  int __c2tc_status = __c2tc_main(argc, __c2tc_args.as_ptr());
+  return __c2tc_status;
+}
+static _Safe int __c2tc_main(int argc, Ptr<Ptr<char>> argv) {
+  (void)(void)0;
+  int fail = argc > 1;
+  int result = kclab_bug_journal_record_payload_leak_stack(fail);
+  int __c2tc_return_3 = result == (fail ? -22 : 0) ? 0 : 1;
+  return __c2tc_return_3;
+}

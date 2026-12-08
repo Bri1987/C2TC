@@ -1,0 +1,69 @@
+#ifndef C2TC_STATIC_STORAGE_H
+#define C2TC_STATIC_STORAGE_H
+
+#include "expr.th"
+
+// key 只有静态地址身份，不持有 _Owned 值。
+// 实际的 Value<T> 由每线程注册表保留, 在线程退出或主线程正常退出时释放.
+// 转换器为每个对象生成静态存储期的独立 key, 不使用自动局部 key.
+struct C2TCStaticKey { unsigned char identity; };
+
+_Safe _Bool c2tc_static_begin(const struct C2TCStaticKey *_Borrow key);
+_Safe void c2tc_static_complete(const struct C2TCStaticKey *_Borrow key);
+_Safe void c2tc_static_publish(const struct C2TCStaticKey *_Borrow key, C2TCSliceStrong owner, C2TCFieldType type);
+_Safe C2TCSliceStrong c2tc_static_lookup(const struct C2TCStaticKey *_Borrow key, C2TCFieldType expected_type);
+
+_Safe Value<T> c2tc_static_get<T>(const struct C2TCStaticKey *_Borrow key) {
+    C2TCSliceStrong root = c2tc_static_lookup(key, c2tc_field_type_token<RefCell<T>>);
+    // Lookup checks the type token and returns its own strong count.
+    _Unsafe Rc<RefCell<T>> cell = { .ptr = (RcData<RefCell<T>> *)root.identity() };
+    forget<C2TCSliceStrong>(root);
+    return Value<T>::from_cell(cell);
+}
+
+// 空 Weak 的 ptr 为 nullptr，析构不访问控制块。命中时原地升级，
+// 缓存不持有强引用，静态负载仍由注册表在退出时析构。
+typedef C2TCStaticGetter<T> = _Safe Value<T> (*)(void);
+_Safe Value<T> c2tc_cached_global<T>(
+    ValueWeak<T> *_Borrow cache, C2TCStaticGetter<T> get) {
+    if (cache->is_empty()) {
+        Value<T> owner = get();
+        ValueWeak<T> weak = ValueWeak<T>::new(&_Const owner);
+        safe_swap<ValueWeak<T>>(cache, &_Mut weak);
+        return owner;
+    }
+    return option_unwrap<Value<T>>(cache->upgrade());
+}
+
+_Safe void c2tc_static_store<T>(const struct C2TCStaticKey *_Borrow key,
+                               Value<T> owner) {
+    // A translated C static stores C values or checked handles, with no native
+    // borrows to carry through erasure.
+    _Unsafe {
+        void *control = owner.into_raw();
+        struct C2TCSliceRoot root = { control, c2tc_typed_cell_ops<T>() };
+        C2TCSliceStrong erased = C2TCSliceStrong::take_root(root);
+        c2tc_static_publish(key, erased, c2tc_field_type_token<RefCell<T>>);
+    }
+}
+
+_Safe void c2tc_static_initialize<T>(const struct C2TCStaticKey *_Borrow key,
+                                    Value<T> initial) {
+    // 先发布零值再求初始化器, 例如 int *p = &x. 完成时保留同一个外层 Rc,
+    // 不能直接换掉 owner, 否则初始化期间已经取得的 &x 会成为悬垂指针.
+    Value<T> owner = c2tc_static_get<T>(key);
+    {
+        RefMut<T> target = owner.deref()->borrow_mut();
+        RefMut<T> source = initial.deref()->borrow_mut();
+        safe_swap<T>(target.deref(), source.deref());
+    }
+    c2tc_static_complete(key);
+}
+
+// 按值接住 getter 的临时 owner，注册表仍拥有静态对象。
+_Safe Ptr<T> c2tc_ptr_from_value_owned<T>(Value<T> owner) {
+    Ptr<T> pointer = Ptr<T>::from_stack_single(&_Const owner);
+    return pointer;
+}
+
+#endif

@@ -1,0 +1,6 @@
+#include "common/bindings.th"
+#include "ifaddrs/ifaddrs.th"
+
+C2TC_TYPE_RULE(t1, (Ifaddrs), Ifaddrs::default_value())
+C2TC_RULE(f1, refcount_getifaddrs)
+C2TC_RULE(f2, refcount_freeifaddrs)

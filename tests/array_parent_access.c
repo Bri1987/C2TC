@@ -1,0 +1,47 @@
+struct Item { int value; int *alias; };
+static int read_value(const int *p) { return *p; }
+int main(void) {
+    int values[3] = {2, 4, 6};
+    int (*whole)[3] = &values;
+    int *alias = &values[0];
+    (*whole)[1] = read_value(alias);
+    int before = (*whole)[1]++;
+    int after = ++(*whole)[1];
+    int combined = ((*whole)[1] += *alias);
+    if (before != 2 || after != 4 || combined != 6) return 1;
+    int matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int (*rows)[3] = matrix;
+    rows[1][2] = rows[0][1] + 7;
+    int paired = ((rows[1][2] += 1), (rows[1][2] += 2));
+    if (paired != 12 || rows[0][1] != 2) return 2;
+    int r = 0, c = 1;
+    rows[r++][c++] += 3;
+    if (r != 1 || c != 2 || rows[0][1] != 5) return 3;
+    char letters[2] = {'a', 'b'};
+    char (*text)[2] = &letters;
+    char old = (*text)[0]++;
+    if (old != 'a' || (*text)[0] != 'b') return 4;
+    int x = 7, y = 8;
+    int *refs[2][2] = {{&x, &y}, {&y, &x}};
+    int *(*refrows)[2] = refs;
+    int *saved = refrows[1][0];
+    refrows[1][0] = &x;
+    if (*saved != 8 || *refrows[1][0] != 7) return 5;
+    struct Item items[2] = {{1, &x}, {2, &y}};
+    struct Item (*records)[2] = &items;
+    struct Item copy = (*records)[0];
+    (*records)[1] = copy;
+    if ((*records)[1].value != 1 || *(*records)[1].alias != 7) return 6;
+    int (*middle)[3] = rows + 1;
+    if (middle[-1][1] != 5 || middle[0][2] != 12) return 7;
+    middle[-1][0] += 2;
+    if (matrix[0][0] != 3) return 8;
+    int numbers[3] = {10, 20, 30};
+    int *pointers[1][1] = {{numbers}};
+    int *(*pointer_rows)[1] = pointers;
+    int *previous = pointer_rows[0][0]++;
+    if (*previous != 10 || *pointer_rows[0][0] != 20) return 9;
+    --pointer_rows[0][0];
+    if (*pointer_rows[0][0] != 10) return 10;
+    return 0;
+}

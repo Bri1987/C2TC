@@ -1,0 +1,7 @@
+#ifndef C2TC_RULE_IOCTL_H
+#define C2TC_RULE_IOCTL_H
+#include "va_args.th"
+#include <sys/ioctl.h>
+// 原参数包适配为当前 Slice<VaArg>。
+_Safe int refcount_ioctl(int a0, uint64_t a1, Slice<VaArg> va);
+#endif

@@ -1,0 +1,131 @@
+#include "void.th"
+#include "slice_record.th"
+#include "libc2tc_macros.th"
+
+_Safe StrongPtr<unsigned char> retained_root(void) {
+    Value<unsigned int> owner = c2tc_value_new<unsigned int>(17u);
+    Ptr<unsigned int> word = Ptr<unsigned int>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    StrongPtr<unsigned char> root = bytes.upgrade(); return root;
+}
+
+_Safe int projected_guards(int mode) {
+    Value<SliceRecord> owner = c2tc_value_new<SliceRecord>(make_record());
+    Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
+    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const base, record(), 1);
+    Ptr<signed char> nested = c2tc_array_decay<signed char>(&_Const array);
+    Ptr<signed char> source = mode == 1 ? tail.clone() : nested.clone();
+    Ptr<unsigned char> view = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const source);
+    {
+        StrongPtr<unsigned char> root = view.upgrade();
+        BorrowMut<unsigned char> guard = root.borrow_mut(); *guard.deref() = 4;
+        if (mode != 0) { int result = tail.read(); return result; }
+        if (owner.strong_ref_count() != 2) return 20;
+        _Unsafe if (owner.deref()->borrow_count.get() != -1) return 21;
+    }
+    if (nested.read() != 4 || owner.strong_ref_count() != 1) return 22;
+    return 0;
+}
+
+_Safe int overwrite_source(const unsigned char *_Borrow value, const Ptr<unsigned int> *_Borrow source) {
+    source->write(9); return (int)*value;
+}
+_Safe int read_source(unsigned char *_Borrow value, const Ptr<unsigned int> *_Borrow source) {
+    *value = 11; return (int)source->read();
+}
+_Safe void free_source(unsigned char *_Borrow value, const Ptr<unsigned int> *_Borrow source) {
+    *value = 13; source->delete();
+}
+
+_Safe int main(int argc, char **argv) {
+    Value<unsigned int> owner = c2tc_value_new<unsigned int>(7u);
+    Ptr<unsigned int> word = Ptr<unsigned int>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    if (argc > 1) {
+        if (argc == 2) {
+            StrongPtr<unsigned char> root = bytes.upgrade();
+            BorrowRef<unsigned char> guard = root.borrow(); word.write(9);
+        }
+        if (argc == 3) {
+            StrongPtr<unsigned char> root = bytes.upgrade();
+            BorrowMut<unsigned char> guard = root.borrow_mut(); int result = (int)word.read(); return result;
+        }
+        if (argc == 4) {
+            int result = c2tc_ptr_with<unsigned char, int, const Ptr<unsigned int>>(
+                &_Const bytes, overwrite_source, &_Const word); return result;
+        }
+        if (argc == 5) {
+            int result = c2tc_ptr_with_mut<unsigned char, int, const Ptr<unsigned int>>(
+                &_Const bytes, read_source, &_Const word); return result;
+        }
+        if (argc == 6) {
+            Ptr<unsigned int> heap = Ptr<unsigned int>::alloc(1u);
+            Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const heap);
+            StrongPtr<unsigned char> root = view.upgrade(); heap.delete();
+        }
+        if (argc == 7) {
+            Ptr<unsigned int> heap = Ptr<unsigned int>::alloc(1u);
+            Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const heap);
+            c2tc_ptr_with_mut<unsigned char, void, const Ptr<unsigned int>>(
+                &_Const view, free_source, &_Const heap);
+        }
+        if (argc == 8) {
+            StrongPtr<unsigned char> root = bytes.upgrade();
+            ByteSliceBorrow<unsigned char> slice = ByteSliceBorrow<unsigned char>::new(&_Const root, 1, false, false);
+            word.write(9);
+        }
+        if (argc == 9) {
+            StrongPtr<unsigned char> root = bytes.upgrade();
+            ByteSliceBorrow<unsigned char> slice = ByteSliceBorrow<unsigned char>::new(&_Const root, 1, true, false);
+            int result = (int)word.read(); return result;
+        }
+        if (argc == 10) {
+            Vec<unsigned int> values = Vec<unsigned int>::new(); values.push(1u);
+            Value<FixedArray<unsigned int>> array = c2tc_value_new<FixedArray<unsigned int>>(FixedArray<unsigned int>::from_vec(values));
+            Ptr<unsigned int> source = Ptr<unsigned int>::from_stack_array(&_Const array);
+            Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const source);
+            StrongPtr<unsigned char> root = view.upgrade();
+            BorrowRef<unsigned char> guard = root.borrow(); source.write(9u);
+        }
+        if (argc == 11) return projected_guards(1);
+        if (argc == 12) return projected_guards(2);
+        if (argc == 13) {
+            C2TC_WITH_MUT((unsigned char), &_Const bytes, value, {
+                if (word.read() != 0) *value = 11;
+            });
+        }
+        return 90;
+    }
+    {
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        _Unsafe if (owner.strong_ref_count() != 2) return 1;
+        {
+            BorrowRef<unsigned char> first = root.borrow();
+            BorrowRef<unsigned char> second = root.borrow();
+            if (*first.deref() != 7 || *second.deref() != 7) return 2;
+            _Unsafe if (owner.deref()->borrow_count.get() != 1) return 3;
+        }
+        _Unsafe if (owner.deref()->borrow_count.get() != 0) return 4;
+        word.write(8);
+        { BorrowRef<unsigned char> guard = root.borrow(); if (*guard.deref() != 8) return 5; }
+        {
+            BorrowMut<unsigned char> guard = root.borrow_mut(); *guard.deref() = 9;
+            _Unsafe if (owner.deref()->borrow_count.get() != -1) return 6;
+        }
+        if (word.read() != 9) return 7;
+        {
+            ByteSliceBorrow<unsigned char> slice = ByteSliceBorrow<unsigned char>::new(&_Const root, 1, true, false);
+            *slice.write_data() = 10;
+            _Unsafe if (owner.deref()->borrow_count.get() != -1) return 8;
+        }
+        if (word.read() != 10) return 9;
+    }
+    _Unsafe if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 10;
+    {
+        StrongPtr<unsigned char> root = retained_root();
+        BorrowRef<unsigned char> guard = root.borrow(); if (*guard.deref() != 17) return 11;
+    }
+    if (projected_guards(0) != 0) return 12;
+    return 0;
+}

@@ -1,0 +1,291 @@
+#ifndef C2TC_CSTR_H
+#define C2TC_CSTR_H
+
+#include "rc.th"
+#include "static_storage.th"
+
+// A recognized pure C copy loop can carry pointer fragments across all of
+// its character assignments. Delay decoding until the representation is whole.
+_Safe void c2tc_copy_object_bytes_forward<To, From>(Ptr<To> target,
+    Ptr<From> source, size_t length) {
+    _Static_assert(C2TC_IS_CCHAR(To) && C2TC_IS_CCHAR(From), "character copy loop");
+    if (length == 0) return;
+    C2TCObjectBytes input = C2TCObjectBytes::zeroed(length);
+    C2TCObjectBytes output = C2TCObjectBytes::zeroed(length);
+    size_t start = 0, end = 0;
+    OriginalAlloc src = source.original_alloc(nullptr, &_Mut start);
+    OriginalAlloc dst = target.original_alloc(nullptr, &_Mut end);
+    src.read_object(start, input.view_mut());
+    struct C2TCPointerPosition from = source.position(), to = target.position();
+    _Bool overlaps = from.root == to.root && from.region == to.region && from.offset < to.offset;
+    size_t distance = overlaps ? to.offset - from.offset : 0;
+    C2TCObjectBytes byte = C2TCObjectBytes::zeroed(1);
+    for (size_t i = 0; i < length; ++i) {
+        if (overlaps && i >= distance)
+            byte.view_mut().copy_from(output.view().sub(i - distance, i - distance + 1));
+        else byte.view_mut().copy_from(input.view().sub(i, i + 1));
+        output.view_mut().sub_mut(i, i + 1).copy_from(byte.view());
+    }
+    dst.write_object(end, output.view());
+}
+
+// Snapshot both complete object representations before replacing either one.
+// Pointer fragments travel with the bytes instead of passing through char values.
+static inline _Safe void c2tc_swap_object_bytes(const Ptr<unsigned char> *_Borrow left,
+    const Ptr<unsigned char> *_Borrow right, size_t width) {
+    C2TCObjectBytes first = C2TCObjectBytes::zeroed(width);
+    C2TCObjectBytes second = C2TCObjectBytes::zeroed(width);
+    size_t a_offset = 0, b_offset = 0;
+    OriginalAlloc source = left->original_alloc(nullptr, &_Mut a_offset);
+    OriginalAlloc target = right->original_alloc(nullptr, &_Mut b_offset);
+    source.read_object(a_offset, first.view_mut());
+    target.read_object(b_offset, second.view_mut());
+    source.write_object(a_offset, second.view());
+    target.write_object(b_offset, first.view());
+}
+
+
+// 源 C char 保留原生类型；显式 signed char/unsigned char 同样按字节处理。
+_Safe unsigned char c2tc_cchar_to_byte<T>(T value) {
+    _Static_assert(C2TC_IS_CCHAR(T), "CChar requires an 8-bit character type");
+    return (unsigned char)value;
+}
+_Safe T c2tc_cchar_from_byte<T>(unsigned char value) {
+    _Static_assert(C2TC_IS_CCHAR(T), "CChar requires an 8-bit character type");
+    return (T)value;
+}
+
+// 每个字符类型有独立的 TLS 缓存，直接持有同类型数组的强引用。
+_Owned struct C2TCStringLiteralEntry<T> {
+_Public:
+    Vec<unsigned char> key;
+    Value<FixedArray<T>> owner;
+    ~C2TCStringLiteralEntry(C2TCStringLiteralEntry<T> this) {}
+};
+_Owned struct C2TCStringLiteralRegistry<T> {
+_Public:
+    Vec<C2TCStringLiteralEntry<T>> entries;
+    ~C2TCStringLiteralRegistry(C2TCStringLiteralRegistry<T> this) {}
+};
+
+_Safe Value<C2TCStringLiteralRegistry<T>> c2tc_literal_registry<T>(void) {
+    static const struct C2TCStaticKey key = {0};
+    if (c2tc_static_begin(&_Const key)) {
+        C2TCStringLiteralRegistry<T> table = { .entries = Vec<C2TCStringLiteralEntry<T>>::new() };
+        Value<C2TCStringLiteralRegistry<T>> owner = c2tc_value_new<C2TCStringLiteralRegistry<T>>(table);
+        c2tc_static_store<C2TCStringLiteralRegistry<T>>(&_Const key, owner);
+        c2tc_static_complete(&_Const key);
+    }
+    return c2tc_static_get<C2TCStringLiteralRegistry<T>>(&_Const key);
+}
+
+// 当前前端不支持给 Ptr<T> 的方法再声明输入类型 U，使用同名自由泛型函数适配。
+// T 为目标 code unit；单字节字符接受 unsigned char 输入，宽字符保留同类型输入。
+// 输入保留显式零值，隐式尾零由本函数追加。
+_Safe Ptr<T> c2tc_from_string_literal<T, U>(Slice<U> units) {
+    _Static_assert(C2TC_IS_CCHAR(T) ||
+        is_same<T, uint16_t>() || is_same<T, uint32_t>() || is_same<T, int32_t>(), "unsupported string literal code unit");
+    _Static_assert(((is_same<T, char>() || is_same<T, signed char>()) && is_same<U, unsigned char>()) ||
+        is_same<T, U>(), "string literal input type mismatch");
+    Vec<unsigned char> key = Vec<unsigned char>::new();
+    for (size_t i = 0; i < units.length(); ++i) {
+        U unit = *units.get(i);
+        // 包含嵌入零；按无符号位保存完整 code unit，不读取局部变量的裸地址。
+        for (size_t j = 0; j < sizeof(U); ++j)
+            key.push((unsigned char)((uint32_t)unit >> (j * 8)));
+    }
+    Value<C2TCStringLiteralRegistry<T>> cache = c2tc_literal_registry<T>();
+    {
+        RefImmut<C2TCStringLiteralRegistry<T>> guard = cache.deref()->borrow_immut();
+        const Vec<C2TCStringLiteralEntry<T>> *_Borrow entries = &_Const guard.deref()->entries;
+        for (size_t i = 0; i < entries->length(); ++i) {
+            const C2TCStringLiteralEntry<T> *_Borrow entry = entries->get(i);
+            if (entry->key.length() != key.length()) continue;
+            _Bool same = true;
+            for (size_t j = 0; j < key.length(); ++j) {
+                if (*entry->key.get(j) != *key.get(j)) { same = false; break; }
+            }
+            if (same) return Ptr<T>::from_stack_array(&_Const entry->owner);
+        }
+    }
+    Vec<T> values = c2tc_vec_with_capacity<T>(units.length() + 1);
+    for (size_t i = 0; i < units.length(); ++i) values.push((T)*units.get(i));
+    values.push((T)0);
+    FixedArray<T> array = FixedArray<T>::from_vec(values);
+    Value<FixedArray<T>> owner = c2tc_value_new<FixedArray<T>>(array);
+    Ptr<T> result = Ptr<T>::from_stack_array(&_Const owner);
+    C2TCStringLiteralEntry<T> entry = { .key = key, .owner = owner };
+    RefMut<C2TCStringLiteralRegistry<T>> guard = cache.deref()->borrow_mut();
+    guard.deref()->entries.push(entry);
+    return result;
+}
+
+// 保留重叠时的复制方向。
+// 按位置读写复用统一访问，不另建游标 Ptr；实际容量交给原生访问检查。
+_Safe void Ptr<T>::memcpy(const This *_Borrow this, const Ptr<T> *_Borrow src, size_t length) {
+    _Static_assert(C2TC_IS_CCHAR(T), "Ptr::memcpy requires CChar");
+    if (length == 0) return;
+    // 不同普通分配的起点可复用现有切片 guard，一次借用后复制连续字节。
+    // 同根、投影、重解释及不足范围仍走原逐元素路径，保留别名和错误检查。
+    enum PtrTag dst_tag = this->access_storage()->tag(), src_tag = src->access_storage()->tag();
+    _Bool dst_plain = dst_tag == PtrStackArray || dst_tag == PtrHeapArray ||
+        dst_tag == PtrStackVec;
+    _Bool src_plain = src_tag == PtrStackArray || src_tag == PtrHeapArray ||
+        src_tag == PtrStackVec;
+    _Bool provenance = src_tag == PtrField || src_tag == PtrNested || src->kind.array_has_provenance();
+    // 字节视图保留指针来源；独立源快照也承接重叠复制。
+    if (provenance || dst_tag == PtrReinterpreted || src_tag == PtrReinterpreted) {
+        C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(length);
+        size_t src_offset = 0, dst_offset = 0;
+        OriginalAlloc source = src->original_alloc(nullptr, &_Mut src_offset);
+        source.read_object(src_offset, bytes.view_mut());
+        OriginalAlloc target = this->original_alloc(nullptr, &_Mut dst_offset);
+        target.write_object(dst_offset, bytes.view());
+        return;
+    }
+    if (dst_plain && src_plain && this->offset == 0 && src->offset == 0 &&
+        this->access_storage()->origin().root != src->access_storage()->origin().root) {
+        StrongPtr<T> source_root = src->upgrade();
+        ByteSliceBorrow<T> source = ByteSliceBorrow<T>::new(&_Const source_root, length, 0, 0);
+        StrongPtr<T> owner = this->upgrade();
+        ByteSliceBorrow<T> target = ByteSliceBorrow<T>::new(&_Const owner, length, 1, 0);
+        _Unsafe memcpy((void *)target.write_data(), (const void *)source.read_data(), length);
+        return;
+    }
+    if (this->partial_cmp(src) == PtrGreater) {
+        for (size_t i = length; i > 0; --i) {
+            T value = src->read_at((ptrdiff_t)(i - 1));
+            this->write_at((ptrdiff_t)(i - 1), value);
+        }
+        return;
+    }
+    for (size_t i = 0; i < length; ++i) {
+        T value = src->read_at((ptrdiff_t)i);
+        this->write_at((ptrdiff_t)i, value);
+    }
+}
+
+// 连续字节一次受检借用，重解释仍由 guard 写回。
+_Safe void Ptr<T>::memset(const This *_Borrow this, T value, size_t length) {
+    _Static_assert(C2TC_IS_CCHAR(T), "Ptr::memset requires CChar");
+    if (length == 0) return;
+    if (this->is_reinterpreted()) {
+        C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(length);
+        {
+            C2TCObjectSliceMut output = bytes.view_mut();
+            for (size_t i = 0; i < length; ++i) *output.data.get_mut(i) = c2tc_cchar_to_byte<T>(value);
+        }
+        size_t offset = 0;
+        OriginalAlloc target = this->original_alloc(nullptr, &_Mut offset);
+        target.write_object(offset, bytes.view());
+        return;
+    }
+    // FieldSingle 的偏移是源布局地址，跨字段不能按目标内存连续写入。
+    if (!this->is_field_single() || length == 1) {
+        StrongPtr<T> guard_root = this->upgrade();
+        ByteSliceBorrow<T> guard = ByteSliceBorrow<T>::new(&_Const guard_root, length, 1, 0);
+        _Unsafe memset((void *)guard.write_data(), c2tc_cchar_to_byte<T>(value), length);
+        return;
+    }
+    for (size_t i = 0; i < length; ++i) {
+        this->write_at((ptrdiff_t)i, value);
+    }
+}
+
+// 有符号字符也必须先转换为 unsigned char。
+_Safe int Ptr<T>::memcmp(const This *_Borrow this, const Ptr<T> *_Borrow other, size_t length) {
+    _Static_assert(C2TC_IS_CCHAR(T), "Ptr::memcmp requires CChar");
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char a = c2tc_cchar_to_byte<T>(this->read_at((ptrdiff_t)i));
+        unsigned char b = c2tc_cchar_to_byte<T>(other->read_at((ptrdiff_t)i));
+        if (a != b) return (int)a - (int)b;
+    }
+    return 0;
+}
+
+// 源借用持续到回调结束，重解释仍按字符迭代到 NUL。
+// 泛型闭包用 Safe 回调/上下文适配；原生切片借用不允许随返回值逃逸。
+_Safe R c2tc_ptr_with_c_str<T, R, C>(const Ptr<T> *_Borrow pointer,
+    C2TCSliceCallback<T, R, C> callback, C *_Borrow context) {
+    _Static_assert(C2TC_IS_CCHAR(T), "with_c_str requires CChar");
+    StrongPtr<T> guard_root = pointer->upgrade();
+    if (pointer->is_reinterpreted()) {
+        C2TCNativeBorrow source_guard = C2TCNativeBorrow::empty();
+        _Unsafe {
+            struct StrongPtrStorage state = guard_root.storage();
+            source_guard = c2tc_reinterpreted_strong<T>(state.control)->source.native_borrow(false);
+        }
+        Ptr<T> cursor = pointer->clone();
+        Vec<T> values = Vec<T>::new();
+        while (true) {
+            T value = cursor.read();
+            if (value == (T)0) break;
+            values.push(value);
+            cursor.advance(1);
+        }
+        FixedArray<T> snapshot = FixedArray<T>::from_vec(values);
+        Slice<T> slice = snapshot.length() == 0
+            ? c2tc_empty_native_slice<T>() : c2tc_fixed_slice<T>(&_Const snapshot);
+        if constexpr (is_void<R>()) { callback(slice, context); return; }
+        else { R result = callback(slice, context); return result; }
+    }
+    ByteSliceBorrow<T> guard = ByteSliceBorrow<T>::new(&_Const guard_root, 0, 0, 1);
+    size_t length = 0;
+    Slice<T> tail = guard.slice();
+    while (length < tail.length() && *tail.get(length) != (T)0) ++length;
+    // 未找到 NUL 时按整个受检缓冲作为字符串视图；终止约定由源 C 契约承担。
+    Slice<T> slice = tail.sub(0, length);
+    if constexpr (is_void<R>()) { callback(slice, context); return; }
+    else { R result = callback(slice, context); return result; }
+}
+// 单次切片复制，预留追加 NUL 的一字节容量。
+_Safe size_t c2tc_c_str_length<T>(Slice<T> slice, int *_Borrow context) { return slice.length(); }
+_Safe Vec<U> c2tc_c_str_collect<T, U>(Slice<T> slice, int *_Borrow context) {
+    Vec<U> values = c2tc_vec_with_capacity<U>(slice.length() + 1);
+    for (size_t i = 0; i < slice.length(); ++i) values.push((U)*slice.get(i));
+    return values;
+}
+_Safe size_t Ptr<T>::c_str_length(const This *_Borrow this) {
+    int context = 0;
+    size_t result = c2tc_ptr_with_c_str<T, size_t, int>(this, c2tc_c_str_length<T>, &_Mut context);
+    return result;
+}
+_Safe Vec<T> Ptr<T>::to_c_bytes(const This *_Borrow this) {
+    int context = 0;
+    Vec<T> result = c2tc_ptr_with_c_str<T, Vec<T>, int>(this, c2tc_c_str_collect<T, T>, &_Mut context);
+    return result;
+}
+
+// 原生字符串数组含隐式尾零；真实容量 N 给出完整内容，不按首个 NUL 截断。
+_Safe Ptr<T> c2tc_from_literal<T, size_t N>(const T (*_Borrow data)[N]) {
+    _Static_assert(N > 0, "string literal requires a terminating code unit");
+    Slice<T> units = { .ptr = &_Const (*data)[0], .len = N - 1 };
+    Ptr<T> result = c2tc_from_string_literal<T, T>(units);
+    return result;
+}
+
+// 只写输入字节，不自动添加尾 NUL。
+_Safe void Ptr<T>::write_c_bytes(const This *_Borrow this, Slice<unsigned char> bytes) {
+    StrongPtr<T> guard_root = this->upgrade();
+    ByteSliceBorrow<T> guard = ByteSliceBorrow<T>::new(&_Const guard_root, bytes.length(), 1, 0);
+    SliceMut<T> target = guard.slice_mut();
+    for (size_t i = 0; i < bytes.length(); ++i) *target.get_mut(i) = c2tc_cchar_from_byte<T>(*bytes.get(i));
+}
+
+// 复制结果是堆分配，由调用者用 delete 或 free 释放。
+_Safe Ptr<T> Ptr<T>::alloc_c_str(Slice<unsigned char> bytes) {
+    Vec<T> values = c2tc_vec_with_capacity<T>(bytes.length() + 1);
+    for (size_t i = 0; i < bytes.length(); ++i) values.push(c2tc_cchar_from_byte<T>(*bytes.get(i)));
+    values.push((T)0);
+    Ptr<T> result = Ptr<T>::alloc_array(FixedArray<T>::from_vec(values));
+    return result;
+}
+
+// 直接以 unsigned char 收集受检视图中的字节。
+_Safe Vec<unsigned char> Ptr<T>::to_c_u8_bytes(const This *_Borrow this) {
+    int context = 0;
+    Vec<unsigned char> result = c2tc_ptr_with_c_str<T, Vec<unsigned char>, int>(
+        this, c2tc_c_str_collect<T, unsigned char>, &_Mut context);
+    return result;
+}
+#endif

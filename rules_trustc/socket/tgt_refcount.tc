@@ -1,0 +1,208 @@
+#include "socket.th"
+#include "common/native_buffer.th"
+
+// 接收缓冲使用调用者给定的容量；原生返回长度可能更大。
+_Safe static int socket_name(int fd, Ptr<Sockaddr> address, Ptr<uint32_t> out_length, bool peer) {
+    bool no_length = out_length.is_null();
+    socklen_t length = no_length ? 0 : out_length.read();
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure, result;
+    if (no_length || length == 0 || address.is_null()) {
+        _Unsafe {
+            struct sockaddr empty = {0};
+            struct sockaddr *native = address.is_null() ? NULL : &empty;
+            errno = previous;
+            result = peer ? getpeername(fd, native, no_length ? NULL : &length) : getsockname(fd, native, no_length ? NULL : &length);
+            failure = errno;
+        }
+    } else {
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const address, &_Const c2tc_sockaddr_repr);
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, length, true, 0);
+        _Unsafe {
+            void *data = (void *)guard.write_data();
+            struct sockaddr *native = (struct sockaddr *)data;
+            errno = previous;
+            result = peer ? getpeername(fd, native, &length) : getsockname(fd, native, &length);
+            failure = errno;
+        }
+    }
+    if (!no_length) out_length.write(length);
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}
+// 把源布局字节和调用者指定的长度传给 bind 或 connect。
+_Safe static int socket_address(int fd, Ptr<Sockaddr> address, uint32_t length, bool connecting) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure, result;
+    if (length == 0 || address.is_null()) {
+        _Unsafe {
+            struct sockaddr empty = {0};
+            const struct sockaddr *native = address.is_null() ? NULL : &empty;
+            errno = previous;
+            result = connecting ? connect(fd, native, length) : bind(fd, native, length);
+            failure = errno;
+        }
+    } else {
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const address, &_Const c2tc_sockaddr_repr);
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, length, false, 0);
+        _Unsafe {
+            const void *data = (const void *)guard.read_data();
+            const struct sockaddr *native = (const struct sockaddr *)data;
+            errno = previous;
+            result = connecting ? connect(fd, native, length) : bind(fd, native, length);
+            failure = errno;
+        }
+    }
+    if (result < 0 || failure != previous) error.write(failure); return result;
+}
+_Safe int refcount_getsockname(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2) { int result = socket_name(a0, a1, a2, false); return result; }
+_Safe int refcount_connect(int a0, Ptr<Sockaddr> a1, uint32_t a2) { int result = socket_address(a0, a1, a2, true); return result; }
+_Safe int refcount_getpeername(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2) { int result = socket_name(a0, a1, a2, true); return result; }
+_Safe int refcount_bind(int a0, Ptr<Sockaddr> a1, uint32_t a2) { int result = socket_address(a0, a1, a2, false); return result; }
+
+// 数据与地址可能处于同一分配中：先接收数据，结束借用后写回实际地址前缀，再写长度。
+_Safe ssize_t refcount_recvfrom(int a0, AnyPtr a1, size_t a2, int a3, Ptr<Sockaddr> a4, Ptr<uint32_t> a5) {
+    bool no_address = a4.is_null(), no_length = a5.is_null();
+    socklen_t length = no_address || no_length ? 0 : a5.read();
+    size_t capacity = length;
+    Ptr<unsigned char> address = Ptr<unsigned char>::null();
+    Vec<unsigned char> native = Vec<unsigned char>::new();
+    if (capacity != 0) {
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const a4, &_Const c2tc_sockaddr_repr);
+        safe_swap<Ptr<unsigned char>>(&_Mut address, &_Mut bytes);
+        StrongPtr<unsigned char> root = address.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, capacity, false, 0);
+        _Unsafe Slice<unsigned char> source = Slice<unsigned char>::new(guard.read_data(), guard.length());
+        for (size_t i = 0; i < capacity; ++i) native.push(*source.get(i));
+    }
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure;
+    ssize_t result;
+    if (a2 == 0) {
+        _Unsafe {
+            unsigned char empty = 0;
+            void *out = native.is_empty() ? &empty : (void *)native.get_mut(0);
+            errno = previous;
+            result = recvfrom(a0, a1.is_null() ? NULL : &empty, 0, a3, no_address ? NULL : (struct sockaddr *)out, no_length ? NULL : &length);
+            failure = errno;
+        }
+    } else {
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a1);
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, a2, true, 0);
+        _Unsafe {
+            unsigned char empty = 0;
+            void *out = native.is_empty() ? &empty : (void *)native.get_mut(0);
+            errno = previous;
+            result = recvfrom(a0, (void *)guard.write_data(), a2, a3, no_address ? NULL : (struct sockaddr *)out, no_length ? NULL : &length);
+            failure = errno;
+        }
+    }
+    size_t written = length < capacity ? length : capacity;
+    if (written != 0) {
+        StrongPtr<unsigned char> root = address.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, written, true, 0);
+        _Unsafe SliceMut<unsigned char> target = SliceMut<unsigned char>::new(guard.write_data(), written);
+        for (size_t i = 0; i < written; ++i) *target.get_mut(i) = *native.get(i);
+    }
+    if (!no_address && !no_length) a5.write(length);
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}
+// 地址按原始长度借用，不解码族或扫描Unix路径。
+_Safe ssize_t refcount_sendto(int a0, AnyPtr a1, size_t a2, int a3, Ptr<Sockaddr> a4, uint32_t a5) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure; ssize_t result;
+    if (a5 == 0 || a4.is_null()) {
+        struct sockaddr empty = {0};
+        C2TC_NATIVE_BUFFER_CORE(sendto, (a0), &_Const a1, a2, IN, previous, result, failure,
+            a3, a4.is_null() ? NULL : &empty, a5);
+    } else {
+        Ptr<unsigned char> address = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const a4, &_Const c2tc_sockaddr_repr);
+        StrongPtr<unsigned char> address_root = address.upgrade();
+        ByteSliceBorrow<unsigned char> address_guard = ByteSliceBorrow<unsigned char>::new(&_Const address_root, a5, false, 0);
+        C2TC_NATIVE_BUFFER_CORE(sendto, (a0), &_Const a1, a2, IN, previous, result, failure,
+            a3, (const struct sockaddr *)(const void *)address_guard.read_data(), a5);
+    }
+    if (result < 0 || failure != previous) error.write(failure); return result;
+}
+C2TC_RAW_BYTES4(refcount_recv, recv, OUT)
+C2TC_RAW_BYTES4(refcount_send, send, IN)
+
+// 返回原生 int 描述符。
+_Safe int refcount_socket(int a0, int a1, int a2) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure, result;
+    _Unsafe { errno = previous; result = socket(a0, a1, a2); failure = errno; }
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}
+// 保留两份原生 fd 的受检输出顺序。
+_Safe int refcount_socketpair(int a0, int a1, int a2, Ptr<int> a3) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure, result;
+    {
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const a3);
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, 2 * sizeof(int), true, 0);
+        _Unsafe {
+            void *data = (void *)guard.write_data();
+            errno = previous; result = socketpair(a0, a1, a2, (int *)data); failure = errno;
+        }
+    }
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}
+_Safe int refcount_listen(int a0, int a1) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure, result;
+    _Unsafe { errno = previous; result = listen(a0, a1); failure = errno; }
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}
+// 原样传递选项字节及真实长度。
+_Safe int refcount_setsockopt(int a0, int a1, int a2, AnyPtr a3, uint32_t a4) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous, result = 0;
+    if (a4 == 0 || a3.is_null()) {
+        _Unsafe { unsigned char empty = 0; errno = previous; result = setsockopt(a0, a1, a2, a3.is_null() ? NULL : &empty, a4); failure = errno; }
+    } else {
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a3);
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, a4, false, 0);
+        _Unsafe {
+            const void *data = (const void *)guard.read_data();
+            errno = previous; result = setsockopt(a0, a1, a2, data, a4); failure = errno;
+        }
+    }
+    error.write(failure); return result;
+}
+// 容量来自输入optlen，调用后保留实际长度/写入。
+_Safe int refcount_getsockopt(int a0, int a1, int a2, AnyPtr a3, Ptr<uint32_t> a4) {
+    bool no_length = a4.is_null();
+    socklen_t length = no_length ? 0 : a4.read();
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous, result = 0;
+    if (no_length || length == 0 || a3.is_null()) {
+        _Unsafe {
+            unsigned char empty = 0;
+            errno = previous;
+            result = getsockopt(a0, a1, a2, a3.is_null() ? NULL : &empty, no_length ? NULL : &length);
+            failure = errno;
+        }
+    } else {
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a3);
+        StrongPtr<unsigned char> root = bytes.upgrade();
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, length, true, 0);
+        _Unsafe {
+            void *data = (void *)guard.write_data();
+            errno = previous; result = getsockopt(a0, a1, a2, data, &length); failure = errno;
+        }
+    }
+    if (!no_length) a4.write(length);
+    // 原生errno未变时不覆盖输出；optval/optlen可以指向源程序的errno。
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}

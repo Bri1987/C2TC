@@ -1,0 +1,119 @@
+#include "string_literal_fixture.th"
+#include "rc_test_counts.th"
+#include <stdlib.h>
+
+// 复用旧字面量探针，改为新版的 code units 输入和指针输出。
+_Safe int check_code_units(void) {
+    uint16_t units[1] = {0x20ac};
+    _Unsafe Slice<uint16_t> view = Slice<uint16_t>::new((const uint16_t *_Borrow)&units[0], 1);
+    Ptr<uint16_t> first = c2tc_from_string_literal<uint16_t, uint16_t>(view);
+    Ptr<uint16_t> same = c2tc_test_utf16_other();
+    if (!first.eq(&_Const same) || first.length() != 2 || first.read() != 0x20ac) return 10;
+    Ptr<uint16_t> end = first.offset_by(1); if (end.read() != 0) return 11;
+    for (int i = 0; i < 16; ++i) {
+        Ptr<uint16_t> repeated = c2tc_test_utf16_other();
+        if (!first.eq(&_Const repeated)) return 12;
+        _Unsafe if (c2tc_rc_strong_count<RefCell<FixedArray<uint16_t>>>(first.storage().control) != 1) return 13;
+    }
+    // first、same 和 end 三个弱别名；循环临时值已全部释放。
+    _Unsafe if (c2tc_test_weak_count<RefCell<FixedArray<uint16_t>>>(first.storage().control) != 3) return 18;
+    uint16_t zero16[2] = {0, 0}; uint32_t zero32[1] = {0}; int32_t zero_i32[1] = {0};
+    _Unsafe {
+        Slice<uint16_t> a = Slice<uint16_t>::new((const uint16_t *_Borrow)&zero16[0], 2);
+        Slice<uint32_t> b = Slice<uint32_t>::new((const uint32_t *_Borrow)&zero32[0], 1);
+        Slice<int32_t> c = Slice<int32_t>::new((const int32_t *_Borrow)&zero_i32[0], 1);
+        Ptr<uint16_t> p = c2tc_from_string_literal<uint16_t, uint16_t>(a);
+        Ptr<uint32_t> q = c2tc_from_string_literal<uint32_t, uint32_t>(b);
+        Ptr<int32_t> r = c2tc_from_string_literal<int32_t, int32_t>(c);
+        if (p.length() != 3 || q.length() != 2 || r.length() != 2) return 14;
+        if (p.storage().control == q.storage().control || q.storage().control == r.storage().control) return 15;
+    }
+    unsigned char high[2] = {0xe9, 'a'};
+    _Unsafe Slice<unsigned char> bytes = Slice<unsigned char>::new((const unsigned char *_Borrow)&high[0], 2);
+    Ptr<signed char> signed_value = c2tc_from_string_literal<signed char, unsigned char>(bytes);
+    Ptr<unsigned char> unsigned_value = c2tc_from_string_literal<unsigned char, unsigned char>(bytes);
+    if (signed_value.read() != -23 || unsigned_value.read() != 0xe9 || signed_value.c_str_len() != 2) return 16;
+    _Unsafe if (signed_value.storage().control == unsigned_value.storage().control) return 17;
+    // 宽字符的高位和有符号位也属于缓存键，不只比较每个 code unit 的低字节。
+    uint32_t wide32[2] = {0x01020304, 0xfedcba98};
+    uint32_t same32[2] = {0x01020304, 0xfedcba98};
+    uint32_t changed32[2] = {0x01020304, 0xeedcba98};
+    int32_t signed32[2] = {-1, INT32_MIN};
+    _Unsafe {
+        Slice<uint32_t> a = Slice<uint32_t>::new(&_Const wide32[0], 2);
+        Slice<uint32_t> b = Slice<uint32_t>::new(&_Const same32[0], 2);
+        Slice<int32_t> c = Slice<int32_t>::new(&_Const signed32[0], 2);
+        Slice<uint32_t> d = Slice<uint32_t>::new(&_Const changed32[0], 2);
+        Ptr<uint32_t> p = c2tc_from_string_literal<uint32_t, uint32_t>(a);
+        Ptr<uint32_t> q = c2tc_from_string_literal<uint32_t, uint32_t>(b);
+        Ptr<int32_t> r = c2tc_from_string_literal<int32_t, int32_t>(c);
+        if (!p.eq(&_Const q) || p.read_at(1) != 0xfedcba98 || r.read() != -1 || r.read_at(1) != INT32_MIN) return 19;
+        Ptr<uint32_t> changed = c2tc_from_string_literal<uint32_t, uint32_t>(d);
+        if (p.eq(&_Const changed) || changed.read_at(1) != 0xeedcba98) return 19;
+    }
+    return 0;
+}
+
+_Safe int check_array_and_key(void) {
+    unsigned char source[4] = {'a', 0, 'b', 0};
+    _Unsafe {
+        Slice<unsigned char> contents = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 3);
+        Ptr<unsigned char> pointer = c2tc_from_string_literal<unsigned char, unsigned char>(contents);
+        if (pointer.length() != 4 || pointer.c_str_len() != 1) return 22;
+        Ptr<unsigned char> middle = pointer.offset_by(2); if (middle.read() != 'b') return 23;
+        Slice<unsigned char> with_zero = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 2);
+        Slice<unsigned char> without_zero = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 1);
+        Ptr<unsigned char> two = c2tc_from_string_literal<unsigned char, unsigned char>(with_zero);
+        Ptr<unsigned char> one = c2tc_from_string_literal<unsigned char, unsigned char>(without_zero);
+        if (two.length() != 3 || one.length() != 2 || two.eq(&_Const one)) return 24;
+        Slice<unsigned char> empty = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 0);
+        Ptr<unsigned char> zero = c2tc_from_string_literal<unsigned char, unsigned char>(empty);
+        if (zero.length() != 1 || zero.read() != 0 || zero.c_str_len() != 0) return 25;
+    }
+    unsigned char mutable_key[1] = {'m'};
+    _Unsafe Slice<unsigned char> key = Slice<unsigned char>::new((const unsigned char *_Borrow)&mutable_key[0], 1);
+    Ptr<unsigned char> original = c2tc_from_string_literal<unsigned char, unsigned char>(key);
+    original.write('n');
+    Ptr<unsigned char> same = c2tc_from_string_literal<unsigned char, unsigned char>(key);
+    if (!original.eq(&_Const same) || same.read() != 'n') return 26;
+    unsigned char changed_key[1] = {'n'};
+    _Unsafe Slice<unsigned char> changed = Slice<unsigned char>::new((const unsigned char *_Borrow)&changed_key[0], 1);
+    Ptr<unsigned char> different = c2tc_from_string_literal<unsigned char, unsigned char>(changed);
+    if (original.eq(&_Const different) || different.read() != 'n') return 27;
+    return 0;
+}
+
+// 在运行库清理后检查仍由 Weak 保活的控制块，证明主线程缓存也释放了实际 Rc。
+static void *observed_literal;
+_Unsafe static void verify_cleanup(void) {
+    if (observed_literal == NULL) abort();
+    Ptr<unsigned char> *_Owned boxed = __take_from_raw((Ptr<unsigned char> *)observed_literal);
+    Ptr<unsigned char> weak = *boxed; safe_free((void *_Owned)boxed);
+    if (c2tc_rc_strong_count<RefCell<FixedArray<unsigned char>>>(weak.storage().control) != 0) abort();
+}
+__attribute__((constructor(101))) _Unsafe static void before_runtime(void) { if (atexit(verify_cleanup) != 0) abort(); }
+_Unsafe static void user_exit(void) {
+    const Ptr<unsigned char> *pointer = (const Ptr<unsigned char> *)observed_literal;
+    if (pointer->read() != 'h') abort();
+}
+
+_Safe int main(int argc, const char *argv[]) {
+    Ptr<unsigned char> first = c2tc_test_literal_other();
+    Ptr<unsigned char> same = c2tc_test_literal_other();
+    if (!first.eq(&_Const same) || first.length() != 3 || first.read() != 'h') return 1;
+    Ptr<unsigned char> next = first.offset_by(1); Ptr<unsigned char> terminator = first.offset_by(2);
+    if (next.read() != 'i' || terminator.read() != 0) return 2;
+    if (argc == 2) { first.delete(); return 3; }
+    if (argc == 3) { Ptr<unsigned char> outside = first.offset_by(3); int value = outside.read(); return value; }
+    if (argc == 4) { Ptr<unsigned char> expired = c2tc_test_expired_u8(nullptr); int value = expired.read(); return value; }
+    if (argc == 5) { Ptr<uint16_t> expired = c2tc_test_expired_u16(); int value = expired.read(); return value; }
+    _Unsafe {
+        Ptr<unsigned char> expired = c2tc_test_expired_u8(first.storage().control);
+        if (c2tc_rc_strong_count<RefCell<FixedArray<unsigned char>>>(expired.storage().control) != 0) return 4;
+        Ptr<unsigned char> saved = first.clone();
+        Ptr<unsigned char> *_Owned boxed = safe_malloc(saved); observed_literal = (void *)__move_to_raw(boxed);
+        if (atexit(user_exit) != 0) abort();
+    }
+    int result = check_code_units(); if (result != 0) return result;
+    return check_array_and_key();
+}

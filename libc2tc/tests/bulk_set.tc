@@ -1,0 +1,102 @@
+#include "slice_record.th"
+#include "libc2tc_macros.th"
+
+// 目标字段顺序与源偏移相反，跨字段写入必须继续按源布局定位。
+#define SET_PAIR_FIELDS(F) \
+    F((signed char), right, 1, 1, (0), (this->right), Leaf, (nullptr)) \
+    F((signed char), left, 0, 1, (0), (this->left), Leaf, (nullptr))
+_Owned struct SetPair { _Public: signed char right, left; ~SetPair(SetPair this) {} };
+C2TC_DEFINE_RECORD((SetPair), 2, SET_PAIR_FIELDS)
+
+_Safe FixedArray<T> set_bytes<T>(size_t length) {
+    Vec<T> values = Vec<T>::new();
+    for (size_t i = 0; i < length; ++i) values.push((T)(i + 1));
+    return FixedArray<T>::from_vec(values);
+}
+_Safe int check_set(void) {
+    Ptr<unsigned char> heap = Ptr<unsigned char>::alloc_array(set_bytes<unsigned char>(4));
+    Ptr<unsigned char> middle = heap.offset_by(1);
+    middle.memset(255, 2);
+    if (heap.read() != 1 || heap.read_at(1) != 255 || heap.read_at(2) != 255 || heap.read_at(3) != 4) return 1;
+    heap.delete();
+    Value<FixedArray<signed char>> array = Value<FixedArray<signed char>>::new(
+        RefCell<FixedArray<signed char>>::new(set_bytes<signed char>(3)));
+    Ptr<signed char> stack = Ptr<signed char>::from_stack_array(&_Const array);
+    stack.memset(-1, 3);
+    if (stack.read_at(2) != -1 || array.strong_ref_count() != 1) return 2;
+    {
+        RefMut<FixedArray<signed char>> guard = array.deref()->borrow_mut();
+        stack.memset(0, 0); // 零长度不新增借用。
+    }
+    Value<signed char> scalar = Value<signed char>::new(RefCell<signed char>::new(0));
+    Ptr<signed char> single = Ptr<signed char>::from_stack_single(&_Const scalar);
+    single.memset(-128, 1);
+    Ptr<signed char> allocated = Ptr<signed char>::alloc(0);
+    allocated.memset(127, 1);
+    if (single.read() != -128 || allocated.read() != 127) return 3;
+    allocated.delete();
+    allocated.memset(0, 0); // 空指针和失效指针的零长度行为均保持不访问。
+    Ptr<signed char> null = Ptr<signed char>::null(); null.memset(0, 0);
+
+    Vec<signed char> values = Vec<signed char>::new(); values.push(1); values.push(2);
+    Value<Vec<signed char>> vec = Value<Vec<signed char>>::new(RefCell<Vec<signed char>>::new(values));
+    Ptr<signed char> vector = Ptr<signed char>::null();
+    {
+        Ptr<Vec<signed char>> source = Ptr<Vec<signed char>>::from_stack_single(&_Const vec);
+        vector = c2tc_vec_decay<signed char>(&_Const source);
+    }
+    vector.memset(3, 2);
+    Vec<signed char> more = Vec<signed char>::new(); more.push(1); more.push(2);
+    Ptr<Vec<signed char>> container = Ptr<Vec<signed char>>::alloc(more);
+    Ptr<signed char> dynamic = c2tc_vec_decay<signed char>(&_Const container);
+    dynamic.memset(4, 2);
+    if (vector.read_at(1) != 3 || dynamic.read_at(1) != 4 || vec.strong_ref_count() != 1) return 4;
+    dynamic.delete();
+
+    Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
+    Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
+    Ptr<FixedArray<signed char>> chars = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const base, record(), 1);
+    Ptr<signed char> field = c2tc_array_decay<signed char>(&_Const chars);
+    field.memset(8, 3);
+    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
+    nested.memset(9, 2);
+    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    tail.memset(10, 1);
+    Ptr<Vec<signed char>> field_vec = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const base, record(), 8);
+    Ptr<signed char> projected_vec = c2tc_vec_decay<signed char>(&_Const field_vec);
+    projected_vec.memset(11, 2);
+    if (field.read() != 9 || field.read_at(2) != 8 || tail.read() != 10 || projected_vec.read_at(1) != 11) return 5;
+    if (owner.strong_ref_count() != 1) return 6;
+    Value<SetPair> pair = Value<SetPair>::new(RefCell<SetPair>::new((SetPair){.right = 1, .left = 2}));
+    Ptr<SetPair> pair_base = Ptr<SetPair>::from_stack_single(&_Const pair);
+    Ptr<signed char> first = c2tc_field_ptr<SetPair, signed char>(&_Const pair_base, SetPair::record(), 0);
+    first.memset(12, 2);
+    if (first.read() != 12 || first.read_at(1) != 12 || pair.strong_ref_count() != 1) return 8;
+    Ptr<unsigned int> word = Ptr<unsigned int>::alloc(0x01020304);
+    Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    Ptr<unsigned char> bytes = view.offset_by(1);
+    bytes.memset(0x5a, 2);
+    if (word.read() != 0x015a5a04) return 7;
+    word.delete();
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) return check_set();
+    char scenario; _Unsafe scenario = argv[1][0];
+    if (scenario == 'n') { Ptr<unsigned char> null = Ptr<unsigned char>::null(); null.memset(0, 1); return 99; }
+    Ptr<unsigned char> heap = Ptr<unsigned char>::alloc_array(set_bytes<unsigned char>(3));
+    if (scenario == 'u') { heap.delete(); heap.memset(0, 1); return 99; }
+    if (scenario == 'b') { Ptr<unsigned char> offset = heap.offset_by(2); offset.memset(0, 2); return 99; }
+    if (scenario == 'r') {
+        StrongPtr<unsigned char> guard_root = heap.upgrade();
+        BorrowRef<unsigned char> guard = guard_root.borrow(); heap.memset(0, 1); return 99;
+    }
+    if (scenario == 'w') {
+        StrongPtr<unsigned char> guard_root = heap.upgrade();
+        BorrowMut<unsigned char> guard = guard_root.borrow_mut(); heap.memset(0, 1); return 99;
+    }
+    Ptr<unsigned int> word = Ptr<unsigned int>::alloc(0x01020304);
+    Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    if (scenario == 'v') view.memset(0, 5);
+    return 99;
+}

@@ -1,0 +1,33 @@
+#ifndef C2TC_EXPR_H
+#define C2TC_EXPR_H
+
+#include "rc.th"
+
+// typeof 只推导类型。真正调用只求值一次：void 暂用 int 交接，再恢复为 void；
+// 结果先具名保存，调用者再逆序消费 guard/临时拥有者，最后交出结果。
+#define C2TC_RULE_CAPTURE(expr, type) \
+    __builtin_choose_expr(__is_void(type), ((expr), 0), (expr))
+// 清理块只出现一次；选择表达式只访问具名结果，避免重复实例化 guard 的析构。
+#define C2TC_RULE_FINISH(expr, type, storage) \
+    ({ storage __c2tc_rule_finished_value = (expr); \
+       __builtin_choose_expr(__is_void(type), \
+           c2tc_discard<storage>(__c2tc_rule_finished_value), __c2tc_rule_finished_value); })
+
+_Safe void c2tc_option_insert<T>(Option<T> *_Borrow slot, T value) {
+    Option<T> next = Option<T>::Some(value);
+    safe_swap<Option<T>>(slot, &_Mut next);
+}
+
+// 同一块内再次求值复合字面量时，更新原对象，保留已有指针的身份。
+_Safe Ptr<T> c2tc_compound_literal<T>(T initial, Option<Value<T>> *_Borrow slot) {
+    if (!slot->is_none()) {
+        Ptr<T> pointer = Ptr<T>::from_optional_stack_single(&_Const *slot);
+        pointer.write(initial);
+        return pointer;
+    }
+    Value<T> owner = c2tc_value_new<T>(initial);
+    c2tc_option_insert<Value<T>>(slot, owner);
+    return Ptr<T>::from_optional_stack_single(&_Const *slot);
+}
+
+#endif

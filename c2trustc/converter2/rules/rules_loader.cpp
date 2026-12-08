@@ -1,0 +1,614 @@
+// Copyright (c) 2022-present INESC-ID.
+// Distributed under the MIT license that can be found in the LICENSE file.
+
+#include "converter2/rules/rules_loader.h"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/Basic/LangOptions.h>
+#include <clang/Lex/Lexer.h>
+#include <clang/Lex/MacroInfo.h>
+#include <clang/Lex/Preprocessor.h>
+#include <clang/Sema/Lookup.h>
+#include <clang/Sema/Sema.h>
+#include <llvm/ADT/DenseSet.h>
+#include <llvm/ADT/STLExtras.h>
+#include <llvm/Support/Error.h>
+#include <llvm/Support/ErrorHandling.h>
+#include <llvm/Support/JSON.h>
+#include <llvm/Support/MemoryBuffer.h>
+
+#include <cassert>
+#include <filesystem>
+#include <format>
+#include <ranges>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+#include "converter2/ast_helpers.h"
+#include "converter2/rules/decls.h"
+#include "converter2/rules/registry.h"
+#include "logging.h"
+
+namespace cpp2rust::converter2::RulesLoader {
+
+namespace {
+
+class RuleUsageCollector
+    : public clang::RecursiveASTVisitor<RuleUsageCollector> {
+public:
+  RuleUsageCollector(clang::Sema &sema, std::unordered_set<std::string> &keys)
+      : ctx_(sema.Context), sema_(sema), keys_(keys) {}
+
+  bool shouldVisitTemplateInstantiations() const { return true; }
+
+  bool shouldVisitImplicitCode() const { return true; }
+
+  bool TraverseDecl(clang::Decl *decl) {
+    if (decl && !llvm::isa<clang::TranslationUnitDecl>(decl) &&
+        ctx_.getSourceManager().isInSystemHeader(decl->getLocation())) {
+      return true;
+    }
+    return RecursiveASTVisitor::TraverseDecl(decl);
+  }
+
+  bool VisitCXXRecordDecl(clang::CXXRecordDecl *decl) {
+    if (decl->isThisDeclarationADefinition() && !decl->isDependentType() &&
+        IsConvertibleCXXRecordDecl(decl) &&
+        (decl->isStruct() || decl->isClass()) && !decl->isAbstract()) {
+      DefineImplicitMembers(sema_, decl);
+    }
+    return true;
+  }
+
+  bool VisitExpr(clang::Expr *expr) {
+    if (expr->isTypeDependent() || expr->isValueDependent()) {
+      return true;
+    }
+    AddKey(ExprKey(ctx_, expr));
+    AddType(expr->getType());
+    return true;
+  }
+
+  bool VisitValueDecl(clang::ValueDecl *decl) {
+    AddType(decl->getType());
+    return true;
+  }
+
+  bool VisitDeclRefExpr(clang::DeclRefExpr *expr) {
+    AddReferencedDecl(expr->getDecl());
+    return true;
+  }
+
+  bool VisitMemberExpr(clang::MemberExpr *expr) {
+    AddReferencedDecl(expr->getMemberDecl());
+    auto object = expr->getBase()->getType();
+    if (expr->isArrow()) {
+      object = object->getPointeeType();
+    }
+    AddMemberKey(object, MemberName(expr->getMemberDecl()->getDeclName()));
+    return true;
+  }
+
+  bool VisitCXXOperatorCallExpr(clang::CXXOperatorCallExpr *expr) {
+    if (auto method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(
+            expr->getDirectCallee());
+        method && expr->getNumArgs() > 0) {
+      AddMemberKey(expr->getArg(0)->getType(),
+                   MemberName(method->getDeclName()));
+    }
+    return true;
+  }
+
+  bool VisitCXXConstructExpr(clang::CXXConstructExpr *expr) {
+    AddReferencedDecl(expr->getConstructor());
+    return true;
+  }
+
+  bool VisitEnumDecl(clang::EnumDecl *decl) {
+    AddType(decl->getIntegerType());
+    AddType(decl->getPromotionType());
+    return true;
+  }
+
+  bool VisitTypedefNameDecl(clang::TypedefNameDecl *decl) {
+    AddType(decl->getUnderlyingType());
+    return true;
+  }
+
+  bool VisitTypeLoc(clang::TypeLoc loc) {
+    AddType(loc.getType());
+    return true;
+  }
+
+private:
+  void AddKey(const std::string &key) {
+    if (!key.empty()) {
+      keys_.insert(key);
+    }
+  }
+
+  void AddMemberKey(clang::QualType object, const std::string &name) {
+    if (object.isNull() || object->isDependentType()) {
+      return;
+    }
+    auto record = object.getNonReferenceType()->getAsCXXRecordDecl();
+    if (!record ||
+        !ctx_.getSourceManager().isInSystemHeader(record->getLocation())) {
+      return;
+    }
+    AddKey(MemberKey(ClassKey(record), name));
+  }
+
+  void AddReferencedDecl(const clang::ValueDecl *decl) {
+    AddType(decl->getType());
+    // C 枚举常量常为 int，仍须收集所属枚举的规则依赖。
+    if (!ctx_.getLangOpts().CPlusPlus)
+      if (const auto *value = llvm::dyn_cast<clang::EnumConstantDecl>(decl)) {
+        auto *owner = clang::cast<clang::EnumDecl>(value->getDeclContext());
+        AddType(owner->getTypedefNameForAnonDecl()
+                    ? ctx_.getTypedefType(clang::ElaboratedTypeKeyword::None,
+                                          {},
+                                          owner->getTypedefNameForAnonDecl())
+                    : ctx_.getCanonicalTagType(owner));
+      }
+    if (const auto *fn = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
+      for (const auto *redecl : fn->redecls()) {
+        AddType(redecl->getReturnType());
+        for (const auto *param : redecl->parameters()) {
+          AddType(param->getType());
+        }
+      }
+    }
+  }
+
+  void AddType(clang::QualType type) {
+    if (type.isNull() || type->isDependentType() ||
+        !seen_.insert(type.getAsOpaquePtr()).second) {
+      return;
+    }
+    AddKey(TypeKey(type));
+    if (const auto *alias =
+            llvm::dyn_cast<clang::TypedefType>(type.getTypePtr())) {
+      AddKey(DeclKey(alias->getDecl()));
+      if (const auto *record = llvm::dyn_cast<clang::RecordDecl>(
+              alias->getDecl()->getDeclContext())) {
+        AddKey(ClassKey(record));
+      }
+    }
+    if (auto desugared = type.getSingleStepDesugaredType(ctx_);
+        desugared != type) {
+      if (const auto *spec = llvm::dyn_cast<clang::TemplateSpecializationType>(
+              type.getTypePtr())) {
+        AddTemplateArgs(spec->template_arguments());
+      }
+      return AddType(desugared);
+    }
+    if (type->isBuiltinType() || type->isUndeducedType()) {
+      return;
+    }
+    if (type->isPointerType() || type->isReferenceType()) {
+      return AddType(type->getPointeeType());
+    }
+    if (const auto *array = ctx_.getAsArrayType(type)) {
+      return AddType(array->getElementType());
+    }
+    if (const auto *vector = type->getAs<clang::VectorType>()) {
+      return AddType(vector->getElementType());
+    }
+    if (const auto *complex = type->getAs<clang::ComplexType>()) {
+      return AddType(complex->getElementType());
+    }
+    if (const auto *fn = type->getAs<clang::FunctionType>()) {
+      AddType(fn->getReturnType());
+      if (const auto *proto = llvm::dyn_cast<clang::FunctionProtoType>(fn)) {
+        for (auto param : proto->param_types()) {
+          AddType(param);
+        }
+      }
+      return;
+    }
+    if (const auto *enum_decl = type->getAsEnumDecl()) {
+      return AddType(enum_decl->getIntegerType());
+    }
+    if (type->isRecordType()) {
+      if (auto *record = type->getAsCXXRecordDecl()) {
+        if (const auto *spec =
+                llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(
+                    record)) {
+          AddTemplateArgs(spec->getTemplateArgs().asArray());
+        }
+        if (ctx_.getSourceManager().isInSystemHeader(record->getLocation())) {
+          AddSpecialMembers(record);
+          AddIterator(type, record);
+        }
+      }
+      return;
+    }
+    type.dump();
+    assert(0 && "[C2TC-INTERNAL] type is not scanned");
+  }
+
+  void AddSpecialMembers(clang::CXXRecordDecl *record) {
+    if (!record->hasDefinition()) {
+      return;
+    }
+    sema_.ForceDeclarationOfImplicitMembers(record->getDefinition());
+    for (const auto *method : record->getDefinition()->methods()) {
+      if (llvm::isa<clang::CXXConstructorDecl>(method) ||
+          llvm::isa<clang::CXXDestructorDecl>(method) ||
+          method->isCopyAssignmentOperator() ||
+          method->isMoveAssignmentOperator()) {
+        AddKey(FunctionKey(method));
+      }
+    }
+  }
+
+  void AddIterator(clang::QualType type, const clang::CXXRecordDecl *record) {
+    auto *std_namespace = sema_.getStdNamespace();
+    if (!std_namespace) {
+      return;
+    }
+    clang::ClassTemplateDecl *traits = nullptr;
+    for (auto *decl :
+         std_namespace->lookup(&ctx_.Idents.get("iterator_traits"))) {
+      if ((traits = llvm::dyn_cast<clang::ClassTemplateDecl>(decl))) {
+        break;
+      }
+    }
+    if (!traits) {
+      return;
+    }
+    auto loc = record->getLocation();
+    SemaTrial trial(sema_);
+    clang::TemplateArgumentListInfo args(loc, loc);
+    args.addArgument(
+        clang::TemplateArgumentLoc(clang::TemplateArgument(type),
+                                   ctx_.getTrivialTypeSourceInfo(type, loc)));
+    auto instance = sema_.CheckTemplateIdType(
+        clang::ElaboratedTypeKeyword::None, clang::TemplateName(traits), loc,
+        args, /*Scope=*/nullptr, /*ForNestedNameSpecifier=*/false);
+    if (instance.isNull() || !sema_.isCompleteType(loc, instance) ||
+        trial.failed()) {
+      return;
+    }
+    auto *instance_record = instance->getAsCXXRecordDecl();
+    if (!instance_record) {
+      return;
+    }
+    clang::LookupResult category(sema_, &ctx_.Idents.get("iterator_category"),
+                                 loc, clang::Sema::LookupMemberName);
+    if (sema_.LookupQualifiedName(category, instance_record)) {
+      AddKey(kAnyIteratorKey);
+    }
+  }
+
+  void AddTemplateArgs(llvm::ArrayRef<clang::TemplateArgument> args) {
+    for (const auto &arg : args) {
+      switch (arg.getKind()) {
+      case clang::TemplateArgument::Type:
+        AddType(arg.getAsType());
+        break;
+      case clang::TemplateArgument::Pack:
+        AddTemplateArgs(arg.pack_elements());
+        break;
+      case clang::TemplateArgument::Null:
+      case clang::TemplateArgument::Integral:
+      case clang::TemplateArgument::NullPtr:
+      case clang::TemplateArgument::Declaration:
+      case clang::TemplateArgument::StructuralValue:
+      case clang::TemplateArgument::Expression:
+      case clang::TemplateArgument::Template:
+        break;
+      default:
+        assert(0 && "[C2TC-INTERNAL] template argument kind is not scanned");
+        break;
+      }
+    }
+  }
+
+  clang::ASTContext &ctx_;
+  clang::Sema &sema_;
+  std::unordered_set<std::string> &keys_;
+  llvm::DenseSet<const void *> seen_;
+};
+
+std::string WrapRule(const llvm::json::Object &rule, bool is_cxx) {
+  auto dir = rule.getString("dir")->str();
+  auto text = rule.getString("text")->str();
+  if (!is_cxx) {
+    return std::format("#define {0} cpp2rust_rules_{1}_{0}\n{2}#undef {0}\n",
+                       rule.getString("name")->str(), dir, text);
+  }
+  return std::format(
+      "namespace cpp2rust_rules {{\nnamespace cpp2rust_rules_{} {{\n{}}}\n}}\n",
+      dir, text);
+}
+
+unsigned CxxStandard(const clang::LangOptions &opts) {
+  if (opts.CPlusPlus26) {
+    return 26;
+  }
+  if (opts.CPlusPlus23) {
+    return 23;
+  }
+  if (opts.CPlusPlus20) {
+    return 20;
+  }
+  if (opts.CPlusPlus17) {
+    return 17;
+  }
+  if (opts.CPlusPlus14) {
+    return 14;
+  }
+  return 11;
+}
+
+std::string BuildRulesEpilogue(const std::unordered_set<std::string> &keys,
+                               const clang::LangOptions &opts,
+                               const llvm::json::Object &index) {
+  bool is_cxx = opts.CPlusPlus;
+  unsigned standard = is_cxx ? CxxStandard(opts) : 0;
+  auto common = index.getString("common");
+  std::string out;
+  if (!common->empty()) {
+    out += "namespace cpp2rust_rules {\n" + common->str() + "}\n";
+  }
+  auto rules = index.getObject("rules");
+  std::vector<std::string> candidates(keys.begin(), keys.end());
+  candidates.push_back(kAnyClassKey);
+  for (const auto &key : candidates) {
+    auto entries = rules->getArray(key);
+    if (!entries) {
+      continue;
+    }
+    for (const auto &entry : *entries) {
+      auto rule = entry.getAsObject();
+      if (auto since = rule->getInteger("since"); since && *since > standard) {
+        continue;
+      }
+      if (auto until = rule->getInteger("until"); until && *until <= standard) {
+        continue;
+      }
+      if (auto required = rule->getArray("requires");
+          required &&
+          !llvm::all_of(*required, [&](const llvm::json::Value &key) {
+            return keys.contains(key.getAsString()->str());
+          })) {
+        continue;
+      }
+      out += WrapRule(*rule, is_cxx);
+    }
+  }
+  return out;
+}
+
+} // namespace
+
+static std::string NameKey(const clang::NamedDecl *decl) {
+  std::vector<std::string> scopes;
+  for (auto scope = decl->getDeclContext(); scope; scope = scope->getParent()) {
+    if (auto ns = llvm::dyn_cast<clang::NamespaceDecl>(scope)) {
+      if (!ns->isInline() && !ns->isAnonymousNamespace()) {
+        scopes.push_back(ns->getNameAsString());
+      }
+    } else if (auto record = llvm::dyn_cast<clang::RecordDecl>(scope)) {
+      scopes.push_back(record->getNameAsString());
+    } else if (auto enum_decl = llvm::dyn_cast<clang::EnumDecl>(scope);
+               enum_decl && enum_decl->isScoped()) {
+      scopes.push_back(enum_decl->getNameAsString());
+    }
+  }
+  std::string key;
+  for (const auto &scope : scopes | std::views::reverse) {
+    key += scope + '/';
+  }
+  return key + decl->getNameAsString();
+}
+
+std::string ClassKey(const clang::NamedDecl *decl) {
+  if (auto alias = llvm::dyn_cast<clang::TypedefNameDecl>(decl)) {
+    auto tag = alias->getUnderlyingType()->getAsTagDecl();
+    if (!tag) {
+      return {};
+    }
+    decl = tag;
+  }
+  if (auto spec =
+          llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(decl)) {
+    decl = spec->getSpecializedTemplate();
+  }
+  if (auto tag = llvm::dyn_cast<clang::TagDecl>(decl);
+      tag && !tag->getIdentifier()) {
+    decl = tag->getTypedefNameForAnonDecl();
+    if (!decl) {
+      return {};
+    }
+  }
+  return NameKey(decl);
+}
+
+std::string MemberName(clang::DeclarationName name) {
+  if (name.getNameKind() == clang::DeclarationName::CXXConversionFunctionName) {
+    return "operator";
+  }
+  return name.getAsString();
+}
+
+std::string MemberKey(const std::string &class_key, const std::string &name) {
+  if (class_key.empty()) {
+    return {};
+  }
+  return class_key + '/' + name;
+}
+
+std::string ConstructorKey(const std::string &class_key) {
+  return MemberKey(class_key, class_key.substr(class_key.rfind('/') + 1));
+}
+
+std::string FunctionKey(const clang::FunctionDecl *decl) {
+  if (decl->isDefined() && IsUserDefinedDecl(decl)) {
+    return {};
+  }
+  if (auto method = llvm::dyn_cast<clang::CXXMethodDecl>(decl)) {
+    auto class_key = ClassKey(method->getParent());
+    if (llvm::isa<clang::CXXConstructorDecl>(method)) {
+      return ConstructorKey(class_key);
+    }
+    return MemberKey(class_key, MemberName(method->getDeclName()));
+  }
+  return NameKey(decl);
+}
+
+std::string DeclKey(const clang::NamedDecl *decl) {
+  if (auto fn = decl->getAsFunction()) {
+    return FunctionKey(fn);
+  }
+  if (auto var = llvm::dyn_cast<clang::VarDecl>(decl);
+      var && var->hasDefinition() != clang::VarDecl::DeclarationOnly &&
+      IsUserDefinedDecl(var)) {
+    return {};
+  }
+  if (auto record = llvm::dyn_cast<clang::RecordDecl>(decl->getDeclContext())) {
+    return MemberKey(ClassKey(record), MemberName(decl->getDeclName()));
+  }
+  return NameKey(decl);
+}
+
+std::string ExprKey(clang::ASTContext &ctx, const clang::Expr *expr) {
+  expr = RuleDecls::SkipImplicit(expr);
+  if (auto cast = llvm::dyn_cast<clang::ExplicitCastExpr>(expr)) {
+    return ExprKey(ctx, cast->getSubExpr());
+  }
+  expr = expr->IgnoreParenImpCasts();
+  if (llvm::isa<clang::IntegerLiteral, clang::AtomicExpr>(expr) &&
+      expr->getBeginLoc().isMacroID()) {
+    return clang::Lexer::getImmediateMacroName(
+               expr->getBeginLoc(), ctx.getSourceManager(), ctx.getLangOpts())
+        .str();
+  }
+  if (auto call = llvm::dyn_cast<clang::CallExpr>(expr)) {
+    if (auto callee = call->getDirectCallee()) {
+      return FunctionKey(callee);
+    }
+    return {};
+  }
+  if (auto construct = llvm::dyn_cast<clang::CXXConstructExpr>(expr)) {
+    return FunctionKey(construct->getConstructor());
+  }
+  if (llvm::isa<clang::InitListExpr, clang::CXXStdInitializerListExpr>(expr)) {
+    if (auto record = expr->getType()->getAsRecordDecl();
+        record && !IsUserDefinedDecl(record)) {
+      return ConstructorKey(ClassKey(record));
+    }
+    return {};
+  }
+  if (auto member = llvm::dyn_cast<clang::MemberExpr>(expr)) {
+    if (GetMacroMemberBase(ctx.getSourceManager(), member)) {
+      return clang::Lexer::getImmediateMacroName(member->getMemberLoc(),
+                                                 ctx.getSourceManager(),
+                                                 ctx.getLangOpts())
+          .str();
+    }
+    return DeclKey(member->getMemberDecl());
+  }
+  if (auto ref = llvm::dyn_cast<clang::DeclRefExpr>(expr)) {
+    return DeclKey(ref->getDecl());
+  }
+  if (auto unary = llvm::dyn_cast<clang::UnaryOperator>(expr)) {
+    return ExprKey(ctx, unary->getSubExpr());
+  }
+  return {};
+}
+
+std::string TypeKey(clang::QualType type) {
+  if (auto decltype_type =
+          llvm::dyn_cast<clang::DecltypeType>(type.getTypePtr())) {
+    type = decltype_type->getUnderlyingType();
+  }
+  if (auto typeof_type =
+          llvm::dyn_cast<clang::TypeOfExprType>(type.getTypePtr())) {
+    type = typeof_type->getUnderlyingExpr()->getType();
+  }
+  if (auto alias = type->getAs<clang::TypedefType>();
+      alias && !type.getCanonicalType()->getAsTagDecl()) {
+    return DeclKey(alias->getDecl());
+  }
+  if (auto sugar = type->getAs<clang::PredefinedSugarType>()) {
+    return sugar->getIdentifier()->getName().str();
+  }
+  if (auto builtin = type->getAs<clang::BuiltinType>()) {
+    return builtin->getName(clang::PrintingPolicy(clang::LangOptions())).str();
+  }
+  if (auto tag = type->getAsTagDecl()) {
+    return ClassKey(tag);
+  }
+  return {};
+}
+
+llvm::json::Object ReadIndex(const std::filesystem::path &path) {
+  auto buf = llvm::MemoryBuffer::getFile(path.string());
+  if (!buf) {
+    llvm::errs() << "Missing rule index " << path.string() << '\n';
+    llvm::report_fatal_error("cannot read the rule index");
+  }
+  auto parsed = llvm::json::parse((*buf)->getBuffer());
+  if (!parsed) {
+    llvm::errs() << "Failed to parse rule index: " << path.string() << ": "
+                 << llvm::toString(parsed.takeError()) << '\n';
+    llvm::report_fatal_error("cannot parse the rule index");
+  }
+  auto index = parsed->getAsObject();
+  if (!index) {
+    llvm::errs() << "Rule index is not an object: " << path.string() << '\n';
+    llvm::report_fatal_error("cannot parse the rule index");
+  }
+  return std::move(*index);
+}
+
+void PragmaHandler::HandlePragma(clang::Preprocessor &PP,
+                                 clang::PragmaIntroducer introducer,
+                                 clang::Token &tok) {
+  while (tok.isNot(clang::tok::eod)) {
+    PP.Lex(tok);
+  }
+
+  auto &ctx = CI_.getASTContext();
+  auto &src_mgr = ctx.getSourceManager();
+
+  CI_.getSema().PerformPendingInstantiations();
+
+  std::unordered_set<std::string> keys;
+  RuleUsageCollector collector(CI_.getSema(), keys);
+  collector.TraverseDecl(ctx.getTranslationUnitDecl());
+
+  auto text =
+      BuildRulesEpilogue(keys, ctx.getLangOpts(),
+                         catalog_.SourceIndex(ctx.getLangOpts().CPlusPlus));
+  // User macros may shadow the system declarations that rules match.
+  // Keep system-header macros available to the rule patterns.
+  std::vector<std::string> user_macros;
+  for (const auto &[name, history] :
+       PP.macros(/*IncludeExternalMacros=*/false)) {
+    const auto *macro = PP.getMacroInfo(name);
+    if (macro && !macro->isBuiltinMacro() &&
+        !src_mgr.isInSystemHeader(macro->getDefinitionLoc()) &&
+        llvm::StringRef(text).contains(name->getName()))
+      user_macros.push_back(name->getName().str());
+  }
+  std::ranges::sort(user_macros);
+  std::string prefix;
+  for (const auto &name : user_macros)
+    prefix += std::format("#pragma push_macro(\"{0}\")\n#undef {0}\n", name);
+  for (const auto &name : user_macros | std::views::reverse)
+    text += std::format("#pragma pop_macro(\"{}\")\n", name);
+  text.insert(0, prefix);
+  log() << "rules loaded for this translation unit:\n" << text;
+  auto rules_file = src_mgr.createFileID(
+      llvm::MemoryBuffer::getMemBufferCopy(text, kRuleBufferName),
+      clang::SrcMgr::C_System);
+  PP.EnterSourceFile(rules_file, nullptr, tok.getLocation());
+}
+
+} // namespace cpp2rust::converter2::RulesLoader

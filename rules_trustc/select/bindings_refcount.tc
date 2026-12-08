@@ -1,0 +1,9 @@
+#include "common/bindings.th"
+#include "select/select.th"
+
+C2TC_TYPE_RULE(t1, (fd_set), (fd_set){0})
+C2TC_RULE(f2, refcount_FD_SET)
+C2TC_RULE(f3, refcount_FD_CLR)
+C2TC_RULE(f4, refcount_FD_ISSET)
+C2TC_RULE(f5, refcount_FD_ZERO)
+C2TC_RULE(f1, refcount_select)

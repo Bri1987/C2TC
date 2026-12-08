@@ -1,0 +1,30 @@
+#include "ifaddrs_basic.th"
+#include "netdb_basic.th"
+_Safe int ifaddrs_dangling_invalid(void);
+_Safe int netdb_dangling_invalid(void);
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 2) return ifaddrs_dangling_invalid();
+    if (argc == 3) return netdb_dangling_invalid();
+    if (argc >= 8 && argc <= 11) {
+        {
+            unsigned char buffer[sizeof(struct ifaddrs) + sizeof(struct addrinfo)] = {0};
+            if (argc == 8) { Ifaddrs value = Ifaddrs::default_value(); __typeof(c2tc_ifaddrs_byte_repr()) repr = c2tc_ifaddrs_byte_repr(); c2tc_byte_repr_to<Ifaddrs>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&buffer[0], sizeof(buffer))); }
+            if (argc == 9) { Addrinfo value = ((Addrinfo){.ai_flags = 0, .ai_family = 0, .ai_socktype = 0, .ai_protocol = 0, .ai_addrlen = 0, .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(), .ai_next = Ptr<Addrinfo>::null()}); __typeof(c2tc_netdb_byte_repr()) repr = c2tc_netdb_byte_repr(); c2tc_byte_repr_to<Addrinfo>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&buffer[0], sizeof(buffer))); }
+            if (argc == 10) { __typeof(c2tc_ifaddrs_byte_repr()) repr = c2tc_ifaddrs_byte_repr(); Ifaddrs value = c2tc_byte_repr_from<Ifaddrs>(&_Const repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&buffer[0], sizeof(buffer))); }
+            if (argc == 11) { __typeof(c2tc_netdb_byte_repr()) repr = c2tc_netdb_byte_repr(); Addrinfo value = c2tc_byte_repr_from<Addrinfo>(&_Const repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&buffer[0], sizeof(buffer))); }
+        }
+    }
+    Ifaddrs value = Ifaddrs::default_value();
+    Ptr<Ifaddrs> root = Ptr<Ifaddrs>::alloc(value);
+    size_t offset = offsetof(struct ifaddrs, ifa_name);
+    Ptr<Ptr<char>> field = c2tc_field_ptr<Ifaddrs, Ptr<char>>(&_Const root, Ifaddrs::record(), offset);
+    if (argc == 4) { root.delete(); Ptr<char> name = field.read(); _Bool missing = name.is_null(); return missing; }
+    if (argc == 5) { StrongPtr<Ifaddrs> held_root = root.upgrade(); BorrowMut<Ifaddrs> held = held_root.borrow_mut(); Ptr<char> name = field.read(); _Bool missing = name.is_null(); return missing; }
+    if (argc == 6) { Ptr<uint64_t> wrong = c2tc_field_ptr<Ifaddrs, uint64_t>(&_Const root, Ifaddrs::record(), offset); uint64_t result = wrong.read(); return (int)result; }
+    if (argc == 7) field.delete();
+    return 2;
+
+    }
+}

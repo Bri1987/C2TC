@@ -1,0 +1,168 @@
+#include "libc2tc.th"
+
+struct Record {
+    char tag;
+    long count;
+};
+
+int drop_sum = 0;
+
+_Owned struct Tracked {
+_Public:
+    int weight;
+
+    ~Tracked(Tracked this) {
+        _Unsafe {
+            drop_sum += this.weight;
+        }
+    }
+};
+
+_Owned struct BoxedRecord {
+_Public:
+    Value<Tracked> item;
+    long id;
+
+    ~BoxedRecord(BoxedRecord this) {
+    }
+};
+
+_Safe int main(void) {
+    {
+        Value<char> letter = Value<char>::new(RefCell<char>::new('A'));
+        Value<char> alias = letter.clone();
+        if (letter.strong_ref_count() != 2) {
+            return 1;
+        }
+        {
+            RefMut<char> guard = alias.deref()->borrow_mut();
+            *guard.deref() = 'B';
+        }
+        {
+            RefImmut<char> guard = letter.deref()->borrow_immut();
+            if (*guard.deref() != 'B') {
+                return 2;
+            }
+        }
+    }
+
+    {
+        Value<long> number = Value<long>::new(RefCell<long>::new(7));
+        {
+            RefMut<long> guard = number.deref()->borrow_mut();
+            *guard.deref() += 5;
+        }
+        {
+            RefImmut<long> guard = number.deref()->borrow_immut();
+            if (*guard.deref() != 12) {
+                return 3;
+            }
+        }
+    }
+
+    {
+        struct Record first = { .tag = 'X', .count = 11 };
+        Value<struct Record> record =
+            Value<struct Record>::new(RefCell<struct Record>::new(first));
+        struct Record copy;
+        {
+            RefImmut<struct Record> guard = record.deref()->borrow_immut();
+            copy = *guard.deref();
+        }
+        Value<struct Record> independent =
+            Value<struct Record>::new(RefCell<struct Record>::new(copy));
+        {
+            RefMut<struct Record> guard = record.deref()->borrow_mut();
+            guard.deref()->count = 19;
+        }
+        {
+            RefImmut<struct Record> guard = independent.deref()->borrow_immut();
+            if (guard.deref()->tag != 'X' || guard.deref()->count != 11) {
+                return 4;
+            }
+        }
+    }
+
+    {
+        Value<int> left = Value<int>::new(RefCell<int>::new(1));
+        Value<int> right = Value<int>::new(RefCell<int>::new(2));
+        {
+            ValueWeak<int> old = ValueWeak<int>::new(&_Const left);
+            Value<ValueWeak<int>> holder =
+                Value<ValueWeak<int>>::new(
+                    RefCell<ValueWeak<int>>::new(old));
+            if (left.weak_ref_count() != 1) {
+                return 8;
+            }
+            {
+                ValueWeak<int> next = ValueWeak<int>::new(&_Const right);
+                c2tc_value_write<ValueWeak<int>>(&_Const holder, next);
+            }
+            if (left.weak_ref_count() != 0 || right.weak_ref_count() != 1) {
+                return 9;
+            }
+        }
+        if (right.weak_ref_count() != 0) {
+            return 10;
+        }
+    }
+
+    {
+        Tracked first = { .weight = 1 };
+        Value<Tracked> owner =
+            Value<Tracked>::new(RefCell<Tracked>::new(first));
+        Value<Tracked> alias = owner.clone();
+        {
+            Tracked second = { .weight = 2 };
+            c2tc_value_write<Tracked>(&_Const owner, second);
+        }
+        _Unsafe {
+            if (drop_sum != 1) {
+                return 5;
+            }
+        }
+        {
+            RefImmut<Tracked> guard = alias.deref()->borrow_immut();
+            if (guard.deref()->weight != 2) {
+                return 6;
+            }
+        }
+    }
+    _Unsafe {
+        if (drop_sum != 3) {
+            return 7;
+        }
+    }
+
+    {
+        Tracked first = { .weight = 4 };
+        Value<Tracked> first_item =
+            Value<Tracked>::new(RefCell<Tracked>::new(first));
+        BoxedRecord first_record = { .item = first_item, .id = 1 };
+        Value<BoxedRecord> record =
+            Value<BoxedRecord>::new(RefCell<BoxedRecord>::new(first_record));
+
+        {
+            Tracked second = { .weight = 5 };
+            Value<Tracked> second_item =
+                Value<Tracked>::new(RefCell<Tracked>::new(second));
+            BoxedRecord second_record = { .item = second_item, .id = 2 };
+            RefMut<BoxedRecord> guard = record.deref()->borrow_mut();
+            safe_swap<BoxedRecord>(guard.deref(), &_Mut second_record);
+        }
+        _Unsafe {
+            if (drop_sum != 7) {
+                return 11;
+            }
+        }
+        {
+            RefImmut<BoxedRecord> guard = record.deref()->borrow_immut();
+            if (guard.deref()->id != 2) {
+                return 12;
+            }
+        }
+    }
+    _Unsafe {
+        return drop_sum == 12 ? 0 : 13;
+    }
+}

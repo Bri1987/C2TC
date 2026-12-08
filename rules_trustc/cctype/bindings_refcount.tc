@@ -1,0 +1,6 @@
+#include "common/bindings.th"
+#include "cctype/cctype.th"
+
+// 对应 rules/cctype 的 toupper，并补 cJSON 需要的 tolower。
+C2TC_RULE(f1, refcount_toupper)
+C2TC_RULE(f2, refcount_tolower)

@@ -1,0 +1,6 @@
+#include "common/bindings.th"
+#include "pwd/pwd.th"
+
+C2TC_TYPE_RULE(t1, (Passwd), (Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()})
+C2TC_RULE(f2, refcount_getpwuid_r)
+C2TC_RULE(f1, refcount_getpwuid)

@@ -1,0 +1,35 @@
+#include "stat_basic.th"
+
+_Safe int stat_check_other(const Stat * _Borrow item,
+                           const struct C2TCStatExpected * _Borrow expected) {
+    if (item->st_dev != expected->st_dev)
+        return 1;
+    if (item->st_ino != expected->st_ino)
+        return 2;
+    if (item->st_nlink != expected->st_nlink)
+        return 3;
+    if (item->st_mode != expected->st_mode)
+        return 4;
+    if (item->st_uid != expected->st_uid)
+        return 5;
+    if (item->st_gid != expected->st_gid)
+        return 6;
+    if (item->st_rdev != expected->st_rdev)
+        return 7;
+    if (item->st_size != expected->st_size)
+        return 8;
+    if (item->st_blksize != expected->st_blksize)
+        return 9;
+    if (item->st_blocks != expected->st_blocks)
+        return 10;
+    if (item->st_atime !=
+        expected->st_atime_seconds)
+        return 11;
+    if (item->st_mtime !=
+        expected->st_mtime_seconds)
+        return 12;
+    if (item->st_ctime !=
+        expected->st_ctime_seconds)
+        return 13;
+    return 0;
+}

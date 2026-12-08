@@ -1,0 +1,70 @@
+#include "alloc.th"
+#include "compat.th"
+#include <errno.h>
+
+// 将分配失败同时提交到受检槽和原生 errno。
+_Safe static void c2tc_allocation_error(int error) {
+    c2tc_rule_set_errno(error);
+    _Unsafe errno = error;
+}
+
+// 分配的字节清零后交给 HeapOwner。
+_Safe Ptr<unsigned char> c2tc_alloc_zeroed_bytes(size_t size) {
+    _Unsafe {
+        unsigned char *data = (unsigned char *)calloc(size, 1);
+        if (data == nullptr) {
+            _Safe {
+                if (size != 0) c2tc_allocation_error(ENOMEM);
+                return Ptr<unsigned char>::null();
+            }
+        }
+        Vec<unsigned char> bytes = c2tc_vec_adopt<unsigned char>(data, size, size);
+        _Safe return c2tc_alloc_c_array<unsigned char>(FixedArray<unsigned char>::from_vec(bytes));
+    }
+}
+
+// 擦除只适配返回类型，不重复构造存储。
+_Safe AnyPtr refcount_malloc(size_t size) {
+    Ptr<unsigned char> ptr = c2tc_alloc_zeroed_bytes(size);
+    AnyPtr result = ptr.to_any();
+    return result;
+}
+
+// 空指针释放是空操作。
+_Safe void refcount_free(AnyPtr ptr) {
+    ptr.delete();
+}
+
+// 先复制仍在范围内的字节，再释放旧分配。
+_Safe AnyPtr refcount_realloc(AnyPtr ptr, size_t size) {
+    if (ptr.is_null()) return refcount_malloc(size);
+    if (size == 0) {
+        refcount_free(ptr);
+        return c2tc_any_null();
+    }
+    Ptr<unsigned char> old_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const ptr);
+    size_t copy_len = old_bytes.length();
+    AnyPtr next = refcount_malloc(size);
+    if (next.is_null()) return next;
+    if (copy_len > size) copy_len = size;
+    next.memcpy(&_Const ptr, copy_len);
+    old_bytes.delete();
+    return next;
+}
+
+// 先检查乘法，溢出不能回绕成较小的成功分配。
+_Safe AnyPtr refcount_calloc(size_t count, size_t size) {
+    if (size != 0 && count > SIZE_MAX / size) {
+        c2tc_allocation_error(ENOMEM);
+        return c2tc_any_null();
+    }
+    return refcount_malloc(count * size);
+}
+
+// 提取首 NUL 前的原生 char，实际 Rc 交给 C 拥有者。
+_Safe Ptr<char> refcount_strdup(Ptr<char> source) {
+    Vec<char> bytes = source.to_c_bytes();
+    bytes.push(0);
+    Ptr<char> result = c2tc_alloc_c_array<char>(FixedArray<char>::from_vec(bytes));
+    return result;
+}

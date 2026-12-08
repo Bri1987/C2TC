@@ -1,0 +1,77 @@
+#include "cstr.th"
+#include "cstring/cstring.th"
+#include "entry.th"
+#include "rc.th"
+#include "void.th"
+/* S03 from c-kernel-cache-lab/src/kcache.c (lines 34-41, 64-77).
+ * kc_bounded_strlen + kc_copy_path_fast: path copy off-by-one at n == KCLAB_PATH_MAX.
+ * KCLAB_PATH_MAX comes from include/kcache.h; the header itself is not included here
+ * because its pthread types and type/function name clashes are unresolved for cpp2trustc.
+ * The C program has undefined behavior and must not be run without a checker. */
+#include <errno.h>
+#include <stddef.h>
+#include <string.h>
+
+_Safe static size_t kc_bounded_strlen_0(Ptr<char> s, size_t max_len) {
+  size_t n = 0;
+  while (n < max_len && (s).read_at(c2tc_checked_offset<unsigned long, false>(n)) != '\0') {
+    n++;
+  }
+  unsigned long __c2tc_return_0 = n;
+  return __c2tc_return_0;
+}
+
+_Safe static int kc_copy_path_fast_1(Ptr<char> dst, Ptr<char> src) {
+  if ((src).is_null()) {
+    int __c2tc_return_1 = -22;
+    return __c2tc_return_1;
+  }
+
+  /* Intentional latent spatial bug for analyzers: n == KCLAB_PATH_MAX copies one byte too many.
+   */
+  size_t n = kc_bounded_strlen_0((src).clone(), 128);
+  if (n <= 128) {
+    c2tc_discard<AnyPtr>(refcount_memcpy((dst).to_any(), (src).to_any(), n + 1));
+    int __c2tc_return_2 = 0;
+    return __c2tc_return_2;
+  }
+  int __c2tc_return_3 = -63;
+  return __c2tc_return_3;
+}
+
+static _Safe int __c2tc_main(int, Ptr<Ptr<char>>);
+_Unsafe int main(int argc, char **argv) {
+  C2TCArgv __c2tc_args = C2TCArgv::from_native(argv);
+  int __c2tc_status = __c2tc_main(argc, __c2tc_args.as_ptr());
+  return __c2tc_status;
+}
+static _Safe int __c2tc_main(int argc, Ptr<Ptr<char>> argv) {
+  Value<FixedArray<char>> dst = c2tc_value_new<FixedArray<char>>(
+      c2tc_fixed_array<char, 128>(&_Const(char[128]){((char)0)}));
+  (void)(void)0;
+
+  if (argc > 1) {
+    /* boundary: src holds KCLAB_PATH_MAX non-NUL bytes, so n == KCLAB_PATH_MAX
+       and memcpy copies KCLAB_PATH_MAX + 1 bytes into dst[KCLAB_PATH_MAX]. */
+    Value<FixedArray<char>> src = c2tc_value_new<FixedArray<char>>(
+        c2tc_fixed_array<char, 129>(&_Const(char[129]){((char)0)}));
+    c2tc_discard<AnyPtr>(refcount_memset(
+        c2tc_ptr_to_any_default_owned<Ptr<char>>(Ptr<char>::from_stack_array(&_Const(src))), 'p', 128));
+    {
+      char __c2tc_rhs = ((char)('\0'));
+      size_t __c2tc_index = (size_t)(128);
+      RefMut<FixedArray<char>> __c2tc_guard = (src).deref()->borrow_mut();
+      {
+        char *_Borrow __c2tc_slot = __c2tc_guard.deref()->get_mut(__c2tc_index);
+        *__c2tc_slot = __c2tc_rhs;
+      }
+      c2tc_discard<RefMut<FixedArray<char>>>(__c2tc_guard);
+    }
+    int __c2tc_return_4 = kc_copy_path_fast_1(Ptr<char>::from_stack_array(&_Const(dst)),
+                                              Ptr<char>::from_stack_array(&_Const(src)));
+    return __c2tc_return_4;
+  }
+  int __c2tc_return_5 = kc_copy_path_fast_1(Ptr<char>::from_stack_array(&_Const(dst)),
+                                            c2tc_from_literal(&_Const "shadow"));
+  return __c2tc_return_5;
+}

@@ -1,0 +1,73 @@
+#include "slice_record.th"
+
+_Safe signed char unchanged(signed char value) { return value; }
+_Safe _Bool same_range(struct C2TCPointerRange a, struct C2TCPointerRange b) {
+    return c2tc_position_equal(a.begin, b.begin) && a.length == b.length;
+}
+_Safe FixedArray<Ptr<int>> pointer_row(void) {
+    Vec<Ptr<int>> values = Vec<Ptr<int>>::new();
+    values.push(Ptr<int>::null()); values.push(Ptr<int>::null());
+    return FixedArray<Ptr<int>>::from_vec(values);
+}
+
+_Safe int main(int argc, char **argv) {
+    Value<SliceRecord> owner = c2tc_value_new<SliceRecord>(make_record());
+    Ptr<SliceRecord> parent = c2tc_ptr_with_source_size<SliceRecord>(Ptr<SliceRecord>::from_stack_single(&_Const owner), 32);
+    struct C2TCPointerRange whole = parent.source_range();
+    if (whole.length != 32 || !c2tc_position_equal(whole.begin, parent.position())) return 1;
+    Ptr<signed char> field = c2tc_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 4);
+    Ptr<signed char> array = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 1);
+    Ptr<signed char> item = array.offset_by(2);
+    if (!same_range(field.source_range(), whole) || !same_range(item.source_range(), whole)) return 2;
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const item);
+    if (!same_range(bytes.source_range(), whole) || bytes.length() != 3) return 3;
+    Ptr<signed char> view = c2tc_value_view_cast<signed char, signed char>(&_Const item, unchanged, unchanged);
+    AnyPtr erased = view.to_any();
+    if (!same_range(erased.source_range(), whole)) return 4;
+    Ptr<unsigned char> layered = c2tc_ptr_from_any_default<unsigned char>(&_Const erased);
+    if (!same_range(layered.source_range(), whole)) return 5;
+    Ptr<Vec<signed char>> vector_field = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const parent, record(), 8);
+    Ptr<signed char> vector = c2tc_vec_decay<signed char>(&_Const vector_field);
+    struct C2TCPointerRange separate = vector.source_range();
+    Ptr<unsigned char> vector_bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const vector);
+    if (separate.length != 2 || separate.begin.region == whole.begin.region ||
+        !same_range(vector_bytes.source_range(), separate)) return 10;
+
+    Vec<SliceRecord> records = Vec<SliceRecord>::new();
+    records.push(make_record()); records.push(make_record());
+    Value<FixedArray<SliceRecord>> rows = c2tc_value_new<FixedArray<SliceRecord>>(FixedArray<SliceRecord>::from_vec(records));
+    Ptr<SliceRecord> row = c2tc_ptr_with_source_size<SliceRecord>(Ptr<SliceRecord>::from_stack_array(&_Const rows), 32);
+    Ptr<SliceRecord> second = row.offset_by(1);
+    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const second, record(), 1);
+    struct C2TCPointerRange pair = row.source_range();
+    if (pair.length != 64 || !same_range(nested.source_range(), pair)) return 6;
+    Vec<FixedArray<Ptr<int>>> matrix_values = Vec<FixedArray<Ptr<int>>>::new();
+    matrix_values.push(pointer_row()); matrix_values.push(pointer_row());
+    Value<FixedArray<FixedArray<Ptr<int>>>> matrix =
+        c2tc_value_new<FixedArray<FixedArray<Ptr<int>>>>(FixedArray<FixedArray<Ptr<int>>>::from_vec(matrix_values));
+    Ptr<FixedArray<Ptr<int>>> matrix_begin = c2tc_ptr_with_source_size<FixedArray<Ptr<int>>>(
+        Ptr<FixedArray<Ptr<int>>>::from_stack_array(&_Const matrix), 2 * sizeof(void *));
+    Ptr<FixedArray<Ptr<int>>> matrix_row = matrix_begin.offset_by(1);
+    Ptr<Ptr<int>> matrix_item = c2tc_ptr_with_source_size<Ptr<int>>(
+        c2tc_array_decay<Ptr<int>>(&_Const matrix_row), sizeof(void *));
+    if (matrix_item.source_range().length != 4 * sizeof(void *) ||
+        !same_range(matrix_item.source_range(), matrix_begin.source_range())) return 11;
+
+    Ptr<unsigned char> heap = c2tc_ptr_from_any_default_owned<unsigned char>(refcount_malloc(24));
+    Ptr<unsigned char> end = heap.offset_by(24);
+    if (!same_range(heap.source_range(), end.source_range()) || heap.source_range().length != 24) return 7;
+    Ptr<int> words = c2tc_reinterpret_cast<unsigned char, int>(&_Const heap);
+    if (!same_range(heap.source_range(), words.source_range())) return 8;
+    heap.delete();
+    Ptr<int> empty = Ptr<int>::null();
+    AnyPtr none = empty.to_any();
+    if (none.source_range().length != 0 || none.source_range().begin.root != 0) return 9;
+
+    if (argc == 2) { struct C2TCPointerRange invalid = words.source_range(); }
+    if (argc == 3) { unsigned char invalid = bytes.read_at(1); }
+    if (argc == 4) {
+        row.set_source_size(SIZE_MAX);
+        struct C2TCPointerRange invalid = row.source_range();
+    }
+    return argc > 1 ? 90 : 0;
+}

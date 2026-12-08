@@ -1,0 +1,128 @@
+#include "value_owner.th"
+#include <stdlib.h>
+
+// 契约实验类型，不是正式库 API：Rc 保活，原生 guard 管借用，投影只改变位置。
+// 对应 rc.rs 的局部根借用及 field.rs 的 RefMut::map；不依赖本项目 Strong guard。
+struct Inner { int x; int y; };
+struct Record { struct Inner inner; int tag; };
+typedef Project<S, T> = _Safe T *_Borrow (*)(S *_Borrow);
+typedef ReadProject<S, T> = _Safe const T *_Borrow (*)(const S *_Borrow);
+
+_Owned struct BorrowMut<R, G, T> {
+_Public:
+    const R *_Borrow root;
+    G native;
+    T *target;
+    ~BorrowMut(BorrowMut<R, G, T> this) {}
+};
+_Owned struct BorrowRef<R, G, T> {
+_Public:
+    const R *_Borrow root;
+    G native;
+    const T *target;
+    ~BorrowRef(BorrowRef<R, G, T> this) {}
+};
+
+_Safe T *_Borrow BorrowMut<R, G, T>::deref(This *_Borrow this) {
+    _Unsafe return (T *_Borrow)this->target;
+}
+_Safe const T *_Borrow BorrowRef<R, G, T>::deref(const This *_Borrow this) {
+    _Unsafe return (const T *_Borrow)this->target;
+}
+
+_Safe BorrowMut<Value<S>, RefMut<S>, T> borrow_project<S, T>(
+    const Value<S> *_Borrow root, Project<S, T> project) {
+    RefMut<S> native = root->deref()->borrow_mut();
+    T *target = nullptr;
+    _Unsafe target = (T *)(void *)project(native.deref());
+    BorrowMut<Value<S>, RefMut<S>, T> access = {
+        .root = root, .native = native, .target = target
+    };
+    return access;
+}
+_Safe BorrowRef<Value<S>, RefImmut<S>, T> read_project<S, T>(
+    const Value<S> *_Borrow root, ReadProject<S, T> project) {
+    RefImmut<S> native = root->deref()->borrow_immut();
+    const T *target = nullptr;
+    _Unsafe target = (const T *)(const void *)project(native.deref());
+    BorrowRef<Value<S>, RefImmut<S>, T> access = {
+        .root = root, .native = native, .target = target
+    };
+    return access;
+}
+
+// 连续投影转移同一原生 guard；不增加根 Rc，不重复建立借用。
+_Safe BorrowMut<R, BorrowMut<R, G, S>, T> project_further<R, G, S, T>(
+    BorrowMut<R, G, S> access, Project<S, T> project) {
+    T *target = nullptr;
+    _Unsafe target = (T *)(void *)project(access.deref());
+    BorrowMut<R, BorrowMut<R, G, S>, T> result = {
+        .root = access.root, .native = access, .target = target
+    };
+    return result;
+}
+_Safe struct Inner *_Borrow inner(struct Record *_Borrow value) {
+    return &_Mut value->inner;
+}
+_Safe int *_Borrow x(struct Inner *_Borrow value) { return &_Mut value->x; }
+_Safe const int *_Borrow read_x(const struct Record *_Borrow value) {
+    return &_Const value->inner.x;
+}
+_Safe Value<struct Record> make_root(void) {
+    struct Record value = { .inner = { .x = 1, .y = 2 }, .tag = 3 };
+    return Value<struct Record>::new(RefCell<struct Record>::new(value));
+}
+_Safe void check(_Bool condition) { if (!condition) _Unsafe abort(); }
+
+#if defined(C2TC_ESCAPE)
+_Safe BorrowMut<Value<struct Record>, RefMut<struct Record>, struct Inner> escape(void) {
+    Value<struct Record> root = make_root();
+    return borrow_project<struct Record, struct Inner>(&_Const root, inner);
+}
+#elif defined(C2TC_ESCAPE_READ)
+_Safe BorrowRef<Value<struct Record>, RefImmut<struct Record>, int> escape_read(void) {
+    Value<struct Record> root = make_root();
+    return read_project<struct Record, int>(&_Const root, read_x);
+}
+#elif defined(C2TC_MOVE_ROOT)
+_Safe void move_root(void) {
+    Value<struct Record> root = make_root();
+    BorrowMut<Value<struct Record>, RefMut<struct Record>, struct Inner> access =
+        borrow_project<struct Record, struct Inner>(&_Const root, inner);
+    Value<struct Record> moved = root;
+    access.deref()->x = 7;
+}
+#elif defined(C2TC_ESCAPE_PROJECTED)
+_Safe BorrowMut<Value<struct Record>, BorrowMut<Value<struct Record>, RefMut<struct Record>, struct Inner>, int> escape_projected(void) {
+    Value<struct Record> root = make_root();
+    BorrowMut<Value<struct Record>, RefMut<struct Record>, struct Inner> access =
+        borrow_project<struct Record, struct Inner>(&_Const root, inner);
+    return project_further<Value<struct Record>, RefMut<struct Record>, struct Inner, int>(access, x);
+}
+#else
+_Safe int main(int argc, char **argv) {
+    Value<struct Record> root = make_root();
+    {
+        BorrowMut<Value<struct Record>, RefMut<struct Record>, struct Inner> access =
+            borrow_project<struct Record, struct Inner>(&_Const root, inner);
+        BorrowMut<Value<struct Record>, BorrowMut<Value<struct Record>, RefMut<struct Record>, struct Inner>, int> field =
+            project_further<Value<struct Record>, RefMut<struct Record>, struct Inner, int>(access, x);
+        check(root.strong_ref_count() == 1);
+        check(root.deref()->borrow_count.get() == -1);
+        *field.deref() = 7;
+        if (argc == 2) { RefMut<struct Record> conflict = root.deref()->borrow_mut(); }
+        if (argc == 3) { RefImmut<struct Record> conflict = root.deref()->borrow_immut(); }
+    }
+    check(root.strong_ref_count() == 1);
+    check(root.deref()->borrow_count.get() == 0);
+    {
+        BorrowRef<Value<struct Record>, RefImmut<struct Record>, int> access =
+            read_project<struct Record, int>(&_Const root, read_x);
+        check(*access.deref() == 7);
+        check(root.strong_ref_count() == 1);
+        check(root.deref()->borrow_count.get() == 1);
+    }
+    check(root.deref()->borrow_count.get() == 0);
+    return 0;
+}
+#endif

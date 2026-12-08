@@ -1,0 +1,38 @@
+#ifndef C2TC_RULE_BINDINGS_H
+#define C2TC_RULE_BINDINGS_H
+
+// 提取器按同一模块 src.c 中的名称关联规则，使用这里的目标签名。
+#define C2TC_RULE(Name, ...) typedef __typeof__(__VA_ARGS__) __c2tc_rule_##Name;
+// 可选入口只读取现有 Ptr 句柄；提取阶段校验原型，分析阶段决定能否借用。
+#define C2TC_BORROWED_RULE(Name, Target, Borrowed) \
+    C2TC_RULE(Name, Target) \
+    typedef __typeof__(Borrowed) __c2tc_rule_borrowed_##Name;
+// 用类型和容量的示例实例提取原生数组的读写借用及普通值实参。
+#define C2TC_ARRAY_BORROW(Name, Target, ...) \
+    typedef __typeof__(Target<__VA_ARGS__>) __c2tc_rule_array_borrow_##Name;
+// 原生 extern 只提取签名，调用时保留 C 符号与 ABI。
+#define C2TC_EXTERN_RULE(Name, ...) typedef __typeof__(__VA_ARGS__) __c2tc_rule_extern_##Name;
+
+// 类型和默认值由真实声明/初始化表达式校验；这些函数只供提取，不链接。
+#define C2TC_RULE_UNPAREN(...) __VA_ARGS__
+#define C2TC_TYPE_RULE(Name, Type, ...) \
+    _Unsafe C2TC_RULE_UNPAREN Type __c2tc_init_##Name(void) { return __VA_ARGS__; } \
+    typedef __typeof__(__c2tc_init_##Name) __c2tc_rule_type_##Name;
+#define C2TC_OPAQUE_TYPE_RULE(Name, ...) typedef __VA_ARGS__ __c2tc_rule_type_##Name;
+#define C2TC_VALUE_RULE(Name, ...) typedef __typeof__(__VA_ARGS__) __c2tc_rule_value_##Name;
+// C 枚举常量与 API 返回别名不同时，用真实返回类型校验转换，正文仍保留常量。
+#define C2TC_TYPED_VALUE_RULE(Name, Type, ...) \
+    _Unsafe C2TC_RULE_UNPAREN Type __c2tc_value_init_##Name(void) { return __VA_ARGS__; } \
+    typedef __typeof__(__c2tc_value_init_##Name) __c2tc_rule_typedvalue_##Name;
+
+// 变参包和泛型实例仍由现有目标函数承载，只标明源调用的对应形式。
+#define C2TC_VARIADIC_RULE(Name, ...) typedef __typeof__(__VA_ARGS__) __c2tc_rule_variadic_##Name;
+#define C2TC_TEMPLATE_RULE(Name, Target, Types) \
+    typedef __typeof__(Target<C2TC_RULE_UNPAREN Types>) __c2tc_rule_template_##Name;
+
+// 必须改写表达式的少数规则：按真实 C/TrustC 函数校验，再内联其正文。
+#define C2TC_EXPR_RULE(Name, Result, Params, ...) \
+    _Unsafe C2TC_RULE_UNPAREN Result __c2tc_rule_exprfn_##Name Params { __VA_ARGS__; } \
+    typedef __typeof__(__c2tc_rule_exprfn_##Name) __c2tc_rule_expr_##Name;
+
+#endif

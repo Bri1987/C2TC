@@ -1,0 +1,179 @@
+#include "libc2tc.th"
+#include "libc2tc_macros.th"
+#include "expr.th"
+
+static int pointer_calls = 0, index_calls = 0;
+typedef struct AccessRecord { int value; } AccessRecord;
+_Unsafe const void *AccessRecord::locate(const This *this, size_t offset, C2TCFieldType type) {
+    if (offset == 0 && type == c2tc_field_type_token<AccessRecord>) return this;
+    return c2tc_locate_leaf<int>(&this->value, offset, type);
+}
+_Unsafe void *AccessRecord::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    if (offset == 0 && type == c2tc_field_type_token<AccessRecord>) return this;
+    return c2tc_locate_leaf_mut<int>(&this->value, offset, type);
+}
+_Unsafe size_t AccessRecord::len_at(const This *this, size_t offset) { return SIZE_MAX; }
+_Safe const Ptr<int> *_Borrow counted_pointer(const Ptr<int> *_Borrow ptr) {
+    _Unsafe ++pointer_calls;
+    return ptr;
+}
+_Safe ptrdiff_t counted_index(void) { _Unsafe ++index_calls; return 1; }
+_Safe FixedArray<int> numbers(void) {
+    Vec<int> values = Vec<int>::new(); values.push(10); values.push(20);
+    return FixedArray<int>::from_vec(values);
+}
+_Safe Ptr<int> expired_pointer(void) {
+    Value<int> owner = Value<int>::new(RefCell<int>::new(0));
+    Ptr<int> ptr = Ptr<int>::from_stack_single(&_Const owner); return ptr;
+}
+
+// 对应带源布局的短期重解释；只更新数值字节，保留其余填充字节。
+_Safe int decode_number(Slice<unsigned char> bytes) {
+    int value = 0;
+    bytes = bytes.sub(0, sizeof(value));
+    _Unsafe memcpy(&value, bytes.as_ptr(), sizeof(value));
+    return value;
+}
+_Safe void encode_number(const int *_Borrow value, SliceMut<unsigned char> bytes) {
+    int number = *value;
+    bytes = bytes.sub_mut(0, sizeof(number));
+    _Unsafe memcpy(bytes.as_mut_ptr(), &number, sizeof(number));
+}
+_Safe int snapshot(size_t width) {
+    Vec<unsigned char> storage = c2tc_zeroed_bytes(width);
+    int initial = 19;
+    SliceMut<unsigned char> raw = c2tc_owned_bytes_view_mut(&_Mut storage);
+    _Unsafe {
+        memset(raw.as_mut_ptr(), 0xa5, width);
+        memcpy(raw.as_mut_ptr(), &initial, sizeof(initial));
+    }
+    Value<FixedArray<unsigned char>> owner = Value<FixedArray<unsigned char>>::new(
+        RefCell<FixedArray<unsigned char>>::new(FixedArray<unsigned char>::from_vec(storage)));
+    Ptr<unsigned char> bytes = Ptr<unsigned char>::from_stack_array(&_Const owner);
+    C2TCByteRepr<int> repr = {.byte_size = width, .to_bytes = encode_number,
+        .from_bytes = decode_number, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS};
+    Ptr<int> view = c2tc_reinterpret_cast_with_target<unsigned char, int>(&_Const bytes, &_Const repr);
+    int result = 0;
+    C2TC_WITH_MUT((int), &_Const view, value, { *value += 2; result = *value; });
+    if (result != 21 || view.read() != 21) return 1;
+    if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 2;
+    RefImmut<FixedArray<unsigned char>> check = owner.deref()->borrow_immut();
+    for (size_t i = sizeof(int); i < width; ++i) if (*check.deref()->get(i) != 0xa5) return 3;
+    return 0;
+}
+
+// 返回发生在块访问结束之后，不跳过借用清理与重解释写回。
+_Safe int add_and_return(const Ptr<int> *_Borrow ptr) {
+    int result = 0;
+    C2TC_WITH_MUT((int), ptr, value, { *value += 3; result = *value; });
+    return result;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc > 1) {
+        char mode; _Unsafe mode = argv[1][0];
+        if (mode == 'n') { Ptr<int> p = Ptr<int>::null(); C2TC_WITH_MUT((int), &_Const p, value, *value += 1); }
+        if (mode == 'd') { Ptr<int> p = expired_pointer(); C2TC_WITH_MUT((int), &_Const p, value, *value += 1); }
+        if (mode == 'D') {
+            Ptr<int> p = expired_pointer();
+            int result = 0;
+            C2TC_WITH_READ_AT((int), &_Const p, 0, value, result = *value);
+            return result;
+        }
+        if (mode == 'f') { Ptr<int> p = Ptr<int>::alloc(0); C2TC_WITH_MUT((int), &_Const p, value, { p.delete(); *value += 1; }); }
+        if (mode == 's') {
+            Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc_array(FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(8)));
+            C2TCByteRepr<int> repr = {.byte_size = 8, .to_bytes = encode_number,
+                .from_bytes = decode_number, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS};
+            Ptr<int> view = c2tc_reinterpret_cast_with_target<unsigned char, int>(&_Const bytes, &_Const repr);
+            C2TC_WITH_MUT((int), &_Const view, value, { bytes.delete(); *value += 1; });
+        }
+        if (mode == 'o') {
+            Value<FixedArray<int>> array = Value<FixedArray<int>>::new(RefCell<FixedArray<int>>::new(numbers()));
+            Ptr<int> p = Ptr<int>::from_stack_array(&_Const array);
+            C2TC_WITH_MUT_AT((int), &_Const p, 2, value, *value += 1);
+        }
+        Value<int> owner = Value<int>::new(RefCell<int>::new(0));
+        Ptr<int> p = Ptr<int>::from_stack_single(&_Const owner);
+        if (mode == 'r') {
+            RefImmut<int> guard = owner.deref()->borrow_immut();
+            C2TC_WITH_MUT((int), &_Const p, value, *value += 1);
+        }
+        if (mode == 'w') {
+            RefMut<int> guard = owner.deref()->borrow_mut();
+            int result = 0;
+            C2TC_WITH_READ_AT((int), &_Const p, 0, value, result = *value);
+            return result;
+        }
+        if (mode == 'i') { C2TC_WITH_MUT_AT((int), &_Const p, 1, value, *value += 1); }
+        return 99;
+    }
+    Value<int> owner = Value<int>::new(RefCell<int>::new(10));
+    int borrowed = ({
+        int saved = 0;
+        C2TC_EXPR_SCOPE {
+            RefMut<int> guard = owner.deref()->borrow_mut();
+            saved = *guard.deref();
+        }
+        saved + c2tc_value_read<int>(&_Const owner);
+    });
+    if (borrowed != 20) return 12;
+    Ptr<int> ptr = Ptr<int>::from_stack_single(&_Const owner);
+    if (add_and_return(&_Const ptr) != 13) return 1;
+    C2TC_WITH_MUT((int), &_Const ptr, value, {
+        for (int i = 0; i < 4; ++i) { if (i == 2) break; *value += 1; }
+    });
+    if (ptr.read() != 15) return 2;
+    if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 3;
+    Value<FixedArray<int>> array = Value<FixedArray<int>>::new(RefCell<FixedArray<int>>::new(numbers()));
+    Ptr<int> elems = Ptr<int>::from_stack_array(&_Const array);
+    C2TC_WITH_MUT_AT((int), counted_pointer(&_Const elems), counted_index(), value, *value += 2);
+    if (elems.read_at(1) != 22) return 4;
+    _Unsafe if (pointer_calls != 1 || index_calls != 1 || array.strong_ref_count() != 1 || array.deref()->borrow_count.get() != 0) return 5;
+    int read_before_write = ({
+        int result = 0;
+        C2TC_WITH_READ_AT((int), counted_pointer(&_Const elems), counted_index(), value, result = *value);
+        C2TC_WITH_MUT_AT((int), &_Const elems, 1, value, *value += 1);
+        result;
+    });
+    if (read_before_write != 22 || elems.read_at(1) != 23) return 13;
+    _Unsafe if (pointer_calls != 2 || index_calls != 2 ||
+        array.strong_ref_count() != 1 || array.deref()->borrow_count.get() != 0) return 14;
+    Ptr<int> heap = Ptr<int>::alloc_array(numbers());
+    C2TC_WITH_MUT_AT((int), &_Const heap, 1, value, *value *= 2);
+    int read_and_free = ({
+        int result = 0;
+        C2TC_WITH_READ_AT((int), &_Const heap, 1, value, result = *value);
+        heap.delete();
+        result;
+    });
+    if (read_and_free != 40) return 6;
+    Vec<int> values = Vec<int>::new(); values.push(30);
+    Value<Vec<int>> vector = Value<Vec<int>>::new(RefCell<Vec<int>>::new(values));
+    Ptr<Vec<int>> container = Ptr<Vec<int>>::from_stack_single(&_Const vector);
+    Ptr<int> vector_elems = c2tc_vec_decay<int>(&_Const container);
+    C2TC_WITH_MUT((int), &_Const vector_elems, value, *value += 2);
+    if (vector_elems.read() != 32) return 7;
+    Value<AccessRecord> record = Value<AccessRecord>::new(RefCell<AccessRecord>::new((AccessRecord){.value = 40}));
+    Ptr<AccessRecord> record_ptr = Ptr<AccessRecord>::from_stack_single(&_Const record);
+    struct C2TCRecordLayout layout = c2tc_record<AccessRecord>(sizeof(int));
+    Ptr<int> field = c2tc_field_ptr<AccessRecord, int>(&_Const record_ptr, layout, 0);
+    C2TC_WITH_MUT((int), &_Const field, value, *value += 2);
+    if (field.read() != 42) return 9;
+    Vec<FixedArray<int>> rows = Vec<FixedArray<int>>::new(); rows.push(numbers());
+    Value<Vec<FixedArray<int>>> rows_owner = Value<Vec<FixedArray<int>>>::new(RefCell<Vec<FixedArray<int>>>::new(rows));
+    Ptr<Vec<FixedArray<int>>> rows_ptr = Ptr<Vec<FixedArray<int>>>::from_stack_single(&_Const rows_owner);
+    Ptr<FixedArray<int>> row = c2tc_vec_decay<FixedArray<int>>(&_Const rows_ptr);
+    Ptr<int> nested = c2tc_array_decay<int>(&_Const row);
+    C2TC_WITH_MUT_AT((int), &_Const nested, 1, value, *value += 3);
+    if (nested.read_at(1) != 23) return 10;
+    if (record.strong_ref_count() != 1 || record.deref()->borrow_count.get() != 0 ||
+        rows_owner.strong_ref_count() != 1 || rows_owner.deref()->borrow_count.get() != 0) return 11;
+    Value<Ptr<int>> slot = Value<Ptr<int>>::new(RefCell<Ptr<int>>::new(ptr.clone()));
+    Ptr<Ptr<int>> indirect = Ptr<Ptr<int>>::from_stack_single(&_Const slot);
+    Option<Ptr<int>> result = Option<Ptr<int>>::None();
+    C2TC_WITH_MUT((Ptr<int>), &_Const indirect, value,
+        c2tc_option_insert<Ptr<int>>(&_Mut result, value->clone()));
+    Ptr<int> returned = option_unwrap<Ptr<int>>(result);
+    if (returned.read() != 15) return 8;
+    return snapshot(8) || snapshot(80);
+}

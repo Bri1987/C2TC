@@ -1,0 +1,6 @@
+#ifndef C2TC_RULE_XATTR_H
+#define C2TC_RULE_XATTR_H
+#include "void.th"
+#include <sys/xattr.h>
+_Safe int refcount_fsetxattr(int a0, Ptr<char> a1, AnyPtr a2, size_t a3, int a4);
+#endif

@@ -1,0 +1,1172 @@
+// 单独包含本模块时先建立 Rc/Weak 基础；rc 在基础完成后递归导入本模块。
+#ifndef C2TC_RC_BASE_READY
+#include "rc.th"
+#endif
+#ifndef C2TC_REINTERPRET_H
+#define C2TC_REINTERPRET_H
+
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <tc_conditional.th>
+
+// 调用域持有零初始化缓冲所用的栈数组或 Vec。
+_Safe Vec<unsigned char> c2tc_zeroed_bytes(size_t length);
+static inline _Safe SliceMut<unsigned char> c2tc_byte_scratch_view(
+    unsigned char (*_Borrow local)[64], Vec<unsigned char> *_Borrow heap, size_t length) {
+    if (length <= sizeof(*local)) {
+        return (SliceMut<unsigned char>){ .ptr = &_Mut (*local)[0], .len = length };
+    }
+    Vec<unsigned char> storage = c2tc_zeroed_bytes(length);
+    safe_swap<Vec<unsigned char>>(heap, &_Mut storage);
+    return c2tc_owned_bytes_view_mut(heap);
+}
+
+static inline _Safe void c2tc_zero_byte_slice(SliceMut<unsigned char> bytes) {
+    _Unsafe memset(bytes.as_mut_ptr(), 0, bytes.length());
+}
+
+// 字节编解码借用输入输出切片，解码结果保留具体类型。
+// byte_size 使用源 C 布局，不一定等于目标 sizeof(T)。
+_Safe void c2tc_byte_repr_type_token<T>(void) {}
+typedef C2TCByteEncode<T> = _Safe void (*)(const T *_Borrow, SliceMut<unsigned char>);
+typedef C2TCByteDecode<T> = _Safe T (*)(Slice<unsigned char>);
+typedef C2TCByteValueSize<T> = _Safe size_t (*)(const T *_Borrow);
+typedef C2TCByteAssign<T> = _Safe void (*)(T *_Borrow, Slice<unsigned char>);
+typedef C2TCObjectEncode<T> = _Safe void (*)(const T *_Borrow, C2TCObjectSliceMut);
+typedef C2TCObjectDecode<T> = _Safe T (*)(C2TCObjectSlice);
+typedef C2TCObjectDecodeInto<T> = _Safe void (*)(C2TCObjectSlice, T *_Borrow);
+struct C2TCByteRepr<T> {
+    size_t byte_size;
+    C2TCByteEncode<T> to_bytes;
+    C2TCByteDecode<T> from_bytes;
+    // TrustC 扩展：FixedArray 擦除维度后，仍区分源数组形状。
+    _Safe void (*layout_token)(void);
+    // byte_size 仍描述源布局；变长值的复制另按当前值的大小和既有形状处理。
+    _Bool variable_size;
+    // 区分合法的零字节记录与没有统一 byte_size 的 Box；不以零猜测布局。
+    _Bool has_fixed_size;
+    // 编码旧值不会产生独立副作用或失败时，单字节替换可合并读写借用。
+    _Bool can_overwrite_byte;
+    C2TCByteValueSize<T> value_byte_size;
+    C2TCByteAssign<T> assign_bytes;
+    // 原生函数指针按位置恢复，保留参数中的所有权限定。
+    C2TCObjectDecodeInto<T> from_object_into;
+    C2TCObjectEncode<T> to_object;
+    C2TCObjectDecode<T> from_object;
+};
+
+// 对应 ByteRepr 默认值：固定大小，value_byte_size/assign_bytes 委托通用入口。
+// TrustC 的 Safe 聚合必须完整初始化，集中这些缺省字段避免每个提供者重复书写。
+#define C2TC_BASE_BYTE_REPR_METHODS \
+    .variable_size = false, .value_byte_size = nullptr, .assign_bytes = nullptr, .from_object_into = nullptr
+#define C2TC_DEFAULT_BYTE_REPR_METHODS \
+    C2TC_BASE_BYTE_REPR_METHODS, .to_object = nullptr, .from_object = nullptr
+#define C2TC_FIXED_BYTE_REPR_FIELDS \
+    .has_fixed_size = true, .can_overwrite_byte = false, C2TC_DEFAULT_BYTE_REPR_METHODS
+
+// 对象视图沿字段和数组保留字节来源，普通 Slice 只传递字节。
+_Safe Slice<unsigned char> c2tc_plain_bytes<Bytes>(Bytes bytes) {
+    if constexpr (is_same<Bytes, C2TCObjectSlice>()) return bytes.data;
+    else return bytes;
+}
+_Safe SliceMut<unsigned char> c2tc_plain_bytes_mut<Bytes>(Bytes bytes, size_t width) {
+    if constexpr (is_same<Bytes, C2TCObjectSliceMut>()) {
+        size_t length = bytes.length();
+        bytes.sub_mut(0, width < length ? width : length).clear();
+        return bytes.data;
+    } else return bytes;
+}
+// 两个对象视图一起传递来源；普通 Slice 的输入写入会清除被覆盖来源。
+_Safe void c2tc_copy_byte_view<Out, In>(Out out, In input) {
+    size_t length = input.length();
+    if constexpr (is_same<Out, C2TCObjectSliceMut>() && is_same<In, C2TCObjectSlice>())
+        out.copy_from(input);
+    else {
+        Slice<unsigned char> source = c2tc_plain_bytes(input);
+        SliceMut<unsigned char> target = c2tc_plain_bytes_mut(out, length).sub_mut(0, length);
+        _Unsafe if (length != 0) memcpy(target.as_mut_ptr(), source.as_ptr(), length);
+    }
+}
+
+_Safe T c2tc_byte_repr_from<T, Bytes>(const C2TCByteRepr<T> *_Borrow repr, Bytes bytes) {
+    if constexpr (is_same<Bytes, C2TCObjectSlice>()) {
+        if (repr->from_object != nullptr) {
+            T value = repr->from_object(bytes); return value;
+        }
+    }
+    // ByteRepr 可表示零字节的空记录；是否能调用由具体回调决定。
+    if (repr->from_bytes == nullptr)
+        c2tc_fail("The byte representation has no decoder for this input.");
+    // 具体 codec 通过真实切片取得所需字节，不要求调用者的缓冲区恰好等长。
+    T value = repr->from_bytes(c2tc_plain_bytes(bytes));
+    return value;
+}
+_Safe void c2tc_byte_repr_to<T, Bytes>(const C2TCByteRepr<T> *_Borrow repr,
+    const T *_Borrow value, Bytes out) {
+    if constexpr (is_same<Bytes, C2TCObjectSliceMut>()) {
+        if (repr->to_object != nullptr) { repr->to_object(value, out); return; }
+    }
+    if (repr->to_bytes == nullptr)
+        c2tc_fail("The byte representation has no encoder for this output.");
+    repr->to_bytes(value, c2tc_plain_bytes_mut(out, repr->byte_size));
+}
+
+// 仅保存标量的原生对象字节；无拥有者、析构或运行协议。
+struct C2TCScalarBytes<T> { unsigned char data[sizeof(T)]; };
+// 原生字段的前缀读写；切片检查完整宽度后复制对象字节。
+_Safe static size_t c2tc_fixed_byte_repr_size(_Bool fixed, size_t width) {
+    if (!fixed) c2tc_fail("byte_size requires a fixed byte representation");
+    if (width == 0) c2tc_fail("The byte representation must have a nonzero size here.");
+    return width;
+}
+_Safe size_t c2tc_byte_repr_size<T>(const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    if (repr != nullptr) return c2tc_fixed_byte_repr_size(repr->has_fixed_size, repr->byte_size);
+    if constexpr (is_integral<T>() || is_floating_point<T>()) return sizeof(T);
+    else c2tc_fail("byte reinterpretation requires ByteRepr operations");
+}
+_Safe T c2tc_byte_repr_decode<T, Bytes>(const C2TCByteRepr<T> *_Borrow _Nullable repr, Bytes bytes) {
+    if (repr != nullptr) { T value = c2tc_byte_repr_from<T>(repr, bytes); return value; }
+    if constexpr (is_integral<T>() || is_floating_point<T>()) {
+        Slice<unsigned char> input = c2tc_plain_bytes(bytes).sub(0, sizeof(T));
+        T value = (T)0;
+        if constexpr (is_same<T, _Bool>()) value = *input.get(0) != 0;
+        else {
+            struct C2TCScalarBytes<T> bits = {0};
+            for (size_t i = 0; i < sizeof(T); ++i) bits.data[i] = *input.get(i);
+            value = __builtin_bit_cast(T, bits);
+        }
+        return value;
+    } else c2tc_fail("byte reinterpretation requires ByteRepr operations");
+}
+_Safe void c2tc_byte_repr_encode<T, Bytes>(const C2TCByteRepr<T> *_Borrow _Nullable repr,
+    const T *_Borrow value, Bytes bytes) {
+    if (repr != nullptr) { c2tc_byte_repr_to<T>(repr, value, bytes); return; }
+    if constexpr (is_integral<T>() || is_floating_point<T>()) {
+        SliceMut<unsigned char> output = c2tc_plain_bytes_mut(bytes, sizeof(T)).sub_mut(0, sizeof(T));
+        if constexpr (is_same<T, _Bool>()) *output.get_mut(0) = *value ? 1 : 0;
+        else {
+            struct C2TCScalarBytes<T> bits = __builtin_bit_cast(struct C2TCScalarBytes<T>, *value);
+            for (size_t i = 0; i < sizeof(T); ++i) *output.get_mut(i) = bits.data[i];
+        }
+    } else c2tc_fail("byte reinterpretation requires ByteRepr operations");
+}
+
+// 写入已有位置；提供者负责解码规则，调用者不按类型绕过其检查。
+_Safe void c2tc_byte_repr_decode_into<T, Bytes>(const C2TCByteRepr<T> *_Borrow _Nullable repr,
+    Bytes bytes, T *_Borrow target) {
+    if (repr != nullptr && repr->from_object_into != nullptr) {
+        if constexpr (is_same<Bytes, C2TCObjectSlice>()) repr->from_object_into(bytes, target);
+        else repr->from_object_into((C2TCObjectSlice){ bytes, nullptr, 0 }, target);
+        return;
+    }
+    if constexpr (is_pointer<T>()) c2tc_fail("native pointer bytes require an in-place decoder");
+    else {
+        T next = c2tc_byte_repr_decode<T>(repr, bytes);
+        safe_swap<T>(target, &_Mut next);
+    }
+}
+
+// 对应生成的 union 成员编解码；立即借用真实字节，不构造临时重解释 Ptr。
+_Safe T c2tc_union_read<U, T>(Value<U> owner) {
+    RefImmut<U> guard = owner.deref()->borrow_immut();
+    T value = c2tc_byte_repr_decode<T>(nullptr, guard.deref()->__bytes.object_bytes());
+    return value;
+}
+_Safe void c2tc_union_read_into<U, T>(Value<U> owner,
+    const C2TCByteRepr<T> *_Borrow repr, T *_Borrow target) {
+    RefImmut<U> guard = owner.deref()->borrow_immut();
+    c2tc_byte_repr_decode_into<T>(repr, guard.deref()->__bytes.object_bytes(), target);
+}
+_Safe void c2tc_union_write<U, T>(Value<U> owner, T value) {
+    RefMut<U> guard = owner.deref()->borrow_mut();
+    c2tc_byte_repr_encode<T>(nullptr, &_Const value,
+        guard.deref()->__bytes.object_bytes_mut());
+}
+
+// 对应 ByteRepr 的默认方法；原位替换仍由原生拥有型值析构旧负载。
+_Safe size_t c2tc_byte_repr_value_size<T>(const C2TCByteRepr<T> *_Borrow repr,
+    const T *_Borrow value) {
+    if (repr->value_byte_size != nullptr) return repr->value_byte_size(value);
+    if (!repr->has_fixed_size) c2tc_fail("byte_size requires a fixed byte representation");
+    return repr->byte_size;
+}
+_Safe void c2tc_byte_repr_assign<T>(const C2TCByteRepr<T> *_Borrow repr,
+    T *_Borrow value, Slice<unsigned char> bytes) {
+    if (repr->assign_bytes != nullptr) { repr->assign_bytes(value, bytes); return; }
+    c2tc_byte_repr_decode_into<T>(repr, bytes, value);
+}
+
+// 对应 Any/AllocOps 的动态边界：只擦除函数地址，不擦除解码返回值或另分配盒子。
+// 恢复与调用回调时需要已配对的类型和内部描述符。
+struct C2TCByteCallbackBits<F> { unsigned char bytes[sizeof(F)]; };
+
+typedef C2TCByteReprToken = _Safe void (*)(void);
+struct C2TCByteReprCallbacks {
+    C2TCByteReprToken type_token;
+    struct C2TCByteCallbackBits<C2TCByteEncode<int>> encoder;
+    struct C2TCByteCallbackBits<C2TCByteDecode<int>> decoder;
+    struct C2TCByteCallbackBits<C2TCByteValueSize<int>> value_sizer;
+    struct C2TCByteCallbackBits<C2TCByteAssign<int>> assigner;
+    struct C2TCByteCallbackBits<C2TCObjectEncode<int>> object_encoder;
+    struct C2TCByteCallbackBits<C2TCObjectDecode<int>> object_decoder;
+    struct C2TCByteCallbackBits<C2TCObjectDecodeInto<int>> object_decoder_into;
+};
+_Owned struct C2TCByteReprOps {
+_Private:
+    // Keep the discriminator paired with the bytes produced by the typed constructor.
+    struct C2TCByteReprCallbacks callbacks;
+    _Bool native_scalar;
+_Public:
+    size_t byte_size;
+    _Safe void (*layout_token)(void);
+    _Bool variable_size;
+    _Bool has_fixed_size;
+    _Bool can_overwrite_byte;
+
+    ~C2TCByteReprOps(C2TCByteReprOps this) {}
+
+    _Unsafe C2TCByteReprOps from_callbacks(struct C2TCByteReprCallbacks callbacks,
+        size_t byte_size, C2TCByteReprToken layout_token, _Bool variable_size,
+        _Bool has_fixed_size, _Bool can_overwrite_byte, _Bool native_scalar) {
+        C2TCByteReprOps result = { .callbacks = callbacks, .byte_size = byte_size,
+            .layout_token = layout_token, .variable_size = variable_size,
+            .has_fixed_size = has_fixed_size, .can_overwrite_byte = can_overwrite_byte,
+            .native_scalar = native_scalar };
+        return result;
+    }
+    _Safe C2TCByteReprOps empty(void) {
+        C2TCByteReprOps result = {0};
+        return result;
+    }
+    _Safe C2TCByteReprOps clone(const This *_Borrow this) {
+        C2TCByteReprOps result = { .callbacks = this->callbacks, .byte_size = this->byte_size,
+            .layout_token = this->layout_token, .variable_size = this->variable_size,
+            .has_fixed_size = this->has_fixed_size, .can_overwrite_byte = this->can_overwrite_byte,
+            .native_scalar = this->native_scalar };
+        return result;
+    }
+    _Safe _Bool is_native_scalar(const This *_Borrow this) { return this->native_scalar; }
+    _Safe _Bool has_type(const This *_Borrow this) { return this->callbacks.type_token != nullptr; }
+    _Safe const struct C2TCByteReprCallbacks *_Borrow callback_bits(const This *_Borrow this) {
+        return &_Const this->callbacks;
+    }
+};
+_Safe void c2tc_scalar_to_bytes<T>(const T *_Borrow value, SliceMut<unsigned char> out);
+_Safe T c2tc_scalar_from_bytes<T>(Slice<unsigned char> bytes);
+
+_Safe C2TCByteReprOps c2tc_erase_byte_repr<T>(const C2TCByteRepr<T> *_Borrow repr) {
+    _Static_assert(sizeof(C2TCByteEncode<T>) == sizeof(C2TCByteEncode<int>) &&
+        sizeof(C2TCByteDecode<T>) == sizeof(C2TCByteDecode<int>) &&
+        sizeof(C2TCByteValueSize<T>) == sizeof(C2TCByteValueSize<int>) &&
+        sizeof(C2TCByteAssign<T>) == sizeof(C2TCByteAssign<int>) &&
+        sizeof(C2TCObjectEncode<T>) == sizeof(C2TCObjectEncode<int>) &&
+        sizeof(C2TCObjectDecode<T>) == sizeof(C2TCObjectDecode<int>) &&
+        sizeof(C2TCObjectDecodeInto<T>) == sizeof(C2TCObjectDecodeInto<int>), "ByteRepr callback size mismatch");
+    _Bool native_scalar = false;
+    if constexpr (is_integral<T>() || is_floating_point<T>()) {
+        native_scalar = repr->byte_size == sizeof(T) && repr->to_bytes == c2tc_scalar_to_bytes<T> &&
+            repr->from_bytes == c2tc_scalar_from_bytes<T> && repr->to_object == nullptr &&
+            repr->from_object == nullptr && repr->from_object_into == nullptr;
+    }
+    struct C2TCByteReprCallbacks callbacks = {
+        .type_token = c2tc_byte_repr_type_token<T>,
+        .encoder = __builtin_bit_cast(struct C2TCByteCallbackBits<C2TCByteEncode<int>>, repr->to_bytes),
+        .decoder = __builtin_bit_cast(struct C2TCByteCallbackBits<C2TCByteDecode<int>>, repr->from_bytes),
+        .value_sizer = __builtin_bit_cast(struct C2TCByteCallbackBits<C2TCByteValueSize<int>>, repr->value_byte_size),
+        .assigner = __builtin_bit_cast(struct C2TCByteCallbackBits<C2TCByteAssign<int>>, repr->assign_bytes),
+        .object_encoder = __builtin_bit_cast(struct C2TCByteCallbackBits<C2TCObjectEncode<int>>, repr->to_object),
+        .object_decoder = __builtin_bit_cast(struct C2TCByteCallbackBits<C2TCObjectDecode<int>>, repr->from_object),
+        .object_decoder_into = __builtin_bit_cast(struct C2TCByteCallbackBits<C2TCObjectDecodeInto<int>>, repr->from_object_into),
+    };
+    _Unsafe C2TCByteReprOps erased = C2TCByteReprOps::from_callbacks(callbacks,
+        repr->byte_size, repr->layout_token, repr->variable_size, repr->has_fixed_size, repr->can_overwrite_byte, native_scalar);
+    return erased;
+}
+_Safe static const C2TCByteReprOps *_Borrow c2tc_require_byte_repr_type<T>(
+    const C2TCByteReprOps *_Borrow _Nullable repr) {
+    if (repr == nullptr || repr->callback_bits()->type_token != c2tc_byte_repr_type_token<T>)
+        c2tc_fail("The byte representation does not match the requested type.");
+    return repr;
+}
+_Safe C2TCByteRepr<T> c2tc_restore_byte_repr<T>(const C2TCByteReprOps *_Borrow _Nullable repr) {
+    _Static_assert(sizeof(C2TCByteEncode<T>) == sizeof(C2TCByteEncode<int>) &&
+        sizeof(C2TCByteDecode<T>) == sizeof(C2TCByteDecode<int>) &&
+        sizeof(C2TCByteValueSize<T>) == sizeof(C2TCByteValueSize<int>) &&
+        sizeof(C2TCByteAssign<T>) == sizeof(C2TCByteAssign<int>) &&
+        sizeof(C2TCObjectEncode<T>) == sizeof(C2TCObjectEncode<int>) &&
+        sizeof(C2TCObjectDecode<T>) == sizeof(C2TCObjectDecode<int>) &&
+        sizeof(C2TCObjectDecodeInto<T>) == sizeof(C2TCObjectDecodeInto<int>), "ByteRepr callback size mismatch");
+    const C2TCByteReprOps *_Borrow checked = c2tc_require_byte_repr_type<T>(repr);
+    const struct C2TCByteReprCallbacks *_Borrow callbacks = checked->callback_bits();
+    C2TCByteRepr<T> typed = {0};
+    typed.byte_size = checked->byte_size;
+    typed.layout_token = checked->layout_token;
+    typed.variable_size = checked->variable_size;
+    typed.has_fixed_size = checked->has_fixed_size;
+    typed.can_overwrite_byte = checked->can_overwrite_byte;
+    typed.to_bytes = __builtin_bit_cast(__typeof(typed.to_bytes), callbacks->encoder);
+    typed.from_bytes = __builtin_bit_cast(__typeof(typed.from_bytes), callbacks->decoder);
+    typed.value_byte_size = __builtin_bit_cast(__typeof(typed.value_byte_size), callbacks->value_sizer);
+    typed.assign_bytes = __builtin_bit_cast(__typeof(typed.assign_bytes), callbacks->assigner);
+    typed.to_object = __builtin_bit_cast(__typeof(typed.to_object), callbacks->object_encoder);
+    typed.from_object = __builtin_bit_cast(__typeof(typed.from_object), callbacks->object_decoder);
+    typed.from_object_into = __builtin_bit_cast(__typeof(typed.from_object_into), callbacks->object_decoder_into);
+    return typed;
+}
+_Safe size_t c2tc_erased_byte_repr_size<T>(const C2TCByteReprOps *_Borrow _Nullable repr) {
+    if (repr == nullptr) return c2tc_byte_repr_size<T>(nullptr);
+    c2tc_require_byte_repr_type<T>(repr);
+    return c2tc_fixed_byte_repr_size(repr->has_fixed_size, repr->byte_size);
+}
+_Safe T c2tc_erased_byte_repr_decode<T, Bytes>(
+    const C2TCByteReprOps *_Borrow _Nullable repr, Bytes bytes) {
+    if (repr == nullptr) { T value = c2tc_byte_repr_decode<T>(nullptr, bytes); return value; }
+    C2TCByteRepr<T> typed = c2tc_restore_byte_repr<T>(repr);
+    T value = c2tc_byte_repr_from<T>(&_Const typed, bytes); return value;
+}
+_Safe void c2tc_erased_byte_repr_encode<T, Bytes>(const C2TCByteReprOps *_Borrow _Nullable repr,
+    const T *_Borrow value, Bytes bytes) {
+    if (repr == nullptr) { c2tc_byte_repr_encode<T>(nullptr, value, bytes); return; }
+    C2TCByteRepr<T> typed = c2tc_restore_byte_repr<T>(repr);
+    c2tc_byte_repr_to<T>(&_Const typed, value, bytes);
+}
+// 对应 ByteRepr 的类型选择；实例调用适配依赖类型静态方法查找的前端限制。
+_Safe __typeof(((Repr *)nullptr)->ops()) c2tc_byte_repr_ops<Repr>(void) {
+    Repr provider = {}; return provider.ops();
+}
+#define C2TC_DEFINE_BYTE_REPR_PROVIDER(T, expression) \
+    struct __c2tc_ByteRepr_##T##_Impl<Tag> {}; \
+    typedef __c2tc_ByteRepr_##T = __c2tc_ByteRepr_##T##_Impl<T>; \
+    _Safe C2TCByteRepr<T> __c2tc_ByteRepr_##T##_Impl<Tag>::ops(const This *_Borrow this) { \
+        C2TCByteRepr<T> result = expression; return result; \
+    }
+struct C2TCBitFieldLayout {
+    size_t offset, width;
+    _Bool big_endian, signed_field;
+};
+
+_Safe static void c2tc_validate_bit_field(struct C2TCBitFieldLayout field) {
+    if (field.width > sizeof(uintmax_t) * CHAR_BIT || field.offset > SIZE_MAX - field.width)
+        c2tc_fail("ub: invalid bit-field layout");
+}
+
+_Safe void c2tc_encode_bit_field<Bytes>(uintmax_t value, Bytes out, struct C2TCBitFieldLayout field) {
+    c2tc_validate_bit_field(field);
+    for (size_t i = 0; i < field.width; ++i) {
+        size_t position = field.offset + i;
+        size_t offset = position / CHAR_BIT;
+        size_t bit = position % CHAR_BIT;
+        size_t source = field.big_endian ? field.width - 1 - i : i;
+        unsigned char mask = (unsigned char)(1U << (field.big_endian ? CHAR_BIT - 1 - bit : bit));
+        unsigned char byte = c2tc_byte_repr_decode<unsigned char>(nullptr, out.sub(offset, offset + 1));
+        byte = (unsigned char)((value & ((uintmax_t)1 << source)) != 0
+            ? byte | mask : byte & ~mask);
+        c2tc_byte_repr_encode<unsigned char>(nullptr, &_Const byte, out.sub_mut(offset, offset + 1));
+    }
+}
+
+_Safe uintmax_t c2tc_decode_bit_field<Bytes>(Bytes bytes, struct C2TCBitFieldLayout field) {
+    c2tc_validate_bit_field(field);
+    uintmax_t value = 0;
+    for (size_t i = 0; i < field.width; ++i) {
+        size_t position = field.offset + i;
+        size_t offset = position / CHAR_BIT;
+        size_t bit = position % CHAR_BIT;
+        size_t target = field.big_endian ? field.width - 1 - i : i;
+        unsigned char byte = c2tc_byte_repr_decode<unsigned char>(nullptr, bytes.sub(offset, offset + 1));
+        if (byte & (1U << (field.big_endian ? CHAR_BIT - 1 - bit : bit)))
+            value |= (uintmax_t)1 << target;
+    }
+    if (field.signed_field && field.width != 0 && field.width < sizeof(uintmax_t) * CHAR_BIT &&
+        (value & ((uintmax_t)1 << (field.width - 1))) != 0)
+        value |= UINTMAX_MAX << field.width;
+    return value;
+}
+
+_Safe void c2tc_scalar_to_bytes<T>(const T *_Borrow value, SliceMut<unsigned char> out) {
+    c2tc_byte_repr_encode<T>(nullptr, value, out);
+}
+_Safe T c2tc_scalar_from_bytes<T>(Slice<unsigned char> bytes) {
+    T value = c2tc_byte_repr_decode<T>(nullptr, bytes); return value;
+}
+struct C2TCScalarByteRepr<T> {};
+_Safe C2TCByteRepr<T> C2TCScalarByteRepr<T>::ops(const This *_Borrow this) {
+    C2TCByteRepr<T> result = { .byte_size = c2tc_byte_repr_size<T>(nullptr),
+        .to_bytes = c2tc_scalar_to_bytes<T>, .from_bytes = c2tc_scalar_from_bytes<T>, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+    return result;
+}
+
+// 函数值沿对象来源复制；普通字节导出不能用于伪造可调用地址。
+// The converter uses _Safe callback types, including wrappers for native
+// functions. Upstream template symbols omit function safety qualifiers.
+_Safe static C2TCByteValue c2tc_function_byte_value<F>(const F *_Borrow value) {
+    _Static_assert(is_pointer<F>() && is_function<__remove_pointer<F>>(), "function pointer codec");
+    if (*value == nullptr) return C2TCByteValue::object(c2tc_any_null());
+    _Unsafe return C2TCByteValue::function((const void *)value, sizeof(F), c2tc_byte_repr_type_token<F>);
+}
+_Safe static void c2tc_copy_function_byte_value<F>(const C2TCByteValue *_Borrow source, F *_Borrow target) {
+    _Static_assert(is_pointer<F>() && is_function<__remove_pointer<F>>(), "function pointer codec");
+    F result = nullptr;
+    _Unsafe source->restore_function((void *)&result, sizeof(F), c2tc_byte_repr_type_token<F>);
+    c2tc_pointer_copy_into<F>(&_Const result, target);
+}
+_Safe void c2tc_function_to_object<F>(const F *_Borrow value, C2TCObjectSliceMut out) {
+    _Static_assert(sizeof(F) == sizeof(size_t), "function pointer byte layout mismatch");
+    out.pointer_value(c2tc_function_byte_value<F>(value));
+}
+_Safe void c2tc_function_from_object_into<F>(C2TCObjectSlice bytes, F *_Borrow target) {
+    _Static_assert(sizeof(F) == sizeof(size_t), "function pointer byte layout mismatch");
+    C2TCByteValue source = bytes.pointer_value();
+    c2tc_copy_function_byte_value<F>(&_Const source, target);
+}
+_Safe F c2tc_function_from_object<F>(C2TCObjectSlice bytes) {
+    F result = nullptr;
+    c2tc_function_from_object_into<F>(bytes, &_Mut result);
+    return result;
+}
+_Safe void c2tc_function_to_bytes<F>(const F *_Borrow value, SliceMut<unsigned char> out) {
+    c2tc_function_to_object<F>(value, (C2TCObjectSliceMut){ out, nullptr, 0 });
+}
+_Safe F c2tc_function_from_bytes<F>(Slice<unsigned char> bytes) {
+    F result = c2tc_function_from_object<F>((C2TCObjectSlice){ bytes, nullptr, 0 }); return result;
+}
+struct C2TCFunctionPointerByteRepr<F> {};
+_Safe C2TCByteRepr<F> C2TCFunctionPointerByteRepr<F>::ops(const This *_Borrow this) {
+    C2TCByteRepr<F> result = { .byte_size = sizeof(F),
+        .to_bytes = c2tc_function_to_bytes<F>, .from_bytes = c2tc_function_from_bytes<F>,
+        .layout_token = c2tc_byte_repr_type_token<F>, .has_fixed_size = true,
+        .can_overwrite_byte = false, C2TC_BASE_BYTE_REPR_METHODS,
+        .to_object = c2tc_function_to_object<F>, .from_object = c2tc_function_from_object<F> };
+    result.from_object_into = c2tc_function_from_object_into<F>; return result;
+}
+
+// Erasure records whether native storage can bypass the codec callbacks.
+_Safe _Bool c2tc_native_byte_storage<T>(const C2TCByteReprOps *_Borrow _Nullable repr) {
+    if (repr == nullptr) return true;
+    c2tc_require_byte_repr_type<T>(repr);
+    return repr->is_native_scalar() && repr->byte_size == sizeof(T);
+}
+
+// 元素字节宽度可随值变化，原位解码保留数组长度。
+_Safe size_t c2tc_array_value_byte_size<T, Repr>(const FixedArray<T> *_Borrow array) {
+    C2TCByteRepr<T> inner = c2tc_byte_repr_ops<Repr>();
+    if (inner.value_byte_size == nullptr) {
+        if (!inner.has_fixed_size) c2tc_fail("byte_size requires a fixed byte representation");
+        if (inner.byte_size != 0 && array->length() > SIZE_MAX / inner.byte_size)
+            c2tc_fail("ub: array byte length overflow");
+        return array->length() * inner.byte_size;
+    }
+    size_t total = 0;
+    for (size_t i = 0; i < array->length(); ++i) {
+        size_t width = c2tc_byte_repr_value_size<T>(&_Const inner, array->get(i));
+        if (width > SIZE_MAX - total) c2tc_fail("ub: array byte length overflow");
+        total += width;
+    }
+    return total;
+}
+_Safe void c2tc_array_to_bytes<T, Repr, Bytes>(const FixedArray<T> *_Borrow array, Bytes out) {
+    C2TCByteRepr<T> inner = c2tc_byte_repr_ops<Repr>();
+    if constexpr ((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>()) {
+        if (inner.to_bytes == c2tc_scalar_to_bytes<T> && inner.byte_size == sizeof(T)) {
+            c2tc_copy_byte_view(out, array->object_bytes()); return;
+        }
+    }
+    for (size_t i = 0; i < array->length(); ++i) {
+        const T *_Borrow value = array->get(i);
+        size_t width = c2tc_byte_repr_value_size<T>(&_Const inner, value);
+        c2tc_byte_repr_to<T>(&_Const inner, value, out.sub_mut(0, width));
+        size_t end = out.length();
+        out = out.sub_mut(width, end);
+    }
+}
+_Safe void c2tc_array_assign_bytes<T, Repr>(FixedArray<T> *_Borrow array, Slice<unsigned char> bytes) {
+    C2TCByteRepr<T> inner = c2tc_byte_repr_ops<Repr>();
+    for (size_t i = 0; i < array->length(); ++i) {
+        size_t width = c2tc_byte_repr_value_size<T>(&_Const inner, array->get(i));
+        c2tc_byte_repr_assign<T>(&_Const inner, array->get_mut(i), bytes.sub(0, width));
+        bytes = bytes.sub(width, bytes.length());
+    }
+}
+_Safe static Vec<T> c2tc_native_array_values<T>(Slice<unsigned char> bytes) {
+    _Static_assert((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>(),
+        "bulk decoding requires a native scalar");
+    if (bytes.length() % sizeof(T) != 0)
+        c2tc_fail("The byte length does not cover a whole number of array elements.");
+    size_t count = bytes.length() / sizeof(T);
+    Vec<T> values = c2tc_vec_with_capacity<T>(count);
+    if (count != 0) {
+        _Unsafe {
+            __builtin_memcpy((void *)values.buf.ptr, (const void *)bytes.get(0), bytes.length());
+            values.len = count;
+        }
+    }
+    return values;
+}
+
+_Safe FixedArray<T> c2tc_array_from_bytes<T, Repr, Bytes>(Bytes bytes) {
+    C2TCByteRepr<T> inner = c2tc_byte_repr_ops<Repr>();
+    size_t width = c2tc_byte_repr_size<T>(&_Const inner);
+    if constexpr (((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>()) &&
+        (is_same<Bytes, C2TCObjectSlice>() || is_same<Bytes, Slice<unsigned char>>())) {
+        if (inner.from_bytes == c2tc_scalar_from_bytes<T> && width == sizeof(T) &&
+            bytes.length() % width == 0) {
+            if constexpr (is_same<Bytes, C2TCObjectSlice>()) {
+                Vec<T> values = c2tc_native_array_values<T>(bytes.data);
+                FixedArray<T> result = FixedArray<T>::from_vec(values);
+                result.object_bytes_mut().copy_from(bytes);
+                return result;
+            } else {
+                Vec<T> values = c2tc_native_array_values<T>(bytes);
+                return FixedArray<T>::from_vec(values);
+            }
+        }
+    }
+    Vec<T> values = Vec<T>::new();
+    while (!bytes.is_empty()) {
+        if constexpr (is_pointer<T>()) {
+            size_t index = values.length();
+            values.push(nullptr);
+            c2tc_byte_repr_decode_into<T>(&_Const inner, bytes.sub(0, width), values.get_mut(index));
+        } else {
+            T value = c2tc_byte_repr_from<T>(&_Const inner, bytes.sub(0, width));
+            values.push(value);
+        }
+        bytes = bytes.sub(width, bytes.length());
+    }
+    FixedArray<T> result = FixedArray<T>::from_vec(values);
+    return result;
+}
+
+// Shape 保存 C 定长数组的维度，供固定字节布局使用。
+_Safe void c2tc_fixed_array_to_bytes<T, Repr, Shape, Bytes>(const FixedArray<T> *_Borrow value, Bytes out) {
+    Shape shape = {};
+    c2tc_array_to_bytes<T, Repr>(value, out.sub_mut(0, shape.byte_size()));
+}
+_Safe FixedArray<T> c2tc_fixed_array_from_bytes<T, Repr, Shape, Bytes>(Bytes bytes) {
+    Shape shape = {};
+    FixedArray<T> value = c2tc_array_from_bytes<T, Repr>(bytes.sub(0, shape.byte_size())); return value;
+}
+// An incomplete C tag can carry a byte position, but has no value encoding.
+struct C2TCOpaqueByteRepr<T> {};
+_Safe C2TCByteRepr<T> C2TCOpaqueByteRepr<T>::ops(const This *_Borrow this) {
+    C2TCByteRepr<T> result = { .byte_size = 1, .to_bytes = nullptr,
+        .from_bytes = nullptr, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+    return result;
+}
+struct C2TCArrayByteRepr<T, Repr, Shape> {};
+// 不完整数组仅保留字节位置，不提供完整值的编解码；源 C 同样不允许读取完整值。
+struct C2TCIncompleteArrayByteRepr<T> {};
+_Safe void c2tc_incomplete_array_layout_token<T>(void) {}
+_Safe C2TCByteRepr<FixedArray<T>> C2TCIncompleteArrayByteRepr<T>::ops(const This *_Borrow this) {
+    C2TCByteRepr<FixedArray<T>> result = { .byte_size = 1, .to_bytes = nullptr, .from_bytes = nullptr,
+        .layout_token = c2tc_incomplete_array_layout_token<T>, C2TC_FIXED_BYTE_REPR_FIELDS }; return result;
+}
+_Safe void c2tc_array_layout_token<T, Repr, Shape>(void) {}
+_Safe C2TCByteRepr<FixedArray<T>> C2TCArrayByteRepr<T, Repr, Shape>::ops(const This *_Borrow this) {
+    Shape shape = {};
+    C2TCByteRepr<FixedArray<T>> result = { .byte_size = shape.byte_size(),
+        .to_bytes = c2tc_fixed_array_to_bytes<T, Repr, Shape, SliceMut<unsigned char>>,
+        .from_bytes = c2tc_fixed_array_from_bytes<T, Repr, Shape, Slice<unsigned char>>,
+        .layout_token = c2tc_array_layout_token<T, Repr, Shape>,
+        .has_fixed_size = true, .can_overwrite_byte = false, C2TC_BASE_BYTE_REPR_METHODS,
+        .to_object = c2tc_fixed_array_to_bytes<T, Repr, Shape, C2TCObjectSliceMut>,
+        .from_object = c2tc_fixed_array_from_bytes<T, Repr, Shape, C2TCObjectSlice> }; return result;
+}
+// 对应原生 ByteRepr for Box<[T]> 的变长值；不虚构固定 byte_size。
+// 该提供者用于运行库的泛型值复制；C 的固定数组仍使用上面的源形状提供者。
+struct C2TCVariableArrayByteRepr<T, Repr> {};
+_Safe C2TCByteRepr<FixedArray<T>> C2TCVariableArrayByteRepr<T, Repr>::ops(const This *_Borrow this) {
+    C2TCByteRepr<FixedArray<T>> result = { .byte_size = 0,
+            .to_bytes = c2tc_array_to_bytes<T, Repr, SliceMut<unsigned char>>,
+            .from_bytes = c2tc_array_from_bytes<T, Repr, Slice<unsigned char>>,
+            .layout_token = nullptr, .variable_size = true, .has_fixed_size = false,
+            .can_overwrite_byte = false,
+            .value_byte_size = c2tc_array_value_byte_size<T, Repr>,
+            .assign_bytes = c2tc_array_assign_bytes<T, Repr>,
+            .from_object_into = nullptr,
+            .to_object = c2tc_array_to_bytes<T, Repr, C2TCObjectSliceMut>,
+            .from_object = c2tc_array_from_bytes<T, Repr, C2TCObjectSlice> }; return result;
+}
+
+// 投影元数据只拥有弱别名，不能保活已释放的源负载。
+struct C2TCOriginalFlags {
+    unsigned short shape;
+    _Bool is_heap;
+    _Bool can_overwrite_byte;
+
+    _Bool vector_region;
+};
+typedef C2TCOriginalHandle = RcSlot<struct C2TCOriginalFlags>;
+_Static_assert(sizeof(void *) != 8 || sizeof(C2TCOriginalHandle) == 24, "64-bit original slot layout");
+
+_Owned struct C2TCOriginalStorage {
+_Public:
+    C2TCOriginalHandle owner;
+    // 显式表示均为固定宽度。原生表示留下零初始化的描述。
+    C2TCByteReprOps repr;
+    ~C2TCOriginalStorage(C2TCOriginalStorage this) {}
+};
+
+
+// 单对象和数组分配分别由下方 c2tc_single_* / c2tc_slice_* 操作表实现。
+struct OriginalAllocOps {
+    _Safe struct C2TCSliceRoot (*source_root)(const C2TCOriginalStorage *_Borrow);
+    void (*read_bytes)(const C2TCOriginalStorage *, void *, size_t, SliceMut<unsigned char>);
+    void (*read_object)(const C2TCOriginalStorage *, void *, size_t, C2TCObjectSliceMut);
+    void (*write_object)(const C2TCOriginalStorage *, void *, size_t, C2TCObjectSlice);
+    size_t (*byte_length)(const C2TCOriginalStorage *_Borrow, const void *);
+    _Safe struct C2TCPointerPosition (*origin)(const C2TCOriginalStorage *_Borrow);
+    struct C2TCPointerRange (*source_range)(const C2TCOriginalStorage *_Borrow);
+    _Safe _Bool (*recover_parent)(const C2TCOriginalStorage *_Borrow,
+        const struct PtrParentRequest *_Borrow, struct PtrStorage *_Borrow);
+    void (*delete)(const C2TCOriginalStorage *_Borrow);
+};
+
+// OriginalAlloc 保存弱来源或父投影元数据，并附带源字节布局。
+_Owned struct OriginalAlloc {
+_Private:
+    C2TCOriginalStorage state;
+    const struct OriginalAllocOps *_Nonnull ops;
+_Public:
+    ~OriginalAlloc(OriginalAlloc this) {}
+
+    // 原存储责任与对应操作表只由库内的 typed 分派一次配对。
+    _Unsafe OriginalAlloc create(C2TCOriginalStorage state, const struct OriginalAllocOps *_Nonnull ops) {
+        OriginalAlloc value = { .state = state, .ops = ops }; return value;
+    }
+    _Safe size_t byte_length(const This *_Borrow this) {
+        _Unsafe return this->ops->byte_length(&_Const this->state, nullptr);
+    }
+    // value 是同一根的现有借用；查询范围时不能重新借用已被独占的根。
+    _Unsafe size_t byte_length_borrowed(const This *_Borrow this, const void *value) {
+        return this->ops->byte_length(&_Const this->state, value);
+    }
+    _Safe struct C2TCSliceRoot source_root(const This *_Borrow this) {
+        return (&_Const *this->ops)->source_root(&_Const this->state);
+    }
+    _Safe size_t address(const This *_Borrow this) {
+        return c2tc_position_address(this->origin());
+    }
+    _Safe struct C2TCPointerPosition origin(const This *_Borrow this) {
+        return (&_Const *this->ops)->origin(&_Const this->state);
+    }
+    _Safe struct C2TCPointerRange view_range(const This *_Borrow this) {
+        return (struct C2TCPointerRange){ this->origin(), this->byte_length() };
+    }
+    _Safe struct C2TCPointerRange source_range(const This *_Borrow this) {
+        _Unsafe if (this->ops->source_range != nullptr) return this->ops->source_range(&_Const this->state);
+        return this->view_range();
+    }
+    _Safe void delete(const This *_Borrow this) {
+        _Unsafe this->ops->delete(&_Const this->state);
+    }
+    _Safe _Bool recover_parent(const This *_Borrow this,
+        const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+        const struct OriginalAllocOps *_Borrow ops = &_Const *this->ops;
+        return ops->recover_parent != nullptr && ops->recover_parent(&_Const this->state, request, result);
+    }
+    _Safe C2TCSliceStrong lock_source_root(const This *_Borrow this) {
+        _Unsafe return C2TCSliceStrong::lock_source_root(this->source_root());
+    }
+    // value 必须来自同一原根且仍在借用内；缓存和切片写回不重新借用根。
+    _Unsafe void read_object_borrowed(const This *_Borrow this, void *value, size_t offset, C2TCObjectSliceMut out) {
+        this->ops->read_object(&this->state, value, offset, out);
+    }
+    _Unsafe void write_object_borrowed(const This *_Borrow this, void *value, size_t offset, C2TCObjectSlice bytes) {
+        this->ops->write_object(&this->state, value, offset, bytes);
+    }
+    _Unsafe void read_bytes_borrowed(const This *_Borrow this, void *value, size_t offset, SliceMut<unsigned char> out) {
+        this->ops->read_bytes(&this->state, value, offset, out);
+    }
+_Private:
+    // Both read paths keep the source root alive until the native guard drops.
+    _Safe void read_from_root(const This *_Borrow this, size_t offset, C2TCObjectSliceMut out,
+        _Bool as_object) {
+        C2TCSliceStrong root = this->lock_source_root();
+        _Unsafe {
+            C2TCNativeBorrow guard = root.native_borrow(false);
+            if (as_object) this->read_object_borrowed(guard.address(), offset, out);
+            else this->read_bytes_borrowed(guard.address(), offset, out.data);
+        }
+    }
+_Public:
+    _Safe void read_bytes(const This *_Borrow this, size_t offset, SliceMut<unsigned char> bytes) {
+        this->read_from_root(offset, (C2TCObjectSliceMut){ bytes, nullptr, 0 }, false);
+    }
+    _Safe void write_bytes(const This *_Borrow this, size_t offset, Slice<unsigned char> bytes) {
+        this->write_object(offset, (C2TCObjectSlice){ bytes, nullptr, 0 });
+    }
+    _Safe void read_object(const This *_Borrow this, size_t offset, C2TCObjectSliceMut out) {
+        this->read_from_root(offset, out, true);
+    }
+    _Safe void write_object(const This *_Borrow this, size_t offset, C2TCObjectSlice bytes) {
+        _Unsafe {
+            C2TCSliceStrong root = this->lock_source_root();
+            C2TCNativeBorrow guard = root.native_borrow(true);
+            this->write_object_borrowed(guard.address(), offset, bytes);
+        }
+    }
+    _Safe _Bool can_overwrite_byte(const This *_Borrow this) {
+        return this->state.owner.get_tag().can_overwrite_byte;
+    }
+    _Unsafe void overwrite_byte(const This *_Borrow this, size_t offset, unsigned char value) {
+        Slice<unsigned char> input = Slice<unsigned char>::new(&_Const value, 1);
+        C2TCSliceStrong root = this->lock_source_root();
+        // 保留原读改写的借用失败顺序；这里只检查读借用，不读取或编码旧值。
+        { C2TCNativeBorrow check = root.native_borrow(false); }
+        C2TCNativeBorrow guard = root.native_borrow(true);
+        this->write_object_borrowed(guard.address(), offset, (C2TCObjectSlice){ input, nullptr, 0 });
+    }
+    _Safe OriginalAlloc clone(const This *_Borrow this) {
+        C2TCOriginalStorage state = { .owner = this->state.owner.clone(), .repr = this->state.repr.clone() };
+        OriginalAlloc copy = { .state = state, .ops = this->ops };
+        return copy;
+    }
+};
+
+_Safe void c2tc_original_check_range(size_t total, size_t offset,
+                                        size_t length, const char *operation);
+// 普通字节视图用 Weak 保活的根地址表示分配身份。
+_Safe static struct C2TCPointerPosition c2tc_original_origin(const C2TCOriginalStorage *_Borrow state) {
+    return (struct C2TCPointerPosition){ state->owner.identity(), 0, state->owner.has_typed_root() ? (state->owner.get_tag().vector_region ? C2TCVecRootRegion : 0) : state->owner.coordinate() };
+}
+_Unsafe void c2tc_alloc_delete<T, C>(const C2TCOriginalStorage *_Borrow state) {
+    if (!state->owner.get_tag().is_heap) c2tc_ptr_fail("Cannot free storage that was not allocated on the heap.");
+    c2tc_heap_delete_at<T, C>(state->owner.source_root(), 0);
+}
+
+// A native source has one RefCell, independent of the container shape.
+_Safe static struct C2TCSliceRoot c2tc_original_source_root(const C2TCOriginalStorage *_Borrow state) {
+    return state->owner.source_root();
+}
+
+// TrustC 边界适配：防止源元素大小与数量相乘后回绕而放过越界。
+_Safe static size_t c2tc_checked_byte_len(size_t count, size_t width) {
+    if (width != 0 && count > SIZE_MAX / width)
+        c2tc_fail("ub: byte length overflow");
+    return count * width;
+}
+
+// 普通容器的叶操作；转换视图提供同样的 encode/assign，复用下方跨元素循环。
+typedef C2TCByteScratch<Bytes> = conditional<is_same<Bytes, C2TCObjectSlice>() ||
+    is_same<Bytes, C2TCObjectSliceMut>(), C2TCObjectSliceMut, SliceMut<unsigned char>>;
+struct C2TCByteCodecSlice<T, C, Bytes> { C container; };
+_Safe void C2TCByteCodecSlice<T, C, Bytes>::encode(const This *_Borrow this,
+    size_t index, Bytes bytes, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    if constexpr (is_same<C, Slice<T>>() || is_same<C, SliceMut<T>>()) {
+        C container = this->container;
+        c2tc_byte_repr_encode<T>(repr, container.get(index), bytes);
+    }
+    else c2tc_byte_repr_encode<T>(repr, this->container->get(index), bytes);
+}
+_Safe void C2TCByteCodecSlice<T, C, Bytes>::assign(This *_Borrow this, size_t index, T *_Borrow value) {
+    if constexpr (is_same<C, SliceMut<T>>()) safe_swap<T>(this->container.get_mut(index), value);
+    else safe_swap<T>(this->container->get_mut(index), value);
+}
+
+// 调用者从实际切片取得 length 并已校验原分配的范围。
+_Safe void c2tc_slice_codec_loop<T, C, Bytes, Scratch, _Bool Write>(
+    C container, size_t offset, size_t length, size_t width,
+    Bytes bytes, Scratch scratch, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    if (width == 0) c2tc_fail("byte codec requires nonzero width");
+    size_t index = offset / width;
+    size_t inner = offset % width;
+    for (size_t copied = 0; copied < length; ++index) {
+        size_t chunk = width - inner;
+        if (chunk > length - copied) chunk = length - copied;
+        if (!Write || inner != 0 || chunk != width) {
+            // 编码器允许只写部分字节，每个元素沿用从零初始化的视图。
+            if (copied != 0) {
+                SliceMut<unsigned char> plain = c2tc_plain_bytes_mut(scratch, width);
+                c2tc_zero_byte_slice(plain);
+            }
+            container->encode(index, scratch, repr);
+        }
+        // chunk 同时受暂存区与实际输入或输出的容量限制，二者独立。
+        if constexpr (Write) {
+            c2tc_copy_byte_view(scratch.sub_mut(inner, inner + chunk), bytes.sub(copied, copied + chunk));
+            if constexpr (is_pointer<T>()) {
+                T next = nullptr;
+                c2tc_byte_repr_decode_into<T>(repr, scratch.sub(0, width), &_Mut next);
+                container->assign(index, &_Mut next);
+            }
+            else {
+                T next = c2tc_byte_repr_decode<T>(repr, scratch.sub(0, width));
+                container->assign(index, &_Mut next);
+            }
+        } else {
+            c2tc_copy_byte_view(bytes.sub_mut(copied, copied + chunk), scratch.sub(inner, inner + chunk));
+        }
+        copied += chunk;
+        inner = 0;
+    }
+}
+
+_Safe void c2tc_slice_codec_typed<T, C, Bytes, _Bool Write>(
+    C container, size_t offset, size_t length, size_t width,
+    Bytes bytes, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    unsigned char local[64] = {0};
+    Vec<unsigned char> storage = Vec<unsigned char>::new();
+    SliceMut<unsigned char> scratch = c2tc_byte_scratch_view(&_Mut local, &_Mut storage, width);
+    if constexpr (is_same<Bytes, C2TCObjectSlice>() || is_same<Bytes, C2TCObjectSliceMut>()) {
+        C2TCByteProvenance fragments = C2TCByteProvenance::empty();
+        C2TCObjectSliceMut object = { scratch, &_Mut fragments, 0 };
+        c2tc_slice_codec_loop<T, C, Bytes, C2TCObjectSliceMut, Write>(
+            container, offset, length, width, bytes, object, repr);
+    } else c2tc_slice_codec_loop<T, C, Bytes, SliceMut<unsigned char>, Write>(
+        container, offset, length, width, bytes, scratch, repr);
+}
+
+// Restore the typed codec once, before borrowing or walking any elements.
+_Safe void c2tc_slice_codec_access<T, C, Bytes, _Bool Write>(
+    C container, size_t offset, size_t length, size_t width,
+    Bytes bytes, const C2TCByteReprOps *_Borrow _Nullable repr) {
+    if (length == 0) return;
+    if (repr == nullptr) {
+        c2tc_slice_codec_typed<T, C, Bytes, Write>(container, offset, length, width, bytes, nullptr);
+    } else {
+        C2TCByteRepr<T> typed = c2tc_restore_byte_repr<T>(repr);
+        c2tc_slice_codec_typed<T, C, Bytes, Write>(container, offset, length, width, bytes, &_Const typed);
+    }
+}
+
+// 对应 slice_read_bytes；输出本身携带真实借用和容量。
+_Unsafe void c2tc_slice_read_container<T, C, Bytes>(C container,
+    size_t offset, Bytes out, const C2TCByteReprOps *_Borrow _Nullable repr) {
+    size_t width = repr == nullptr ? sizeof(T) : repr->byte_size;
+    size_t count = 0;
+    if constexpr (is_same<C, Slice<T>>()) count = container.length();
+    else count = container->length();
+    size_t total = c2tc_checked_byte_len(count, width);
+    size_t length = out.length();
+    // 原生数值实际连续字节；源宽度等于 sizeof(T)，根 guard 在调用域存活。
+    if constexpr (is_integral<T>() || is_floating_point<T>()) {
+        if (repr == nullptr) {
+            unsigned char empty = 0;
+            const unsigned char *_Borrow start = &_Const empty;
+            if (total != 0) {
+                if constexpr (is_same<C, Slice<T>>())
+                    start = (const unsigned char *_Borrow)(const void *)container.get(0);
+                else start = (const unsigned char *_Borrow)(const void *)container->get(0);
+            }
+            Slice<unsigned char> whole = Slice<unsigned char>::new(start, total);
+            Slice<unsigned char> selected = whole.sub(offset, total).sub(0, length);
+            SliceMut<unsigned char> output = c2tc_plain_bytes_mut(out, length);
+            _Safe for (size_t i = 0; i < length; ++i) *output.get_mut(i) = *selected.get(i);
+            return;
+        }
+    }
+    // codec 使用源布局，不把包装类型的内存伪装成 C 字节；零宽/零长没有元素访问。
+    c2tc_original_check_range(total, offset, length, "Read is out of bounds for this byte view.");
+    struct C2TCByteCodecSlice<T, C, C2TCByteScratch<Bytes>> codec = { container };
+    c2tc_slice_codec_access<T, const C2TCByteCodecSlice<T, C, C2TCByteScratch<Bytes>> *_Borrow, Bytes, false>(
+        &_Const codec, offset, length, width, out, repr);
+}
+
+// 类型化标量没有保存来源片段的位置；不能在解码时悄悄丢掉来源。
+_Safe void c2tc_check_scalar_byte_store<T, Bytes>(Bytes bytes) {
+    if constexpr (is_same<Bytes, C2TCObjectSlice>() && (is_integral<T>() || is_floating_point<T>())) {
+        if (bytes.has_provenance()) c2tc_fail("object byte storage requires provenance");
+    }
+}
+// 对应 slice_write_bytes；只替换实际重叠元素，完整覆盖仍不先编码旧值。
+_Unsafe void c2tc_slice_write_container<T, C, Bytes>(C container,
+    size_t offset, Bytes bytes, const C2TCByteReprOps *_Borrow _Nullable repr) {
+    size_t width = repr == nullptr ? sizeof(T) : repr->byte_size;
+    size_t count = 0;
+    if constexpr (is_same<C, SliceMut<T>>()) count = container.length();
+    else count = container->length();
+    size_t total = c2tc_checked_byte_len(count, width);
+    size_t length = bytes.length();
+    Slice<unsigned char> input = c2tc_plain_bytes(bytes);
+    c2tc_check_scalar_byte_store<T>(bytes);
+    if constexpr ((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>()) {
+        if (repr == nullptr) {
+            unsigned char empty = 0;
+            unsigned char *_Borrow start = &_Mut empty;
+            if (total != 0) {
+                if constexpr (is_same<C, SliceMut<T>>()) start = (unsigned char *_Borrow)(void *)container.get_mut(0);
+                else start = (unsigned char *_Borrow)(void *)container->get_mut(0);
+            }
+            SliceMut<unsigned char> whole = SliceMut<unsigned char>::new(start, total);
+            SliceMut<unsigned char> selected = whole.sub_mut(offset, total).sub_mut(0, length);
+            _Safe for (size_t i = 0; i < length; ++i) *selected.get_mut(i) = *input.get(i);
+            return;
+        }
+    }
+    c2tc_original_check_range(total, offset, length, "Write is out of bounds for this byte view.");
+    // 原生 bool 写入规范化为 true/false；不为每个字节分配 scratch。
+    if constexpr (is_same<T, _Bool>()) {
+        if (repr == nullptr) {
+            for (size_t i = 0; i < length; ++i) {
+                if constexpr (is_same<C, SliceMut<T>>()) *container.get_mut(offset + i) = *input.get(i) != 0;
+                else *container->get_mut(offset + i) = *input.get(i) != 0;
+            }
+            return;
+        }
+    }
+    struct C2TCByteCodecSlice<T, C, C2TCByteScratch<Bytes>> codec = { container };
+    c2tc_slice_codec_access<T, C2TCByteCodecSlice<T, C, C2TCByteScratch<Bytes>> *_Borrow, Bytes, true>(
+        &_Mut codec, offset, length, width, bytes, repr);
+}
+
+_Unsafe void c2tc_slice_read_bytes<T, C, Bytes>(const C2TCOriginalStorage *state,
+    void *source, size_t offset, Bytes out) {
+    const C2TCByteReprOps *_Borrow _Nullable repr = state->repr.has_fixed_size ? &_Const state->repr : nullptr;
+    if constexpr (is_same<T, C>()) {
+        Slice<T> value = Slice<T>::new((const T *_Borrow)source, 1);
+        c2tc_slice_read_container<T>(value, offset, out, repr);
+    } else {
+        const C *_Borrow container = (const C *_Borrow)source;
+        if constexpr (is_same<C, FixedArray<T>>() &&
+            ((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>())) {
+            if (c2tc_native_byte_storage<T>(repr)) {
+                C2TCObjectSlice bytes = container->object_bytes();
+                size_t length = out.length();
+                c2tc_copy_byte_view(out, bytes.sub(offset, bytes.length()).sub(0, length));
+                return;
+            }
+        }
+        c2tc_slice_read_container<T>(container, offset, out, repr);
+    }
+}
+_Unsafe void c2tc_slice_write_bytes<T, C, Bytes>(const C2TCOriginalStorage *state,
+    void *target, size_t offset, Bytes bytes) {
+    const C2TCByteReprOps *_Borrow _Nullable repr = state->repr.has_fixed_size ? &_Const state->repr : nullptr;
+    if constexpr (is_same<T, C>()) {
+        SliceMut<T> value = SliceMut<T>::new((T *_Borrow)target, 1);
+        c2tc_slice_write_container<T>(value, offset, bytes, repr);
+    } else {
+        C *_Borrow container = (C *_Borrow)target;
+        if constexpr (is_same<C, FixedArray<T>>() &&
+            ((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>())) {
+            if (c2tc_native_byte_storage<T>(repr)) {
+                C2TCObjectSliceMut out = container->object_bytes_mut();
+                size_t total = out.length();
+                c2tc_copy_byte_view(out.sub_mut(offset, total), bytes);
+                return;
+            }
+        }
+        c2tc_slice_write_container<T>(container, offset, bytes, repr);
+    }
+}
+_Unsafe size_t c2tc_slice_byte_length<T, C>(const C2TCOriginalStorage *_Borrow state, const void *value) {
+    size_t width = state->repr.has_fixed_size ? state->repr.byte_size : sizeof(T);
+    if constexpr (is_same<T, C>()) {
+        if (value == nullptr && !c2tc_slice_is_alive(state->owner.source_root())) c2tc_ptr_fail("The pointer refers to an object whose lifetime has ended.");
+        return width;
+    } else {
+        if (value != nullptr) return c2tc_checked_byte_len(((const C *_Borrow)value)->length(), width);
+        C2TCSliceStrong owner = C2TCSliceStrong::lock_source_root(state->owner.source_root());
+        const RefCell<C> *_Borrow cell = c2tc_borrow_root_value<RefCell<C>>(&_Const owner);
+        RefImmut<C> guard = cell->borrow_immut();
+        return c2tc_checked_byte_len(guard.deref()->length(), width);
+    }
+}
+
+// A byte view at the allocation start can recover the original typed owner.
+_Safe static _Bool c2tc_single_original_recover_parent<T>(const C2TCOriginalStorage *_Borrow state,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    if (!state->owner.has_typed_root() || request->type != c2tc_scalar_field_token<T>() ||
+        request->position.root != state->owner.identity() ||
+        request->position.region != 0 || request->position.offset != 0) return false;
+    size_t width = state->repr.has_fixed_size ? state->repr.byte_size : sizeof(T);
+    if (request->width != 0 && request->width != width) return false;
+    struct C2TCSliceRoot root = state->owner.source_root();
+    enum PtrTag tag = state->owner.get_tag().is_heap ? PtrHeapSingle : PtrStackSingle;
+    struct PtrStorage parent = { .tag = tag, .control = root.control, .offset = 0, .field = 0,
+        .shape = FieldSingle, .source_size = width, .root_ops = root.ops };
+    *result = parent;
+    return true;
+}
+
+_Unsafe OriginalAlloc c2tc_slice_original_alloc_erased<T, C>(
+    void *control, _Bool is_heap, const C2TCByteReprOps *_Borrow _Nullable repr, size_t region,
+    const struct C2TCSliceRootOps *root_ops) {
+    static const struct OriginalAllocOps ops = {
+        .source_root = c2tc_original_source_root,
+        .read_bytes = c2tc_slice_read_bytes<T, C, SliceMut<unsigned char>>,
+        .read_object = c2tc_slice_read_bytes<T, C, C2TCObjectSliceMut>,
+        .write_object = c2tc_slice_write_bytes<T, C, C2TCObjectSlice>,
+        .byte_length = c2tc_slice_byte_length<T, C>,
+        .origin = c2tc_original_origin,
+        .recover_parent = is_same<T, C>() ? c2tc_single_original_recover_parent<T> : nullptr,
+        .delete = c2tc_alloc_delete<T, C>,
+    };
+    if (repr != nullptr && !repr->has_fixed_size)
+        c2tc_ptr_fail("byte_size requires a fixed byte representation");
+    struct C2TCOriginalFlags flags = { .shape = FieldSingle, .is_heap = is_heap,
+        .can_overwrite_byte = repr != nullptr ? repr->can_overwrite_byte : is_integral<T>(),
+        .vector_region = region == C2TCVecRootRegion };
+    struct C2TCSliceRoot root = { control, root_ops };
+    C2TCOriginalHandle handle = C2TCOriginalHandle::retain_weak_root(root, flags);
+    C2TCOriginalStorage state = { .owner = handle,
+        .repr = repr == nullptr ? C2TCByteReprOps::empty() : repr->clone() };
+    return OriginalAlloc::create(state, &ops);
+}
+
+_Owned struct C2TCFieldRoot;
+
+// 复用 SliceRoot 的真实根升级和原生借用；字节循环与普通数组共用。
+_Safe static struct C2TCSliceRoot c2tc_projected_source_root<Projection>(
+    const C2TCOriginalStorage *_Borrow state) {
+    if constexpr (__is_same(Projection, C2TCSliceParent)) {
+        return c2tc_metadata_prefix<C2TCSliceParent>(state->owner.metadata_ref())->source_root;
+    } else return c2tc_field_source_root(c2tc_borrow_field_root<struct C2TCOriginalFlags>(&_Const state->owner));
+}
+_Safe static struct StrongPtrStorage c2tc_original_projection<Projection>(
+    const C2TCOriginalStorage *_Borrow state) {
+    constexpr _Bool nested = is_same<Projection, C2TCSliceParent>();
+    struct StrongPtrStorage projection = {
+        .tag = nested ? PtrNested : PtrField, .control = nullptr, .offset = 0,
+        .nested_metadata = nested ? state->owner.metadata_ref() : nullptr,
+        .field_root = nested ? nullptr : c2tc_borrow_field_root<struct C2TCOriginalFlags>(&_Const state->owner),
+        .field = state->owner.coordinate(), .shape = (enum FieldShape)state->owner.get_tag().shape
+    };
+    return projection;
+}
+
+// 在调用者持有的根借用内重新定位元素和查询长度。
+_Owned struct C2TCProjectedSlice<T, _Bool Write> {
+_Private:
+    struct StrongPtrStorage projection;
+    void *value;
+    size_t count;
+_Public:
+    ~C2TCProjectedSlice(C2TCProjectedSlice<T, Write> this) {}
+
+    _Unsafe C2TCProjectedSlice<T, Write> from_root(struct StrongPtrStorage projection, void *value) {
+        C2TCProjectedSlice<T, Write> slice = { .projection = projection,
+            .value = value, .count = c2tc_kind_length_borrowed<T>(projection, value) };
+        return slice;
+    }
+    _Safe size_t length(const This *_Borrow this) { return this->count; }
+    _Safe const T *_Borrow get(const This *_Borrow this, size_t index) {
+        c2tc_original_check_range(this->count, index, 1, "Read is out of bounds for this element view.");
+        struct StrongPtrStorage projection = this->projection;
+        projection.offset = index;
+        _Unsafe return c2tc_kind_locate_in_borrow<T, false>(projection, (const void *_Borrow)this->value);
+    }
+    _Safe T *_Borrow get_mut(This *_Borrow this, size_t index) {
+        _Static_assert(Write, "a mutable projection needs a write borrow");
+        c2tc_original_check_range(this->count, index, 1, "Write is out of bounds for this element view.");
+        struct StrongPtrStorage projection = this->projection;
+        projection.offset = index;
+        _Unsafe return c2tc_kind_locate_in_borrow<T, true>(projection, (void *_Borrow)this->value);
+    }
+};
+
+// 在调用者持有的同一根借用中定位，原生切片和对象视图共用编解码循环。
+_Unsafe void c2tc_projected_access_bytes<T, Bytes, _Bool Write, Projection>(
+    const C2TCOriginalStorage *state, void *value, size_t offset, Bytes bytes) {
+    struct StrongPtrStorage projection = c2tc_original_projection<Projection>((const C2TCOriginalStorage *_Borrow)state);
+    const C2TCByteReprOps *_Borrow _Nullable repr = state->repr.has_fixed_size ? &_Const state->repr : nullptr;
+    if constexpr ((is_integral<T>() && !is_same<T, _Bool>()) || is_floating_point<T>()) {
+        if (c2tc_native_byte_storage<T>(repr)) {
+            struct C2TCByteStorage storage = c2tc_slice_byte_storage<T>(projection, value);
+            if (storage.data != nullptr) {
+                size_t length = bytes.length(), total = storage.length;
+                if constexpr (Write) c2tc_copy_byte_view(storage.view_mut().sub_mut(offset, total), bytes);
+                else c2tc_copy_byte_view(bytes, storage.view().sub(offset, total).sub(0, length));
+                return;
+            }
+        }
+    }
+    C2TCProjectedSlice<T, Write> slice = C2TCProjectedSlice<T, Write>::from_root(projection, value);
+    if constexpr (Write) c2tc_slice_write_container<T>(&_Mut slice, offset, bytes, repr);
+    else c2tc_slice_read_container<T>(&_Const slice, offset, bytes, repr);
+}
+_Unsafe size_t c2tc_projected_byte_length<T, Projection>(const C2TCOriginalStorage *_Borrow state, const void *borrowed) {
+    size_t width = state->repr.has_fixed_size ? state->repr.byte_size : sizeof(T);
+    struct StrongPtrStorage projection = c2tc_original_projection<Projection>(state);
+    if (borrowed != nullptr) return c2tc_checked_byte_len(c2tc_kind_length_borrowed<T>(projection, borrowed), width);
+    C2TCSliceStrong owner = C2TCSliceStrong::lock_source_root(c2tc_projected_source_root<Projection>(state));
+    // 单字段的长度查询只校验根存活。
+    if (projection.tag == PtrField && projection.shape == FieldSingle) return width;
+    C2TCNativeBorrow guard = owner.native_borrow(false);
+    size_t length = c2tc_checked_byte_len(c2tc_kind_length_borrowed<T>(projection, (const void *)guard.read()), width);
+    return length;
+}
+// 分配身份和元数据责任与元素类型无关。
+_Safe struct C2TCPointerPosition c2tc_projected_origin<Projection>(const C2TCOriginalStorage *_Borrow state) {
+    if constexpr (__is_same(Projection, C2TCSliceParent)) {
+        return c2tc_nested_origin(state->owner.metadata_ref(),
+            state->owner.coordinate(), state->owner.get_tag().shape == FieldVec);
+    }
+    else return c2tc_field_origin(rc_slot_borrow_as<C2TCFieldRoot, struct C2TCOriginalFlags>(&_Const state->owner),
+        state->owner.coordinate(), state->owner.get_tag().shape == FieldVec);
+}
+_Unsafe struct C2TCPointerRange c2tc_projected_source_range<T, Projection>(const C2TCOriginalStorage *_Borrow state) {
+    if constexpr (__is_same(Projection, C2TCSliceParent)) {
+        return c2tc_nested_source_range(state->owner.metadata_ref(), state->owner.coordinate(),
+            state->owner.get_tag().shape, state->repr.has_fixed_size ? state->repr.byte_size : sizeof(T));
+    } else {
+        if (state->owner.get_tag().shape != FieldVec)
+            return c2tc_field_source_range(c2tc_borrow_field_root<struct C2TCOriginalFlags>(&_Const state->owner));
+        return (struct C2TCPointerRange){ c2tc_projected_origin<Projection>(state),
+            c2tc_projected_byte_length<T, Projection>(state, nullptr) };
+    }
+}
+_Unsafe static void c2tc_projected_original_delete<Projection>(const C2TCOriginalStorage *_Borrow state) {
+    if constexpr (is_same<Projection, C2TCSliceParent>()) c2tc_nested_delete_at(state->owner.metadata_ref(), 0);
+    else c2tc_fail("Cannot free a field independently of its containing object.");
+}
+_Safe _Bool c2tc_projected_recover_parent<Projection>(const C2TCOriginalStorage *_Borrow state,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    if constexpr (is_same<Projection, C2TCSliceParent>()) {
+        return c2tc_nested_recover_parent(state->owner.metadata_ref(),
+            (enum FieldShape)state->owner.get_tag().shape, request, result);
+    } else {
+        return c2tc_field_recover_parent(c2tc_borrow_field_root<struct C2TCOriginalFlags>(&_Const state->owner),
+            state->owner.coordinate(), state->owner.get_tag().shape == FieldVec, request, result);
+    }
+}
+_Unsafe OriginalAlloc c2tc_projected_original_alloc<T, Projection>(void *control,
+    size_t field, enum FieldShape shape, const C2TCByteReprOps *_Borrow _Nullable repr) {
+    if (repr != nullptr && !repr->has_fixed_size)
+        c2tc_ptr_fail("byte_size requires a fixed byte representation");
+    C2TCOriginalHandle handle = C2TCOriginalHandle::retain_metadata(
+        control, (struct C2TCOriginalFlags){ .shape = shape }, field);
+    C2TCOriginalStorage state = { .owner = handle,
+        .repr = repr == nullptr ? C2TCByteReprOps::empty() : repr->clone() };
+    static const struct OriginalAllocOps ops = { .source_root = c2tc_projected_source_root<Projection>,
+        .read_bytes = c2tc_projected_access_bytes<T, SliceMut<unsigned char>, false, Projection>,
+        .read_object = c2tc_projected_access_bytes<T, C2TCObjectSliceMut, false, Projection>,
+        .write_object = c2tc_projected_access_bytes<T, C2TCObjectSlice, true, Projection>, .byte_length = c2tc_projected_byte_length<T, Projection>,
+        .origin = c2tc_projected_origin<Projection>, .source_range = c2tc_projected_source_range<T, Projection>,
+        .recover_parent = c2tc_projected_recover_parent<Projection>,
+        .delete = c2tc_projected_original_delete<Projection> };
+    return OriginalAlloc::create(state, &ops);
+}
+
+// 对应 OriginalAlloc::single/slice/field/nested 的统一适配入口。
+// Ptr 只导出借用内的标签快照，各构造函数按真实来源取得自己的弱责任。
+_Unsafe OriginalAlloc c2tc_value_original_alloc<T>(void *control, const C2TCByteReprOps *_Borrow _Nullable repr);
+_Unsafe OriginalAlloc c2tc_original_alloc_from_storage<T>(struct PtrStorage source,
+    const C2TCByteReprOps *_Borrow _Nullable repr) {
+    switch (source.tag) {
+        case PtrStackSingle: case PtrHeapSingle:
+            return c2tc_slice_original_alloc_erased<T, T>(source.control, source.tag == PtrHeapSingle, repr, 0, source.root_ops);
+        case PtrStackArray: case PtrHeapArray:
+            return c2tc_slice_original_alloc_erased<T, FixedArray<T>>(
+                source.control, source.tag == PtrHeapArray, repr, 0, source.root_ops);
+        case PtrStackVec:
+            return c2tc_slice_original_alloc_erased<T, Vec<T>>(
+                source.control, false, repr, source.field, source.root_ops);
+        case PtrField:
+            return c2tc_projected_original_alloc<T, C2TCFieldRoot>(source.control,
+                source.field + (source.shape == FieldSingle ? source.offset : 0), source.shape, repr);
+        case PtrNested:
+            return c2tc_projected_original_alloc<T, C2TCSliceParent>(source.control, source.field, source.shape, repr);
+        case PtrValueView: return c2tc_value_original_alloc<T>(source.control, repr);
+        case PtrNull: c2tc_ptr_fail("Cannot view the storage behind a null pointer.");
+        default: c2tc_ptr_fail("Cannot recover source storage from this pointer kind.");
+    }
+    c2tc_ptr_fail("Cannot recover source storage from this pointer kind.");
+}
+
+
+#endif

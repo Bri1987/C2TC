@@ -1,0 +1,60 @@
+#include "libc2tc.th"
+
+_Safe Ptr<unsigned char> make_bytes(void) {
+    Vec<unsigned char> values = Vec<unsigned char>::new();
+    values.push(1);
+    values.push(2);
+    values.push(3);
+    values.push(4);
+    values.push(5);
+    FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(values);
+    return Ptr<unsigned char>::alloc_array(array);
+}
+
+_Safe unsigned char read_at(const Ptr<unsigned char> * _Borrow base,
+                            size_t offset) {
+    Ptr<unsigned char> item = base->offset_by((ptrdiff_t)offset);
+    unsigned char value = item.read();
+    return value;
+}
+
+_Safe int check_overlap(void) {
+    Ptr<unsigned char> base = make_bytes();
+    Ptr<unsigned char> second = base.offset_by(1);
+    second.memcpy(&_Const base, 4);
+    int result = 0;
+    if (read_at(&_Const base, 0) != 1 || read_at(&_Const base, 1) != 1 ||
+        read_at(&_Const base, 2) != 2 || read_at(&_Const base, 3) != 3 ||
+        read_at(&_Const base, 4) != 4) result = 1;
+
+    base.memcpy(&_Const second, 4);
+    if (read_at(&_Const base, 0) != 1 || read_at(&_Const base, 1) != 2 ||
+        read_at(&_Const base, 2) != 3 || read_at(&_Const base, 3) != 4 ||
+        read_at(&_Const base, 4) != 4) result = 2;
+    base.delete();
+    return result;
+}
+
+_Safe int check_fill_compare(void) {
+    Ptr<unsigned char> left = make_bytes();
+    Ptr<unsigned char> right = make_bytes();
+    Ptr<unsigned char> second = left.offset_by(1);
+    second.memset(7, 3);
+    int result = 0;
+    if (read_at(&_Const left, 0) != 1 || read_at(&_Const left, 1) != 7 ||
+        read_at(&_Const left, 2) != 7 || read_at(&_Const left, 3) != 7 ||
+        read_at(&_Const left, 4) != 5) result = 3;
+    int greater = left.memcmp(&_Const right, 5);
+    int less = right.memcmp(&_Const left, 5);
+    int equal = left.memcmp(&_Const left, 5);
+    if (greater != 5 || less != -5 || equal != 0) result = 4;
+    left.delete();
+    right.delete();
+    return result;
+}
+
+_Safe int main(void) {
+    int result = check_overlap();
+    if (result != 0) return result;
+    return check_fill_compare();
+}

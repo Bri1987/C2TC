@@ -1,0 +1,64 @@
+#include "stat_basic.th"
+#include <string.h>
+
+_Safe int stat_basic(void);
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+
+    if (argc == 2) {
+        unsigned char bytes[sizeof(Stat) - 1] = {0};
+        C2TCByteRepr<Stat> repr = c2tc_stat_byte_repr();
+        Stat invalid = c2tc_byte_repr_from<Stat>(&_Const repr,
+            Slice<unsigned char>::new((const unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+        return 1;
+    }
+    if (argc == 3) {
+        Ptr<Stat> root = Ptr<Stat>::alloc((Stat){0});
+        size_t offset = offsetof(struct stat, st_mtime);
+        Ptr<int64_t> field = c2tc_field_ptr<Stat, int64_t>(&_Const root, Stat::record(), offset);
+        root.delete(); int64_t value = field.read(); return (int)value;
+    }
+    if (argc == 4) {
+        unsigned char bytes[sizeof(Stat) - 1] = {0}; Stat value = {0};
+        C2TCByteRepr<Stat> repr = c2tc_stat_byte_repr();
+        c2tc_byte_repr_to<Stat>(&_Const repr, &_Const value,
+            SliceMut<unsigned char>::new((unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+        return 1;
+    }
+    int result = stat_basic(); if (result) return result;
+    {
+        struct stat raw;
+        if (c2tc_stat_test_fill(&raw) != 0) return 21;
+        // 纳秒是源记录真实字段；原生值和字节往返都必须保留。
+        raw.st_size = -37; raw.st_atim.tv_sec = -41;
+        raw.st_atim.tv_nsec = 123456789; raw.st_mtim.tv_nsec = 987654321; raw.st_ctim.tv_nsec = 42;
+        unsigned char bytes[sizeof(struct stat)] = {0};
+        memcpy(bytes, &raw, sizeof(raw));
+        __typeof(c2tc_stat_byte_repr()) repr = c2tc_stat_byte_repr();
+        Stat value = c2tc_byte_repr_from<Stat>(&_Const repr, Slice<unsigned char>::new((const unsigned char *_Borrow)&bytes[0], sizeof(bytes)));
+        struct C2TCStatExpected expected; c2tc_stat_test_extract(&raw, &expected);
+        if (repr.byte_size != sizeof(raw) || stat_check_other(&_Const value, &_Const expected) != 0) return 22;
+        unsigned char output[sizeof(struct stat)]; memset(output, 0xa5, sizeof(output));
+        c2tc_byte_repr_to<Stat>(&_Const repr, &_Const value, SliceMut<unsigned char>::new((unsigned char *_Borrow)&output[0], sizeof(output)));
+        if (memcmp(output, bytes, sizeof(bytes)) != 0) return 23;
+        struct stat encoded; memcpy(&encoded, output, sizeof(encoded));
+        Stat decoded = encoded;
+        if (decoded.st_atim.tv_nsec != 123456789 || decoded.st_mtim.tv_nsec != 987654321 || decoded.st_ctim.tv_nsec != 42) return 26;
+        if (stat_check_other(&_Const decoded, &_Const expected) != 0) return 24;
+        Value<Stat> owner = Value<Stat>::new(RefCell<Stat>::new(value));
+        Ptr<Stat> root = Ptr<Stat>::from_stack_single(&_Const owner);
+        Ptr<int64_t> modified = c2tc_field_ptr<Stat, int64_t>(&_Const root, Stat::record(), offsetof(struct stat, st_mtime));
+        modified.write(-42);
+        typedef __typeof__(((Stat){0}).st_mtim.tv_nsec) NativeNanos;
+        Ptr<NativeNanos> nanos = c2tc_field_ptr<Stat, NativeNanos>(&_Const root, Stat::record(), offsetof(Stat, st_mtim.tv_nsec));
+        nanos.write(7654321);
+        Ptr<Timespec> timestamp = c2tc_field_ptr<Stat, Timespec>(&_Const root, Stat::record(), offsetof(Stat, st_mtim));
+        Timespec read_timestamp = timestamp.read();
+        if (read_timestamp.tv_sec != -42 || read_timestamp.tv_nsec != 7654321) return 27;
+        Stat clone = root.read();
+        if (clone.st_mtime != -42 || clone.st_size != -37) return 25;
+    }
+    return 0;
+
+    }
+}

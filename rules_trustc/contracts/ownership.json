@@ -1,0 +1,10 @@
+{
+  "contracts": [
+    { "symbol": "getenv", "return": "nonowning", "lifetime": "until-environment-mutation" },
+    { "symbol": "strdup", "return": "owned", "deallocator": "free" },
+    { "symbol": "strndup", "return": "owned", "deallocator": "free" },
+    { "symbol": "getline", "return": "owned", "deallocator": "free", "arg_out": 0 },
+    { "symbol": "asprintf", "return": "owned", "deallocator": "free", "arg_out": 0 },
+    { "symbol": "vasprintf", "return": "owned", "deallocator": "free", "arg_out": 0 }
+  ]
+}

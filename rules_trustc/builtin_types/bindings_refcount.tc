@@ -1,0 +1,7 @@
+#include "common/bindings.th"
+#include "void.th"
+
+C2TC_TYPE_RULE(t221, (AnyPtr), c2tc_any_null())
+C2TC_TYPE_RULE(t222, (AnyPtr), c2tc_any_null())
+C2TC_TYPE_RULE(t223, (AnyPtr), c2tc_any_null())
+C2TC_TYPE_RULE(t224, (AnyPtr), c2tc_any_null())

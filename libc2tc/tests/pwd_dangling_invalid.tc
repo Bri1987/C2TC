@@ -1,0 +1,11 @@
+#include "pwd/shim.th"
+
+_Safe int pwd_dangling(void) {
+    _Unsafe {
+        Passwd user = (Passwd){.pw_name = Ptr<char>::alloc(0), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()};
+        Passwd copy = user.clone();
+        user.pw_name.delete();
+        int value = (int)copy.pw_name.read();
+        return value;
+    }
+}

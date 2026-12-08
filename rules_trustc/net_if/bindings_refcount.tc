@@ -1,0 +1,4 @@
+#include "common/bindings.th"
+#include "net_if/net_if.th"
+
+C2TC_RULE(f1, refcount_if_nametoindex)

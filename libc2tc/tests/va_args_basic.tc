@@ -1,0 +1,141 @@
+#include "va_args_fixture.th"
+#include "libc2tc_macros.th"
+
+_Safe int plus_one(int value) { return value + 1; }
+// 复用旧 va_args_basic 的数据和跨文件取参，游标改为新版 Ptr<VaArg>。
+_Safe int check_cursor(void) {
+    Value<int> target = Value<int>::new(RefCell<int>::new(42));
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const target);
+    F function = plus_one;
+    Vec<VaArg> values = Vec<VaArg>::new();
+    values.push(c2tc_va_from_integer<int>(-7));
+    values.push(c2tc_va_from_integer<unsigned long>(19));
+    values.push(c2tc_va_from_float<float>(2.5f));
+    values.push(c2tc_va_from_ptr<int>(pointer.clone()));
+    values.push(c2tc_va_from_raw<F>(function));
+    values.push(c2tc_va_from_integer<int>(9));
+    int raw_value = 17;
+    _Unsafe values.push(c2tc_va_from_raw<int *>(&raw_value));
+    FixedArray<VaArg> input = FixedArray<VaArg>::from_vec(values);
+    {
+        Value<FixedArray<VaArg>> owner = Value<FixedArray<VaArg>>::new(RefCell<FixedArray<VaArg>>::new(input));
+        Ptr<VaArg> cursor = Ptr<VaArg>::from_stack_array(&_Const owner);
+        if (c2tc_va_arg<int>(&_Mut cursor, c2tc_va_get_integer<int>) != -7) return 1;
+        Ptr<VaArg> copied = cursor.clone();
+        if (c2tc_va_arg<unsigned long>(&_Mut copied, c2tc_va_get_integer<unsigned long>) != 19) return 2;
+        if (c2tc_va_arg<unsigned long>(&_Mut cursor, c2tc_va_get_integer<unsigned long>) != 19) return 3;
+        if (c2tc_va_arg<double>(&_Mut cursor, c2tc_va_get_float<double>) != 2.5) return 4;
+        {
+            Ptr<int> recovered = c2tc_va_arg<Ptr<int>>(&_Mut cursor, c2tc_va_get_ptr<int>);
+            if (recovered.read() != 42 || target.weak_ref_count() != 3) return 5;
+        }
+        if (target.weak_ref_count() != 2) return 6;
+        F recovered_fn = nullptr;
+        {
+            StrongPtr<VaArg> root = cursor.upgrade();
+            BorrowRef<VaArg> guard = root.borrow();
+            _Unsafe recovered_fn = c2tc_va_get_raw<F>(guard.deref());
+        }
+        cursor.advance(1);
+        _Unsafe int called = recovered_fn(5);
+        if (called != 6) return 7;
+        if (va_args_read_next(&_Mut cursor) != 9) return 8;
+        _Unsafe int *raw = nullptr;
+        {
+            StrongPtr<VaArg> root = cursor.upgrade();
+            BorrowRef<VaArg> guard = root.borrow();
+            _Unsafe raw = c2tc_va_get_raw<int *>(guard.deref());
+        }
+        cursor.advance(1);
+        _Unsafe if (raw != &raw_value) return 9;
+        if (owner.strong_ref_count() != 1 || owner.weak_ref_count() != 2) return 10;
+        if (c2tc_va_arg<double>(&_Mut copied, c2tc_va_get_float<double>) != 2.5) return 11;
+    }
+    if (target.strong_ref_count() != 1 || target.weak_ref_count() != 1) return 12;
+    return 0;
+}
+
+_Safe int check_scalars(void) {
+    VaArg small = c2tc_va_from_integer<signed char>(-4);
+    VaArg usmall = c2tc_va_from_integer<unsigned short>(65535);
+    VaArg wide = c2tc_va_from_integer<int64_t>(INT64_MIN);
+    VaArg uwide = c2tc_va_from_integer<uint64_t>(UINT64_MAX);
+    VaArg floating = c2tc_va_from_float<double>(3.75);
+    if (small.tag() != VaInt || usmall.tag() != VaUInt || wide.tag() != VaLong || uwide.tag() != VaULong || floating.tag() != VaFloat) return 20;
+    if (c2tc_va_get_integer<int>(&_Const small) != -4 || c2tc_va_get_integer<unsigned int>(&_Const usmall) != 65535) return 21;
+    if (c2tc_va_get_integer<uint64_t>(&_Const wide) != (uint64_t)INT64_MIN || c2tc_va_get_integer<int64_t>(&_Const uwide) != -1) return 22;
+    if (c2tc_va_get_float<double>(&_Const small) != -4.0 || c2tc_va_get_float<float>(&_Const floating) != 3.75f) return 23;
+    long double exact = 0x1.000000000000001p0L;
+    VaArg extended = c2tc_va_from_float<long double>(exact);
+    VaArg extended_copy = extended.clone();
+    if (c2tc_va_get_float<long double>(&_Const extended_copy) != exact) return 29;
+    VaArg clone = wide.clone();
+    if (c2tc_va_get_integer<int64_t>(&_Const clone) != INT64_MIN) return 24;
+    VaArg record = va_args_make_record(31); VaArg record_copy = record.clone();
+    VaPod pod = va_args_read_record(&_Const record_copy); if (pod.value != 31) return 25;
+    F null = nullptr; VaArg null_arg = c2tc_va_from_raw<F>(null);
+    _Unsafe F recovered = c2tc_va_get_raw<F>(&_Const null_arg); if (recovered != nullptr) return 28;
+    return 0;
+}
+
+static int drops = 0;
+static int clones = 0;
+_Owned struct VaOwned {
+_Public:
+    Ptr<int> pointer;
+    int value;
+    ~VaOwned(VaOwned this) { _Unsafe ++drops; }
+};
+_Safe VaOwned VaOwned::clone(const This *_Borrow this) {
+    _Unsafe ++clones;
+    VaOwned result = {this->pointer.clone(), this->value}; return result;
+}
+C2TC_DEFINE_VA_ARG(VaOwned)
+_Safe int check_records(void) {
+    Value<int> root = Value<int>::new(RefCell<int>::new(10));
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const root);
+    {
+        VaOwned owned = {pointer.clone(), 7}; VaArg arg = owned.to_va_arg();
+        {
+            VaArg copy = arg.clone();
+            _Unsafe unsigned count = c2tc_rc_strong_count<VaOwned>(arg.record_state()->identity());
+            if (count != 2) return 30;
+            if (clones != 0 || drops != 0 || root.weak_ref_count() != 2) return 31;
+            {
+                VaOwned recovered = c2tc_va_record_get<VaOwned>(&_Const copy);
+                if (recovered.value != 7 || recovered.pointer.read() != 10 || clones != 1 || root.weak_ref_count() != 3) return 32;
+            }
+            if (drops != 1 || root.weak_ref_count() != 2) return 33;
+        }
+        if (drops != 1) return 34;
+        va_args_drop_record(arg);
+        if (drops != 2 || root.weak_ref_count() != 1) return 35;
+    }
+    return 0;
+}
+
+// 数组 Clone 只共享 VaArg 的 Rc；记录负载在最后一次引用结束后释放。
+_Safe int check_array_lifetime(void) {
+    Value<int> root = Value<int>::new(RefCell<int>::new(10));
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const root);
+    int old_drops = drops; int old_clones = clones;
+    {
+        Vec<VaArg> values = Vec<VaArg>::new();
+        VaOwned record = {pointer.clone(), 8}; values.push(record.to_va_arg());
+        FixedArray<VaArg> input = FixedArray<VaArg>::from_vec(values);
+        FixedArray<VaArg> copy = input.clone();
+        if (drops != old_drops || clones != old_clones || root.weak_ref_count() != 2) return 50;
+        Value<FixedArray<VaArg>> owner = Value<FixedArray<VaArg>>::new(RefCell<FixedArray<VaArg>>::new(input));
+        Ptr<VaArg> cursor = Ptr<VaArg>::from_stack_array(&_Const owner);
+        VaOwned recovered = c2tc_va_arg<VaOwned>(&_Mut cursor, VaOwned::get_va_arg);
+        if (recovered.pointer.read() != 10 || recovered.value != 8 || clones != old_clones + 1) return 51;
+    }
+    if (drops != old_drops + 2 || root.weak_ref_count() != 1) return 52;
+    return 0;
+}
+_Safe int main(void) {
+    int result = check_cursor(); if (result != 0) return result;
+    result = check_scalars(); if (result != 0) return result;
+    result = check_records(); if (result != 0) return result;
+    return check_array_lifetime();
+}

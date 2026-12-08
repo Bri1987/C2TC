@@ -1,0 +1,64 @@
+#include "field.th"
+
+// The entries live inside their metadata allocations. Each allocation keeps
+// its key valid through a weak source root or an owning parent projection.
+enum { C2TCFieldIndexBuckets = 64 };
+static _Thread_local struct C2TCFieldIndexEntry *c2tc_field_roots[C2TCFieldIndexBuckets];
+static _Thread_local struct C2TCFieldIndexEntry *c2tc_nested_records[C2TCFieldIndexBuckets];
+
+_Unsafe static struct C2TCFieldIndexEntry **c2tc_field_index_bucket(const struct C2TCFieldIndexKey *key) {
+    uintptr_t source = key->source >> 3;
+    uintptr_t hash = source ^ (source >> 11);
+    if (key->source_tag == PtrNested) {
+        hash ^= key->source_coordinate ^ (key->detail.nested.parent_field >> 3);
+        return &c2tc_nested_records[hash % C2TCFieldIndexBuckets];
+    }
+    return &c2tc_field_roots[hash % C2TCFieldIndexBuckets];
+}
+
+_Unsafe static struct C2TCFieldIndexEntry *c2tc_find_field_index(struct C2TCFieldIndexEntry *entry,
+    const struct C2TCFieldIndexKey *key) {
+    for (; entry != nullptr; entry = entry->next) {
+        const struct C2TCFieldIndexKey *current = &entry->key;
+        if (current->source_tag != key->source_tag || current->source != key->source ||
+            current->source_coordinate != key->source_coordinate ||
+            current->layout.type_token != key->layout.type_token || current->layout.byte_size != key->layout.byte_size ||
+            current->layout.record_at != key->layout.record_at)
+            continue;
+        if (key->source_tag == PtrNested) {
+            if (current->detail.nested.parent_field != key->detail.nested.parent_field ||
+                current->detail.nested.element_stride != key->detail.nested.element_stride)
+                continue;
+        } else if (current->detail.root_type != key->detail.root_type) {
+            continue;
+        }
+        return entry;
+    }
+    return nullptr;
+}
+
+_Unsafe ErasedRc c2tc_lookup_field_index(struct C2TCFieldIndexKey key) {
+    struct C2TCFieldIndexEntry *entry = c2tc_find_field_index(*c2tc_field_index_bucket(&key), &key);
+    if (entry == nullptr) return ErasedRc::empty();
+    return ErasedRc::retain(entry->control);
+}
+
+_Unsafe ErasedRc c2tc_publish_field_index(ErasedRc candidate, struct C2TCFieldIndexEntry *entry) {
+    struct C2TCFieldIndexEntry **head = c2tc_field_index_bucket(&entry->key);
+    // An allocator may reenter projection between the lookup and publication.
+    struct C2TCFieldIndexEntry *existing = c2tc_find_field_index(*head, &entry->key);
+    if (existing != nullptr) return ErasedRc::retain(existing->control);
+
+    entry->control = candidate.identity();
+    entry->previous = head;
+    entry->next = *head;
+    if (*head != nullptr) (*head)->previous = &entry->next;
+    *head = entry;
+    return candidate;
+}
+
+_Unsafe void c2tc_unlink_field_index(const struct C2TCFieldIndexEntry *entry) {
+    if (entry->previous == nullptr) return;
+    *entry->previous = entry->next;
+    if (entry->next != nullptr) entry->next->previous = entry->previous;
+}

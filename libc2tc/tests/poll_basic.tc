@@ -1,0 +1,40 @@
+#include "poll_basic.th"
+
+_Static_assert(__builtin_types_compatible_p(Pollfd, struct pollfd), "Pollfd uses the native C type");
+
+_Safe int poll_basic(void) {
+    Pollfd item = (Pollfd){0};
+    if (item.fd != 0 ||
+        item.events != 0 ||
+        item.revents != 0)
+        return 4;
+    {
+        item.fd = 17;
+        item.events = 5;
+    }
+    if (poll_check_other(&_Const item) != 0) return 5;
+    Pollfd copy = item;
+    {
+        item.fd = 19;
+    }
+    if (copy.fd != 17 ||
+        item.fd != 19)
+        return 6;
+
+    Value<Pollfd> owner = Value<Pollfd>::new(
+        RefCell<Pollfd>::new(copy));
+    Ptr<Pollfd> ptr = Ptr<Pollfd>::from_stack_single(&_Const owner);
+    {
+        StrongPtr<Pollfd> guard_root = ptr.upgrade();
+        BorrowMut<Pollfd> guard = guard_root.borrow_mut();
+        guard.deref()->events = 7;
+    }
+    {
+        StrongPtr<Pollfd> guard_root = ptr.upgrade();
+        BorrowRef<Pollfd> guard = guard_root.borrow();
+        if (guard.deref()->events != 7)
+            return 7;
+    }
+    if (copy.events != 5) return 8;
+    return 0;
+}

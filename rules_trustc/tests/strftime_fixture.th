@@ -1,0 +1,6 @@
+#ifndef C2TC_STRFTIME_FIXTURE_H
+#define C2TC_STRFTIME_FIXTURE_H
+#include "time/time.th"
+_Unsafe _Bool strftime_expect(size_t index, int year, int month, int day, int hour, int minute, int second, const char *pattern);
+_Safe int strftime_cases(void);
+#endif

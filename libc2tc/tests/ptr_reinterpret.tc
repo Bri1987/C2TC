@@ -1,0 +1,174 @@
+#include "libc2tc.th"
+
+_Safe int check_single(void) {
+    Ptr<int> null_ptr = Ptr<int>::null();
+    Ptr<unsigned char> null_bytes =
+        c2tc_reinterpret_cast<int, unsigned char>(&_Const null_ptr);
+    if (!null_bytes.is_null()) return 9;
+
+    Value<unsigned int> owner =
+        Value<unsigned int>::new(RefCell<unsigned int>::new(0x01020304u));
+    ValueWeak<unsigned int> weak =
+        ValueWeak<unsigned int>::new(&_Const owner);
+    Ptr<unsigned int> word =
+        Ptr<unsigned int>::from_kind(PtrKind<unsigned int>::stack_single(weak));
+    Ptr<unsigned char> bytes =
+        c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    Ptr<unsigned char> second = bytes.offset_by(1);
+    unsigned char expected;
+    {
+        RefImmut<unsigned int> guard = owner.deref()->borrow_immut();
+        unsigned int snapshot = *guard.deref();
+        unsigned char raw[sizeof(unsigned int)];
+        _Unsafe __builtin_memcpy(raw, &snapshot, sizeof(snapshot));
+        expected = raw[1];
+    }
+    {
+        StrongPtr<unsigned char> strong = second.upgrade();
+        BorrowRef<unsigned char> ref = strong.borrow();
+        if (*ref.deref() != expected) return 1;
+    }
+    second.write(0x7fu);
+    {
+        RefImmut<unsigned int> guard = owner.deref()->borrow_immut();
+        unsigned int snapshot = *guard.deref();
+        unsigned char raw[sizeof(unsigned int)];
+        _Unsafe __builtin_memcpy(raw, &snapshot, sizeof(snapshot));
+        if (raw[1] != 0x7fu) return 2;
+    }
+    Ptr<unsigned char> same =
+        c2tc_reinterpret_cast<unsigned char, unsigned char>(&_Const bytes);
+    if (!same.eq(&_Const bytes)) return 3;
+    return 0;
+}
+
+_Safe int check_array(void) {
+    Vec<unsigned int> values = Vec<unsigned int>::new();
+    values.push(0x01020304u);
+    values.push(0x05060708u);
+    FixedArray<unsigned int> fixed = FixedArray<unsigned int>::from_vec(values);
+    Value<FixedArray<unsigned int>> owner =
+        Value<FixedArray<unsigned int>>::new(
+            RefCell<FixedArray<unsigned int>>::new(fixed));
+    ValueWeak<FixedArray<unsigned int>> weak =
+        ValueWeak<FixedArray<unsigned int>>::new(&_Const owner);
+    Ptr<unsigned int> words =
+        Ptr<unsigned int>::from_kind(PtrKind<unsigned int>::stack_array(weak));
+    Ptr<unsigned char> bytes =
+        c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const words);
+    Ptr<unsigned char> boundary = bytes.offset_by(sizeof(unsigned int) - 1);
+    Ptr<unsigned short> crossing =
+        c2tc_reinterpret_cast<unsigned char, unsigned short>(&_Const boundary);
+    {
+        StrongPtr<unsigned short> strong = crossing.upgrade();
+        BorrowRef<unsigned short> ref = strong.borrow();
+        unsigned short actual = *ref.deref();
+        unsigned char expected_bytes[2];
+        {
+            RefImmut<FixedArray<unsigned int>> guard = owner.deref()->borrow_immut();
+            unsigned int left = *guard.deref()->get(0);
+            unsigned int right = *guard.deref()->get(1);
+            unsigned char left_bytes[sizeof(unsigned int)];
+            unsigned char right_bytes[sizeof(unsigned int)];
+            _Unsafe {
+                __builtin_memcpy(left_bytes, &left, sizeof(left));
+                __builtin_memcpy(right_bytes, &right, sizeof(right));
+            }
+            expected_bytes[0] = left_bytes[3];
+            expected_bytes[1] = right_bytes[0];
+        }
+        unsigned short expected;
+        _Unsafe __builtin_memcpy(&expected, expected_bytes, sizeof(expected));
+        if (actual != expected) return 4;
+    }
+    crossing.write(0x1234u);
+    {
+        RefImmut<FixedArray<unsigned int>> guard = owner.deref()->borrow_immut();
+        unsigned char actual_bytes[2];
+        unsigned int left = *guard.deref()->get(0);
+        unsigned int right = *guard.deref()->get(1);
+        unsigned char left_bytes[sizeof(unsigned int)];
+        unsigned char right_bytes[sizeof(unsigned int)];
+        _Unsafe {
+            __builtin_memcpy(left_bytes, &left, sizeof(left));
+            __builtin_memcpy(right_bytes, &right, sizeof(right));
+        }
+        actual_bytes[0] = left_bytes[3];
+        actual_bytes[1] = right_bytes[0];
+        unsigned short actual;
+        _Unsafe __builtin_memcpy(&actual, actual_bytes, sizeof(actual));
+        if (actual != 0x1234u) return 5;
+    }
+    return 0;
+}
+
+_Safe int check_vec_and_heap(void) {
+    Vec<int> values = Vec<int>::new();
+    values.push(17);
+    values.push(23);
+    Value<Vec<int>> owner = Value<Vec<int>>::new(RefCell<Vec<int>>::new(values));
+    Ptr<Vec<int>> container = Ptr<Vec<int>>::from_stack_single(&_Const owner);
+    Ptr<int> words = c2tc_vec_decay<int>(&_Const container);
+    Ptr<int> second = words.offset_by(1);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const second);
+    Ptr<int> recovered = c2tc_reinterpret_cast<unsigned char, int>(&_Const bytes);
+    {
+        StrongPtr<int> strong = recovered.upgrade();
+        BorrowRef<int> ref = strong.borrow();
+        if (*ref.deref() != 23) return 6;
+    }
+    recovered.write(29);
+    {
+        RefImmut<Vec<int>> guard = owner.deref()->borrow_immut();
+        if (*guard.deref()->get(1) != 29) return 7;
+    }
+
+    Ptr<int> heap = Ptr<int>::alloc(31);
+    Ptr<unsigned char> heap_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const heap);
+    heap.delete();
+    _Bool is_null = heap_bytes.is_null();
+    if (is_null) return 8;
+
+    Ptr<int> second_heap = Ptr<int>::alloc(37);
+    Ptr<unsigned char> second_bytes =
+        c2tc_reinterpret_cast<int, unsigned char>(&_Const second_heap);
+    second_bytes.delete();
+
+    Vec<int> array_values = Vec<int>::new();
+    array_values.push(41);
+    FixedArray<int> fixed = FixedArray<int>::from_vec(array_values);
+    Ptr<int> heap_array = Ptr<int>::alloc_array(fixed);
+    Ptr<unsigned char> array_bytes =
+        c2tc_reinterpret_cast<int, unsigned char>(&_Const heap_array);
+    array_bytes.delete();
+    return 0;
+}
+
+_Safe int check_bool(void) {
+    Value<_Bool> owner = Value<_Bool>::new(RefCell<_Bool>::new(0));
+    ValueWeak<_Bool> weak = ValueWeak<_Bool>::new(&_Const owner);
+    Ptr<_Bool> flag = Ptr<_Bool>::from_kind(PtrKind<_Bool>::stack_single(weak));
+    Ptr<unsigned char> byte =
+        c2tc_reinterpret_cast<_Bool, unsigned char>(&_Const flag);
+    byte.write(0x7fu);
+    {
+        RefImmut<_Bool> guard = owner.deref()->borrow_immut();
+        if (!*guard.deref()) return 10;
+    }
+    byte.write(0);
+    {
+        RefImmut<_Bool> guard = owner.deref()->borrow_immut();
+        if (*guard.deref()) return 11;
+    }
+    return 0;
+}
+
+_Safe int main(void) {
+    int result = check_single();
+    if (result != 0) return result;
+    result = check_array();
+    if (result != 0) return result;
+    result = check_vec_and_heap();
+    if (result != 0) return result;
+    return check_bool();
+}

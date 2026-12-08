@@ -1,0 +1,32 @@
+#include "string_literal_fixture.th"
+#include <pthread.h>
+
+_Safe Ptr<unsigned char> c2tc_test_literal_other(void) {
+    unsigned char contents[2] = {'h', 'i'};
+    _Unsafe Slice<unsigned char> view = Slice<unsigned char>::new((const unsigned char *_Borrow)&contents[0], 2);
+    Ptr<unsigned char> result = c2tc_from_string_literal<unsigned char, unsigned char>(view); return result;
+}
+_Safe Ptr<uint16_t> c2tc_test_utf16_other(void) {
+    uint16_t contents[1] = {0x20ac};
+    _Unsafe Slice<uint16_t> view = Slice<uint16_t>::new((const uint16_t *_Borrow)&contents[0], 1);
+    Ptr<uint16_t> result = c2tc_from_string_literal<uint16_t, uint16_t>(view); return result;
+}
+// 仅用原生 pthread 验证运行库 TLS；不代表源 C 的多线程转译已接入。
+_Unsafe static void *literal_worker<T>(void *main_control) {
+    T contents[2] = {(T)'h', (T)'i'};
+    Slice<T> view = Slice<T>::new((const T *_Borrow)&contents[0], 2);
+    Ptr<T> pointer = c2tc_from_string_literal<T, T>(view);
+    if (pointer.storage().control == main_control) abort();
+    Ptr<T> *_Owned boxed = safe_malloc(pointer);
+    return (void *)__move_to_raw(boxed);
+}
+_Safe static Ptr<T> expired_literal<T>(void *main_control) {
+    _Unsafe {
+        pthread_t worker; void *raw = NULL;
+        if (pthread_create(&worker, NULL, literal_worker<T>, main_control) != 0 || pthread_join(worker, &raw) != 0 || raw == NULL) abort();
+        Ptr<T> *_Owned boxed = __take_from_raw((Ptr<T> *)raw);
+        Ptr<T> result = *boxed; safe_free((void *_Owned)boxed); return result;
+    }
+}
+_Safe Ptr<unsigned char> c2tc_test_expired_u8(void *main_control) { Ptr<unsigned char> result = expired_literal<unsigned char>(main_control); return result; }
+_Safe Ptr<uint16_t> c2tc_test_expired_u16(void) { Ptr<uint16_t> result = expired_literal<uint16_t>(nullptr); return result; }

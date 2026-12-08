@@ -1,0 +1,19 @@
+#include "socket_repr_basic.th"
+_Safe int socket_check_repr(void);
+_Safe int check_socket_record(void) {
+    SockaddrIn6 value = (SockaddrIn6){ .sin6_family = 0, .sin6_port = 0, .sin6_flowinfo = 0, .sin6_addr = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) }, .sin6_scope_id = 0 };
+    Value<SockaddrIn6> owner = Value<SockaddrIn6>::new(RefCell<SockaddrIn6>::new(value));
+    Ptr<SockaddrIn6> root = Ptr<SockaddrIn6>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> address = c2tc_array_field_ptr<SockaddrIn6, unsigned char>(&_Const root, SockaddrIn6::record(), 8);
+    address.write_at(15, 42);
+    Ptr<uint32_t> scope = c2tc_field_ptr<SockaddrIn6, uint32_t>(&_Const root, SockaddrIn6::record(), 24);
+    scope.write(7);
+    StrongPtr<SockaddrIn6> held_root = root.upgrade();
+    BorrowRef<SockaddrIn6> held = held_root.borrow();
+    if (*held.deref()->sin6_addr.s6_addr_bytes.get(15) != 42 || held.deref()->sin6_scope_id != 7) return 40;
+    return 0;
+}
+_Safe int main(void) {
+    int result = socket_check_repr(); if (result) return result;
+    result = check_socket_record(); return result;
+}

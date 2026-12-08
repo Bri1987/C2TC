@@ -1,0 +1,89 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <fnmatch.h>
+#include "locale/locale.th"
+#include "net_if/net_if.th"
+#include "ioctl/ioctl.th"
+#include "compat.th"
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
+#include <stdlib.h>
+
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Unsafe static _Bool equals(const Ptr<char> *_Borrow value, const char *expected) {
+    Vec<unsigned char> bytes = value->to_c_u8_bytes(); if (bytes.length() != strlen(expected)) return false;
+    for (size_t i = 0; i < bytes.length(); ++i) if (*bytes.get(i) != (unsigned char)expected[i]) return false;
+    return true;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc == 2) return refcount_if_nametoindex(Ptr<char>::null());
+        if (argc == 3) { Ptr<char> name = text("lo"); name.delete(); return refcount_if_nametoindex(name); }
+        if (argc == 4) { Ptr<char> name = text("lo"); StrongPtr<char> held_root = name.upgrade(); BorrowMut<char> held = held_root.borrow_mut(); unsigned int index = refcount_if_nametoindex(name); int value = *held.deref(); return (int)index + value; }
+        if (argc == 5) { Ptr<char> value = refcount_setlocale(LC_ALL, Ptr<char>::null()); value.delete(); return 0; }
+        if (argc == 6) {
+            Vec<VaArg> values = Vec<VaArg>::new();
+            VaArg a = VaArg::from_int(42), b = VaArg::from_ulong(9); values.push(a); values.push(b);
+            Slice<VaArg> args = Slice<VaArg>::new(values.get(0), values.length());
+            return refcount_ioctl(-9, UINT64_C(18446744073709551615), args);
+        }
+        if (argc == 7) { Ptr<char> name = text("C"); name.delete(); Ptr<char> result = refcount_setlocale(LC_ALL, name); _Bool empty = result.is_null(); return empty; }
+        if (argc == 8) { Ptr<char> name = text("C"); StrongPtr<char> held_root = name.upgrade(); BorrowMut<char> held = held_root.borrow_mut(); Ptr<char> result = refcount_setlocale(LC_ALL, name); int byte = *held.deref(); _Bool empty = result.is_null(); return byte + empty; }
+        // 无 NUL：整段缓冲作为字符串视图；值为有效 locale 时 setlocale 成功。
+        if (argc == 9) { Ptr<char> name = Ptr<char>::alloc('C'); Ptr<char> result = refcount_setlocale(LC_ALL, name); _Bool empty = result.is_null(); return empty ? 1 : 0; }
+        if (fnmatch("*.[ch]", "file.c", 0) != 0 ||
+            fnmatch("*.c", "d/file.c", FNM_PATHNAME) != FNM_NOMATCH ||
+            fnmatch("F*.C", "file.c", FNM_CASEFOLD) != 0) return 1;
+        char *native = setlocale(LC_ALL, "C"); if (native == NULL || strcmp(native, "C")) return 2;
+        if (setlocale(LC_ALL, "cpp2trustc-no-such-locale") != NULL) return 3;
+        Ptr<int> error = cpp2rust_errno(); error.write(81);
+        Ptr<char> request = text("C");
+        Ptr<char> a = refcount_setlocale(LC_ALL, request.clone()), b = refcount_setlocale(LC_ALL, Ptr<char>::null());
+        if (a.read() != 'C' || a.read_at(1) != 0 || !a.eq(&_Const b) || error.read() != 81) return 4;
+        if (strcmp(setlocale(LC_ALL, NULL), "C")) return 5;
+        errno = 81; setlocale(-999, NULL); int category_error = errno;
+        Ptr<char> invalid = refcount_setlocale(-999, Ptr<char>::null());
+        if (!invalid.is_null() || error.read() != category_error) return 10;
+        errno = 81; setlocale(LC_ALL, "cpp2trustc-no-such-locale"); int failed = errno;
+        Ptr<char> absent_locale = text("cpp2trustc-no-such-locale");
+        error.write(81);
+        Ptr<char> rejected = refcount_setlocale(LC_ALL, absent_locale.clone());
+        if (!rejected.is_null() || error.read() != failed || strcmp(setlocale(LC_ALL, NULL), "C")) return 11;
+        absent_locale.delete();
+        const char *locales[2] = {"C.UTF-8", "POSIX"};
+        for (size_t i = 0; i < 2; ++i) {
+            const char *selected = setlocale(LC_CTYPE, locales[i]); _Bool supported = selected != NULL;
+            Vec<unsigned char> expected = Vec<unsigned char>::new();
+            if (supported) for (size_t j = 0; selected[j] != 0; ++j) expected.push((unsigned char)selected[j]);
+            size_t width = MB_CUR_MAX;
+            setlocale(LC_ALL, "C"); Ptr<char> name = text(locales[i]);
+            Ptr<char> chosen = refcount_setlocale(LC_CTYPE, name.clone());
+            if (supported) {
+                Vec<unsigned char> actual = chosen.to_c_u8_bytes();
+                if (actual.length() != expected.length() || MB_CUR_MAX != width) return 12;
+                for (size_t j = 0; j < actual.length(); ++j) if (*actual.get(j) != *expected.get(j)) return 13;
+                if (!equals(&_Const chosen, setlocale(LC_CTYPE, NULL)) || !equals(&_Const a, "C")) return 14;
+                Ptr<char> all = refcount_setlocale(LC_ALL, Ptr<char>::null());
+                if (!equals(&_Const all, setlocale(LC_ALL, NULL))) return 15;
+            } else if (!chosen.is_null()) return 16;
+            name.delete();
+        }
+        setlocale(LC_ALL, "C"); request.delete(); error.write(81);
+        Ptr<char> loopback = text("lo"); unsigned int expected = if_nametoindex("lo");
+        if (expected == 0 || refcount_if_nametoindex(loopback.clone()) != expected || error.read() != 81) return 6;
+        const char *missing = "c2tc-no-such-if"; unsigned int native_index = if_nametoindex(missing); int native_error = errno;
+        Ptr<char> absent = text(missing);
+        if (native_index != 0 || refcount_if_nametoindex(absent.clone()) != 0 || error.read() != native_error) return 7;
+        // raw ioctl 保留真正变参 ABI，未经过拒绝执行的 refcount 包装。
+        int fds[2]; if (pipe(fds) || write(fds[1], "abc", 3) != 3) return 8;
+        int available = -1; if (ioctl(fds[0], FIONREAD, &available) != 0 || available != 3) return 9;
+        close(fds[0]); close(fds[1]); loopback.delete(); absent.delete(); return 0;
+    }
+}

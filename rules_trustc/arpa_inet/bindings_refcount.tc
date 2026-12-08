@@ -1,0 +1,5 @@
+#include "common/bindings.th"
+#include "arpa_inet/arpa_inet.th"
+
+C2TC_RULE(f5, refcount_inet_pton)
+C2TC_RULE(f6, refcount_inet_ntop)

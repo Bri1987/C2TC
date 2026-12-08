@@ -1,0 +1,171 @@
+#include "field.th"
+#include "rc_test_counts.th"
+
+// 对应 Ptr::with_at/with_mut_at：Owned返回值、最后外部Rc与guard/owner析构顺序。
+static int payload_drops = 0, result_drops = 0, borrowed_drops = 0;
+_Owned struct CallbackPayload {
+_Public:
+    int value;
+    const Cell<int> *counter;
+    ~CallbackPayload(CallbackPayload this) {
+        _Unsafe {
+            ++payload_drops;
+            if (this.counter != NULL && ((const Cell<int> *_Borrow)this.counter)->get() != 0) ++borrowed_drops;
+        }
+    }
+};
+// Field/Nested 回退也须保留最后根 Rc，并在 Owned 返回值之前结束 guard。
+_Owned struct CallbackFieldRoot {
+_Public:
+    CallbackPayload field;
+    ~CallbackFieldRoot(CallbackFieldRoot this) {}
+};
+_Unsafe const void *CallbackFieldRoot::locate(const This *this, size_t offset, C2TCFieldType type) {
+    if (offset != 0) return nullptr;
+    if (type == c2tc_field_type_token<CallbackFieldRoot>) return this;
+    return c2tc_locate_leaf<CallbackPayload>(&this->field, 0, type);
+}
+_Unsafe void *CallbackFieldRoot::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    if (offset != 0) return nullptr;
+    if (type == c2tc_field_type_token<CallbackFieldRoot>) return this;
+    return c2tc_locate_leaf_mut<CallbackPayload>(&this->field, 0, type);
+}
+_Unsafe size_t CallbackFieldRoot::len_at(const This *this, size_t offset) { return SIZE_MAX; }
+_Owned struct CallbackResult {
+_Public:
+    int value;
+    ~CallbackResult(CallbackResult this) { _Unsafe ++result_drops; }
+};
+_Owned struct CallbackContext<X> {
+_Public:
+    Option<Value<X>> external;
+    void *control;
+    int before, calls;
+    _Bool release;
+    ~CallbackContext(CallbackContext<X> this) {}
+};
+_Unsafe _Bool counts<X>(const CallbackContext<X> *_Borrow context, unsigned strong, int borrow) {
+    void *identity = context->control;
+    return c2tc_rc_strong_count<RefCell<X>>(identity) == strong && c2tc_test_borrow_count<X>(identity) == borrow;
+}
+_Safe void enter_callback<X>(CallbackContext<X> *_Borrow context, int borrow) {
+    _Unsafe if (!counts<X>(context, 2, borrow)) c2tc_ptr_fail("callback entry counts");
+    if (context->release) {
+        {
+            Option<Value<X>> retired = Option<Value<X>>::None();
+            safe_swap<Option<Value<X>>>(&_Mut context->external, &_Mut retired);
+            Value<X> external = option_unwrap<Value<X>>(retired);
+        }
+        _Unsafe if (!counts<X>(context, 1, borrow)) c2tc_ptr_fail("callback last owner count");
+        if (!context->external.is_none()) _Unsafe c2tc_ptr_fail("callback owner not consumed");
+    }
+    _Unsafe if (payload_drops != context->before) c2tc_ptr_fail("callback payload released early");
+    ++context->calls;
+}
+_Safe CallbackResult update<X>(CallbackPayload *_Borrow value, CallbackContext<X> *_Borrow context) {
+    enter_callback<X>(context, -1);
+    ++value->value;
+    CallbackResult result = { .value = value->value }; return result;
+}
+_Safe CallbackResult read_owned<X>(const CallbackPayload *_Borrow value, CallbackContext<X> *_Borrow context) {
+    enter_callback<X>(context, 1);
+    CallbackResult result = { .value = value->value }; return result;
+}
+_Safe CallbackResult callback_access<X>(const Ptr<CallbackPayload> *_Borrow pointer, CallbackContext<X> *_Borrow context, _Bool read_only) {
+    if (read_only) {
+        CallbackResult result = c2tc_ptr_with_at<CallbackPayload, CallbackResult, CallbackContext<X>>(pointer, 0, read_owned<X>, context);
+        return result;
+    } else {
+        CallbackResult result = c2tc_ptr_with_mut_at<CallbackPayload, CallbackResult, CallbackContext<X>>(pointer, 0, update<X>, context);
+        return result;
+    }
+}
+_Safe Ptr<CallbackPayload> as_pointer<X>(const Value<X> *_Borrow owner) {
+    if constexpr (is_same<X, CallbackPayload>()) return Ptr<CallbackPayload>::from_stack_single(owner);
+    else if constexpr (is_same<X, FixedArray<CallbackPayload>>()) return Ptr<CallbackPayload>::from_stack_array(owner);
+    else if constexpr (is_same<X, CallbackFieldRoot>()) {
+        return c2tc_value_field_ptr<CallbackFieldRoot, CallbackPayload>(
+            owner, c2tc_record<CallbackFieldRoot>(sizeof(CallbackPayload)), 0);
+    } else if constexpr (is_same<X, FixedArray<FixedArray<CallbackPayload>>>()) {
+        Ptr<FixedArray<CallbackPayload>> row = Ptr<FixedArray<CallbackPayload>>::from_stack_array(owner);
+        return c2tc_array_decay<CallbackPayload>(&_Const row);
+    }
+    else {
+        Ptr<Vec<CallbackPayload>> vector = Ptr<Vec<CallbackPayload>>::from_stack_single(owner);
+        return c2tc_vec_decay<CallbackPayload>(&_Const vector);
+    }
+}
+_Safe int check<X>(Value<X> owner, int initial, _Bool read_last) {
+    Ptr<CallbackPayload> pointer = as_pointer<X>(&_Const owner);
+    _Unsafe void *control = (void *)owner.identity();
+    _Unsafe const Cell<int> *counter = (const Cell<int> *)&owner.deref()->borrow_count;
+    {
+        RefMut<X> guard = owner.deref()->borrow_mut();
+        if constexpr (is_same<X, CallbackPayload>()) guard.deref()->counter = counter;
+        else if constexpr (is_same<X, CallbackFieldRoot>()) guard.deref()->field.counter = counter;
+        else if constexpr (is_same<X, FixedArray<FixedArray<CallbackPayload>>>())
+            guard.deref()->get_mut(0)->get_mut(0)->counter = counter;
+        else guard.deref()->get_mut(0)->counter = counter;
+    }
+    int before, results; _Unsafe { before = payload_drops; results = result_drops; }
+    // 普通write_at仍只析构一次旧Owned值，参数清理时根借用已经结束。
+    CallbackPayload replacement = { .value = initial, .counter = counter };
+    pointer.write_at(0, replacement);
+    _Unsafe {
+        if (payload_drops != before + 1 || borrowed_drops != 0) return 9;
+        before = payload_drops;
+    }
+    CallbackContext<X> context = { .external = Option<Value<X>>::Some(owner),
+        .control = control, .before = before, .calls = 0, .release = 0 };
+    _Unsafe if (!counts<X>(&_Const context, 1, 0)) return 1;
+    {
+        CallbackResult result = callback_access<X>(&_Const pointer, &_Mut context, 0);
+        if (result.value != initial + 1 || context.calls != 1 || context.external.is_none()) return 2;
+        _Unsafe if (!counts<X>(&_Const context, 1, 0) || payload_drops != before || result_drops != results) return 3;
+    }
+    _Unsafe if (result_drops != results + 1 || payload_drops != before || !counts<X>(&_Const context, 1, 0)) return 4;
+    context.release = 1;
+    {
+        CallbackResult result = callback_access<X>(&_Const pointer, &_Mut context, read_last);
+        if (result.value != initial + (read_last ? 1 : 2) || context.calls != 2 || !context.external.is_none()) return 5;
+        _Unsafe {
+            // payload已Drop，只读由Weak保住的控制块；D已经检查borrow先恢复0。
+            void *identity = control;
+            if (c2tc_rc_strong_count<RefCell<X>>(identity) != 0 || payload_drops != before + 1 || borrowed_drops != 0) return 6;
+            if (result_drops != results + 1) return 7;
+        }
+    }
+    _Unsafe if (result_drops != results + 2 || payload_drops != before + 1 || borrowed_drops != 0) return 8;
+    return 0;
+}
+_Safe int main(void) {
+    for (int mode = 0; mode < 2; ++mode) {
+        CallbackPayload single = { .value = 1, .counter = nullptr };
+        Value<CallbackPayload> one = Value<CallbackPayload>::new(RefCell<CallbackPayload>::new(single));
+        int result = check<CallbackPayload>(one, 1, mode != 0); if (result) return 10 + result;
+        Vec<CallbackPayload> items = Vec<CallbackPayload>::new();
+        CallbackPayload item = { .value = 2, .counter = nullptr }; items.push(item);
+        Value<FixedArray<CallbackPayload>> array = Value<FixedArray<CallbackPayload>>::new(
+            RefCell<FixedArray<CallbackPayload>>::new(FixedArray<CallbackPayload>::from_vec(items)));
+        result = check<FixedArray<CallbackPayload>>(array, 2, mode != 0); if (result) return 20 + result;
+        Vec<CallbackPayload> elements = Vec<CallbackPayload>::new();
+        CallbackPayload element = { .value = 3, .counter = nullptr }; elements.push(element);
+        Value<Vec<CallbackPayload>> vector = Value<Vec<CallbackPayload>>::new(RefCell<Vec<CallbackPayload>>::new(elements));
+        result = check<Vec<CallbackPayload>>(vector, 3, mode != 0); if (result) return 30 + result;
+        CallbackPayload member = { .value = 4, .counter = nullptr };
+        CallbackFieldRoot record = { .field = member };
+        Value<CallbackFieldRoot> field = Value<CallbackFieldRoot>::new(RefCell<CallbackFieldRoot>::new(record));
+        result = check<CallbackFieldRoot>(field, 4, mode != 0); if (result) return 40 + result;
+        Vec<CallbackPayload> leaves = Vec<CallbackPayload>::new();
+        CallbackPayload leaf = { .value = 5, .counter = nullptr }; leaves.push(leaf);
+        Vec<FixedArray<CallbackPayload>> rows = Vec<FixedArray<CallbackPayload>>::new();
+        rows.push(FixedArray<CallbackPayload>::from_vec(leaves));
+        Value<FixedArray<FixedArray<CallbackPayload>>> nested =
+            Value<FixedArray<FixedArray<CallbackPayload>>>::new(
+                RefCell<FixedArray<FixedArray<CallbackPayload>>>::new(
+                    FixedArray<FixedArray<CallbackPayload>>::from_vec(rows)));
+        result = check<FixedArray<FixedArray<CallbackPayload>>>(nested, 5, mode != 0); if (result) return 50 + result;
+    }
+    _Unsafe if (payload_drops != 20 || result_drops != 20 || borrowed_drops != 0) return 60;
+    return 0;
+}

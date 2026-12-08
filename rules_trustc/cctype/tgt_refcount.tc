@@ -1,0 +1,23 @@
+#include "cctype.th"
+#include <limits.h>
+#include "rc.th"
+
+// 字符分类/转换沿用原生 locale；规则只负责把调用收进 Safe 边界。
+_Safe int refcount_toupper(int c) {
+    _Unsafe {
+        return (toupper)(c);
+    }
+}
+
+_Safe int refcount_tolower(int c) {
+    _Unsafe {
+        return (tolower)(c);
+    }
+}
+
+#ifdef __GLIBC__
+_Safe int refcount_ctype_test(int c, int mask) {
+    if (c < SCHAR_MIN || c > UCHAR_MAX) c2tc_fail("ub: ctype argument outside character range");
+    _Unsafe return (*__ctype_b_loc())[c] & mask;
+}
+#endif

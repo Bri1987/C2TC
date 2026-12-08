@@ -1,0 +1,561 @@
+// Copyright (c) 2022-present INESC-ID.
+// Distributed under the MIT license that can be found in the LICENSE file.
+
+#include "c2trustc_lib.h"
+
+#include <clang/Tooling/ArgumentsAdjusters.h>
+#include <clang/Tooling/CompilationDatabase.h>
+#include <clang/Tooling/Syntax/Tokens.h>
+#include <clang/Tooling/Tooling.h>
+#include <llvm/Support/MemoryBuffer.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <optional>
+
+#include "ast_consumer.h"
+#include "compat/platform_flags.h"
+#include "converter2/combine.h"
+#include "converter2/converter.h"
+#include "converter2/rules/registry.h"
+#include "converter2/rules/rules_loader.h"
+#include "converter2/source.h"
+#include "converter2/support.h"
+#include "converter2/trustc_files.h"
+#include "frontend_action.h"
+
+namespace cpp2rust {
+std::filesystem::path DefaultRulesDirectory() { return RULES_IR_DIR; }
+
+namespace {
+std::filesystem::path TargetRulesDirectory(const std::string &rules_dir) {
+  return rules_dir.empty() ? DefaultRulesDirectory()
+                           : std::filesystem::path(rules_dir);
+}
+
+namespace c2 = converter2;
+using TokenCollector = clang::syntax::TokenCollector;
+
+c2::TokenDigest TokenDigest(const clang::syntax::TokenBuffer &tokens) {
+  return c2::ExpandedTokenDigest(tokens, c2::RulesLoader::kRuleBufferName);
+}
+
+void ReplayFeatureTestMacros(clang::CompilerInstance &ci,
+                             const FrontendAction::Inputs &inputs,
+                             std::vector<std::string> &args,
+                             bool replay_command_line = false) {
+  const auto &sm = ci.getSourceManager();
+  clang::SourceLocation first_include;
+  for (const auto &input : inputs)
+    for (const auto &include : input.system_includes)
+      if (first_include.isInvalid() ||
+          sm.isBeforeInTranslationUnit(include.hash, first_include))
+        first_include = include.hash;
+  if (first_include.isInvalid())
+    return;
+
+  auto &pp = ci.getPreprocessor();
+  // Normalization expands the program but rereads the system include lines.
+  // Restore the feature settings that were active before those headers.
+  for (auto name :
+       {"_GNU_SOURCE", "_POSIX_C_SOURCE", "_XOPEN_SOURCE",
+        "_XOPEN_SOURCE_EXTENDED", "_DEFAULT_SOURCE", "_LARGEFILE_SOURCE",
+        "_LARGEFILE64_SOURCE", "_FILE_OFFSET_BITS", "_TIME_BITS",
+        "__STDC_WANT_IEC_60559_TYPES_EXT__"}) {
+    const auto active =
+        pp.getMacroDefinitionAtLoc(pp.getIdentifierInfo(name), first_include);
+    const auto *macro = active.getMacroInfo();
+    if (!macro || macro->isFunctionLike())
+      continue;
+    auto location = macro->getDefinitionLoc();
+    const auto [file, offset] = sm.getDecomposedLoc(location);
+    const bool source_defined =
+        std::ranges::any_of(inputs, [&](const auto &input) {
+          return input.file == file && offset < input.original.size();
+        });
+    if (!source_defined &&
+        !(replay_command_line && sm.isWrittenInCommandLineFile(location)))
+      continue;
+
+    std::string definition = std::string("-D") + name + '=';
+    for (const auto &token : macro->tokens()) {
+      if (token.hasLeadingSpace())
+        definition += ' ';
+      definition += pp.getSpelling(token);
+    }
+    args.emplace_back(std::string("-U") + name);
+    args.push_back(std::move(definition));
+  }
+}
+
+std::string ChooseSourceLineMarker(const auto &contains) {
+  std::string marker = "// __c2tc_source_line";
+  while (contains(marker))
+    marker += '_';
+  return marker + ' ';
+}
+
+using ProcessInput = std::function<llvm::Error(
+    clang::CompilerInstance &, const c2::Source &,
+    const FrontendAction::Inputs &, TokenCollector &)>;
+
+FrontendActionFactory
+Converter2Frontend(c2::RuleCatalog &catalog, ProcessInput process,
+                   llvm::StringRef source_line_marker = {},
+                   const std::vector<c2::SourceLine> *origins = nullptr) {
+  return FrontendActionFactory(
+      [&catalog, process = std::move(process), source_line_marker, origins](
+          clang::CompilerInstance &ci, const FrontendAction::Inputs &inputs) {
+        ci.getPreprocessor().AddPragmaHandler(
+            new c2::RulesLoader::PragmaHandler(ci, catalog));
+        auto collector = std::make_shared<TokenCollector>(ci.getPreprocessor());
+        return std::make_unique<ASTConsumer>([&ci, &inputs, process, collector,
+                                              source_line_marker,
+                                              origins](clang::ASTContext &) {
+          auto &diagnostics = ci.getDiagnostics();
+          if (diagnostics.hasErrorOccurred())
+            return;
+          auto convert = [&]() -> llvm::Error {
+            if (ci.getLangOpts().CPlusPlus)
+              return llvm::createStringError(
+                  "[C2TC-UNSUPPORTED] Input must be C source.");
+            c2::Source source(ci.getSourceManager(), ci.getLangOpts(),
+                              source_line_marker, origins);
+            for (const auto &input : inputs) {
+              if (input.pragma_operator.isValid())
+                return llvm::createStringError(
+                    "%s: [C2TC-UNSUPPORTED] pragma operator cannot be "
+                    "normalized",
+                    input.pragma_operator.printToString(ci.getSourceManager())
+                        .c_str());
+              if (auto error = source.AddFile(
+                      input.file, input.original, input.first_macro,
+                      input.system_includes, input.active_pragmas,
+                      input.skipped_includes))
+                return error;
+            }
+            return process(ci, source, inputs, *collector);
+          };
+          if (auto error = convert())
+            diagnostics.Report(diagnostics.getCustomDiagID(
+                clang::DiagnosticsEngine::Error, "%0"))
+                << llvm::toString(std::move(error));
+        });
+      },
+      c2::RulesLoader::kPragmaName);
+}
+
+llvm::Error EmitConverter2(clang::CompilerInstance &ci,
+                           const c2::Source &source, c2::RuleCatalog &catalog,
+                           std::string &output) {
+  c2::RuleRegistry rules(ci.getSema(), catalog);
+  c2::SymbolTable symbols;
+  c2::Names names(ci.getASTContext(), symbols);
+  auto text = c2::ConvertUnit(rules, source,
+                              ci.getSourceManager().getMainFileID(), names);
+  if (!text)
+    return text.takeError();
+  output = std::move(*text);
+  return llvm::Error::success();
+}
+
+void ConfigureDirectoryTool(clang::tooling::ClangTool &tool) {
+  tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+      getPlatformClangBeginFlags(),
+      clang::tooling::ArgumentInsertPosition::BEGIN));
+  tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+      getPlatformClangEndFlags(), clang::tooling::ArgumentInsertPosition::END));
+}
+
+std::string AbsoluteInput(const clang::tooling::CompileCommand &command) {
+  return std::filesystem::absolute(std::filesystem::path(command.Directory) /
+                                   command.Filename)
+      .lexically_normal()
+      .string();
+}
+
+llvm::Expected<std::string>
+ReadOriginalC(const clang::tooling::CompilationDatabase &database) {
+  const auto commands = database.getAllCompileCommands();
+  if (commands.size() != 1)
+    return llvm::createStringError(
+        "converter2 unsafe can copy one C source to --o; build multi-file C "
+        "inputs with their original compilation database");
+  auto path = AbsoluteInput(commands.front());
+  if (!path.ends_with(".c"))
+    return llvm::createStringError(
+        "[C2TC-UNSUPPORTED] Input must be C source.");
+  auto source = llvm::MemoryBuffer::getFile(path);
+  if (!source)
+    return llvm::errorCodeToError(source.getError());
+  return (*source)->getBuffer().str();
+}
+
+clang::tooling::CommandLineArguments
+WithoutMacroOptions(const clang::tooling::CommandLineArguments &args,
+                    llvm::StringRef) {
+  clang::tooling::CommandLineArguments result;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const auto &arg = args[i];
+    if (arg == "-D" || arg == "-U")
+      ++i;
+    else if (!arg.starts_with("-D") && !arg.starts_with("-U"))
+      result.push_back(arg);
+  }
+  return result;
+}
+
+std::vector<std::string>
+ComparableOptions(const clang::tooling::CompileCommand &command,
+                  const std::string &absolute) {
+  auto args = clang::tooling::getClangStripDependencyFileAdjuster()(
+      command.CommandLine, command.Filename);
+  args = clang::tooling::getClangStripOutputAdjuster()(args, command.Filename);
+  std::erase_if(args, [&](const auto &arg) {
+    return arg == command.Filename || arg == absolute || arg == "-c";
+  });
+  // The combined parse can use any TU's working directory when its include
+  // search paths resolve to the same locations.
+  for (size_t i = 0; i < args.size(); ++i) {
+    auto arg = llvm::StringRef(args[i]);
+    if (arg == "-I" || arg == "-isystem" || arg == "-iquote" ||
+        arg == "-idirafter" || arg == "-include" || arg == "-imacros" ||
+        arg == "-isysroot") {
+      if (++i != args.size())
+        args[i] = (std::filesystem::path(command.Directory) / args[i])
+                      .lexically_normal()
+                      .string();
+    } else if (arg.consume_front("-I") && !arg.empty()) {
+      args[i] = "-I" + (std::filesystem::path(command.Directory) / arg.str())
+                           .lexically_normal()
+                           .string();
+    }
+  }
+  return args;
+}
+
+using EmitCombined = std::function<llvm::Error(
+    clang::CompilerInstance &, const c2::Source &, c2::RuleCatalog &)>;
+llvm::Error
+TranspileCombined(const clang::tooling::CompilationDatabase &database,
+                  const std::filesystem::path &rules_dir,
+                  c2::TrustCFiles *layout, EmitCombined generate,
+                  SourceLineFiles *source_lines) {
+  const auto commands = database.getAllCompileCommands();
+  if (commands.empty())
+    return llvm::createStringError("compilation database has no inputs");
+  std::vector<std::string> files;
+  const auto options =
+      ComparableOptions(commands.front(), AbsoluteInput(commands.front()));
+  const auto shared = WithoutMacroOptions(options, {});
+  bool different_macros = false;
+  for (const auto &command : commands) {
+    auto file = AbsoluteInput(command);
+    const auto unit_options = ComparableOptions(command, file);
+    if (!file.ends_with(".c") ||
+        WithoutMacroOptions(unit_options, {}) != shared)
+      return llvm::createStringError(
+          "combined conversion requires C files with common language, target "
+          "and include options");
+    different_macros |= unit_options != options;
+    files.push_back(std::move(file));
+  }
+  std::ranges::sort(files);
+  if (std::adjacent_find(files.begin(), files.end()) != files.end())
+    return llvm::createStringError(
+        "combined conversion needs one command per file");
+  struct Input {
+    std::string normalized;
+    c2::TokenDigest tokens;
+    std::vector<std::string> feature_args;
+    std::vector<c2::IncludeBoundary> includes;
+    std::vector<c2::HeaderPrototype> prototypes;
+    std::vector<c2::SourceLine> lines;
+  };
+  std::vector<Input> captured(files.size());
+  std::map<std::string, std::string> snapshots;
+  c2::UnitComposition composition(files);
+  c2::RuleCatalog catalog({}, rules_dir);
+  auto input_path = [](const clang::CompilerInstance &ci,
+                       clang::FileEntryRef entry) {
+    llvm::SmallString<256> path(entry.getName());
+    ci.getFileManager().makeAbsolutePath(path);
+    return std::filesystem::path(path.str().str()).lexically_normal().string();
+  };
+  auto index = [&](const clang::CompilerInstance &ci, clang::FileID main) {
+    auto entry = ci.getSourceManager().getFileEntryRefForID(main);
+    auto path = entry ? input_path(ci, *entry) : std::string();
+    return std::ranges::find(files, path) - files.begin();
+  };
+  auto read = Converter2Frontend(
+      catalog,
+      [&](clang::CompilerInstance &ci, const c2::Source &source,
+          const FrontendAction::Inputs &inputs,
+          TokenCollector &collector) -> llvm::Error {
+        auto &sm = ci.getSourceManager();
+        auto main = sm.getMainFileID();
+        auto unit = index(ci, main);
+        if (unit == std::ssize(files))
+          return llvm::createStringError(
+              "cannot identify input in compilation database");
+        for (const auto &input : inputs) {
+          if (auto entry = sm.getFileEntryRefForID(input.file)) {
+            auto [snapshot, fresh] = snapshots.try_emplace(
+                input_path(ci, *entry), input.original.str());
+            if (!fresh && snapshot->second != input.original)
+              return llvm::createStringError("source changed while collecting "
+                                             "inputs: %s (%zu and %zu bytes)",
+                                             snapshot->first.c_str(),
+                                             snapshot->second.size(),
+                                             input.original.size());
+          }
+        }
+        auto tokens = std::move(collector).consume();
+        auto &input = captured[unit];
+        auto text = source.NormalizePreprocessor(
+            main, tokens, layout ? &input.includes : nullptr,
+            source_lines ? &input.lines : nullptr);
+        if (!text)
+          return text.takeError();
+        input.normalized = std::move(*text);
+        input.tokens = TokenDigest(tokens);
+        ReplayFeatureTestMacros(ci, inputs, input.feature_args,
+                                different_macros);
+        return composition.Add(unit,
+                               c2::DescribeUnit(ci.getASTContext(), main));
+      });
+  // The main file is remapped to append the rules pragma. A fresh file
+  // manager keeps that remap out of other units that include the same path.
+  for (const auto &file : files) {
+    clang::tooling::ClangTool collect(database, {file});
+    ConfigureDirectoryTool(collect);
+    if (collect.run(&read))
+      return llvm::createStringError("failed to collect C translation units");
+  }
+  for (const auto &[path, snapshot] : snapshots) {
+    auto current = llvm::MemoryBuffer::getFile(path);
+    if (!current || (*current)->getBuffer() != snapshot)
+      return llvm::createStringError("source changed between parses: %s",
+                                     path.c_str());
+  }
+  composition.PrepareNames();
+  std::vector<std::string> fragments(files.size());
+  auto rewrite = Converter2Frontend(
+      catalog,
+      [&](clang::CompilerInstance &ci, const c2::Source &source,
+          const FrontendAction::Inputs &inputs,
+          TokenCollector &collector) -> llvm::Error {
+        auto main = ci.getSourceManager().getMainFileID();
+        auto unit = index(ci, main);
+        if (unit == std::ssize(files) || inputs.size() != 1 ||
+            TokenDigest(std::move(collector).consume()) !=
+                captured[unit].tokens)
+          return llvm::createStringError(
+              "preprocessed tokens changed while composing translation units");
+        if (auto error = source.CheckPlainInput(main))
+          return error;
+        auto text =
+            c2::ComposeUnit(ci.getASTContext(), main, source, composition, unit,
+                            layout ? &captured[unit].includes : nullptr,
+                            layout ? &captured[unit].prototypes : nullptr,
+                            source_lines ? &captured[unit].lines : nullptr);
+        if (!text)
+          return text.takeError();
+        fragments[unit] = std::move(*text);
+        return llvm::Error::success();
+      });
+  for (size_t i = 0; i < files.size(); ++i) {
+    clang::tooling::ClangTool compose(database, {files[i]});
+    if (different_macros)
+      compose.appendArgumentsAdjuster(WithoutMacroOptions);
+    compose.appendArgumentsAdjuster(
+        [&](const clang::tooling::CommandLineArguments &args, llvm::StringRef) {
+          auto result = args;
+          const auto &replay = captured[i].feature_args;
+          result.insert(result.end(), replay.begin(), replay.end());
+          return result;
+        });
+    ConfigureDirectoryTool(compose);
+    compose.mapVirtualFile(files[i], captured[i].normalized);
+    if (compose.run(&rewrite))
+      return llvm::createStringError("failed to compose C translation units");
+  }
+  std::string combined;
+  std::vector<c2::SourceLine> combined_lines;
+  for (unsigned i = 0; i < files.size(); ++i) {
+    auto &lines = captured[i].lines;
+    for (auto &line : lines)
+      line.file = i;
+    if (layout) {
+      if (auto error = layout->Add(files[i], fragments[i], captured[i].includes,
+                                   captured[i].prototypes, lines))
+        return error;
+    } else {
+      for (auto line : lines) {
+        line.offset += combined.size();
+        combined_lines.push_back(line);
+      }
+      combined += fragments[i] + "\n\n";
+    }
+  }
+  if (layout)
+    if (auto error = layout->Compose())
+      return error;
+  if (source_lines) {
+    source_lines->paths = files;
+    source_lines->marker = ChooseSourceLineMarker([&](llvm::StringRef marker) {
+      return std::ranges::any_of(snapshots, [&](const auto &snapshot) {
+        return llvm::StringRef(snapshot.second).contains(marker);
+      });
+    });
+  }
+  clang::tooling::ClangTool emit(database, {files.front()});
+  if (different_macros)
+    emit.appendArgumentsAdjuster(WithoutMacroOptions);
+  ConfigureDirectoryTool(emit);
+  emit.mapVirtualFile(files.front(), layout ? layout->source() : combined);
+  auto finish = Converter2Frontend(
+      catalog,
+      [&](clang::CompilerInstance &ci, const c2::Source &source,
+          const FrontendAction::Inputs &,
+          TokenCollector &) { return generate(ci, source, catalog); },
+      source_lines ? llvm::StringRef(source_lines->marker) : llvm::StringRef(),
+      layout ? &layout->lines() : &combined_lines);
+  if (emit.run(&finish))
+    return llvm::createStringError("failed to convert combined C source");
+  return llvm::Error::success();
+}
+
+} // namespace
+
+std::string TranspileSrc(std::string_view cc_code, Model model,
+                         const std::vector<std::string_view> &cxx_flags,
+                         const std::string &rules_dir,
+                         std::string_view filename,
+                         SourceLineFiles *source_lines) {
+  if (model == Model::kUnsafe)
+    return filename.ends_with(".c") ? std::string(cc_code) : std::string();
+
+  auto tool_args = getPlatformClangBeginFlags();
+  tool_args.push_back("-fparse-all-comments");
+  tool_args.insert(tool_args.end(), cxx_flags.begin(), cxx_flags.end());
+  auto end_flags = getPlatformClangEndFlags();
+  tool_args.insert(tool_args.end(), end_flags.begin(), end_flags.end());
+
+  std::string rs_code;
+  auto input_name = std::filesystem::absolute(filename).string();
+  if (source_lines) {
+    source_lines->paths = {input_name};
+    source_lines->marker = ChooseSourceLineMarker([&](llvm::StringRef marker) {
+      return llvm::StringRef(cc_code).contains(marker);
+    });
+  }
+  auto run = [&](FrontendActionFactory &factory, std::string_view source) {
+    return clang::tooling::runToolOnCodeWithArgs(
+        factory.create(), source, tool_args, input_name,
+        filename.ends_with(".c") ? CLANG_C_COMPILER : CLANG_CXX_COMPILER);
+  };
+  c2::RuleCatalog catalog({}, TargetRulesDirectory(rules_dir));
+  std::optional<std::string> normalized;
+  std::vector<c2::SourceLine> normalized_lines;
+  std::optional<c2::TokenDigest> expected_tokens;
+  auto process = [&](clang::CompilerInstance &ci, const c2::Source &source,
+                     const FrontendAction::Inputs &inputs,
+                     TokenCollector &collector) -> llvm::Error {
+    auto main = ci.getSourceManager().getMainFileID();
+    auto error = source.CheckPlainInput(main);
+    if (error || inputs.size() != 1) {
+      if (expected_tokens) {
+        if (error)
+          return error;
+        return llvm::createStringError(
+            "preprocessor normalization left an external user input");
+      }
+      llvm::consumeError(std::move(error));
+      auto tokens = std::move(collector).consume();
+      auto text = source.NormalizePreprocessor(
+          main, tokens, nullptr, source_lines ? &normalized_lines : nullptr);
+      if (!text)
+        return text.takeError();
+      expected_tokens = TokenDigest(tokens);
+      normalized = std::move(*text);
+      ReplayFeatureTestMacros(ci, inputs, tool_args);
+      return llvm::Error::success();
+    }
+    if (expected_tokens &&
+        TokenDigest(std::move(collector).consume()) != *expected_tokens)
+      return llvm::createStringError(
+          "preprocessed tokens changed on the second parse");
+    return EmitConverter2(ci, source, catalog, rs_code);
+  };
+  auto first = Converter2Frontend(
+      catalog, process,
+      source_lines ? llvm::StringRef(source_lines->marker) : llvm::StringRef());
+  if (!run(first, cc_code))
+    return {};
+  if (normalized) {
+    auto second =
+        Converter2Frontend(catalog, process,
+                           source_lines ? llvm::StringRef(source_lines->marker)
+                                        : llvm::StringRef(),
+                           &normalized_lines);
+    if (!run(second, *normalized))
+      return {};
+  }
+  return rs_code;
+}
+
+static llvm::Expected<std::unique_ptr<clang::tooling::CompilationDatabase>>
+LoadDatabase(std::string_view build_dir) {
+  std::string error;
+  auto db =
+      clang::tooling::CompilationDatabase::loadFromDirectory(build_dir, error);
+  if (!db)
+    return llvm::createStringError("%s", error.c_str());
+  return db;
+}
+
+llvm::Expected<std::string> TranspileDir(std::string_view build_dir,
+                                         Model model,
+                                         const std::string &rules_dir,
+                                         SourceLineFiles *source_lines) {
+  auto db = LoadDatabase(build_dir);
+  if (!db)
+    return db.takeError();
+  if (model == Model::kUnsafe)
+    return ReadOriginalC(**db);
+  std::string output;
+  auto emit = [&](auto &ci, auto &source, auto &catalog) {
+    return EmitConverter2(ci, source, catalog, output);
+  };
+  if (auto error = TranspileCombined(**db, TargetRulesDirectory(rules_dir),
+                                     nullptr, emit, source_lines))
+    return std::move(error);
+  return output;
+}
+
+llvm::Expected<TrustCOutputs> TranspileFiles(std::string_view build_dir,
+                                             const std::string &rules_dir,
+                                             SourceLineFiles *source_lines) {
+  auto db = LoadDatabase(build_dir);
+  if (!db)
+    return db.takeError();
+  c2::TrustCFiles layout;
+  TrustCOutputs output;
+  auto emit = [&](auto &ci, auto &source, auto &catalog) -> llvm::Error {
+    c2::RuleRegistry rules(ci.getSema(), catalog);
+    c2::SymbolTable symbols;
+    c2::Names names(ci.getASTContext(), symbols);
+    auto result = c2::ConvertFiles(
+        rules, source, ci.getSourceManager().getMainFileID(), names, layout);
+    if (!result)
+      return result.takeError();
+    output = std::move(*result);
+    return llvm::Error::success();
+  };
+  if (auto error = TranspileCombined(**db, TargetRulesDirectory(rules_dir),
+                                     &layout, emit, source_lines))
+    return std::move(error);
+  return output;
+}
+} // namespace cpp2rust

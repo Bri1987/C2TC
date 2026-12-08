@@ -1,0 +1,141 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "poll/poll.th"
+#include "select/select.th"
+#include "eventfd/eventfd.th"
+#include "unistd/unistd.th"
+#include "compat.th"
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/socket.h>
+
+_Safe int wait_defaults(void);
+_Safe static Pollfd poll_item(int fd, short events) {
+    Pollfd result = { .fd = fd, .events = events, .revents = -1 }; return result;
+}
+_Safe static Ptr<fd_set> new_set(void) {
+    fd_set value = (fd_set){0}; Ptr<fd_set> result = Ptr<fd_set>::alloc(value); return result;
+}
+_Safe static Ptr<Timeval> timer(int64_t sec, int64_t usec) {
+    Timeval value = { .tv_sec = sec, .tv_usec = usec }; Ptr<Timeval> result = Ptr<Timeval>::alloc(value); return result;
+}
+_Safe static Ptr<Pollfd> one_poll(int fd, short events) {
+    Pollfd value = poll_item(fd, events); Ptr<Pollfd> result = Ptr<Pollfd>::alloc(value); return result;
+}
+_Safe static short revents(const Ptr<Pollfd> *_Borrow pointer, size_t offset) {
+    Ptr<Pollfd> item = pointer->offset_by((ptrdiff_t)offset); StrongPtr<Pollfd> guard_root = item.upgrade(); BorrowRef<Pollfd> guard = guard_root.borrow();
+    short result = guard.deref()->revents; return result;
+}
+_Unsafe static int check_mapping(void) {
+    int saved = dup(1); if (saved < 0 || close(1) != 0) return 1;
+    Ptr<Pollfd> entry = one_poll(1, POLLOUT);
+    if (refcount_poll(entry.clone(), 1, 0) != 1 || !(revents(&_Const entry, 0) & POLLNVAL)) return 2;
+    Ptr<fd_set> writable = new_set(); Ptr<Timeval> timeout = timer(0, 0);
+    refcount_FD_SET(1, writable.clone()); Ptr<int> error = cpp2rust_errno();
+    if (refcount_select(2, Ptr<fd_set>::null(), writable.clone(), Ptr<fd_set>::null(), timeout.clone()) != -1 || error.read() != EBADF) return 3;
+    if (dup2(saved, 1) != 1 || close(saved) != 0) return 5;
+    entry.delete(); writable.delete(); timeout.delete(); return 0;
+}
+_Unsafe static int check_poll_event(void) {
+    Ptr<int> error = cpp2rust_errno(); error.write(73);
+    if (refcount_eventfd(0, 0x40000000) != -1 || error.read() != EINVAL) return 9;
+    int ready = refcount_eventfd(2, EFD_CLOEXEC | EFD_NONBLOCK | EFD_SEMAPHORE);
+    int quiet = refcount_eventfd(0, EFD_NONBLOCK); if (ready < 0 || quiet < 0) return 10;
+    if (!(fcntl(ready, F_GETFD) & FD_CLOEXEC)) return 11;
+    Vec<Pollfd> values = Vec<Pollfd>::new(); values.push(poll_item(ready, POLLIN)); values.push(poll_item(-1, POLLIN)); values.push(poll_item(quiet, POLLIN));
+    FixedArray<Pollfd> array = FixedArray<Pollfd>::from_vec(values); Ptr<Pollfd> entries = Ptr<Pollfd>::alloc_array(array);
+    if (refcount_poll(entries.clone(), 3, 0) != 1 || !(revents(&_Const entries, 0) & POLLIN) || revents(&_Const entries, 1) != 0 || revents(&_Const entries, 2) != 0) return 12;
+    if (refcount_poll(entries.clone(), 3, -2) != 1 || refcount_poll(entries.clone(), 3, INT_MIN) != 1) return 37;
+    { StrongPtr<Pollfd> guard_root = entries.upgrade(); BorrowRef<Pollfd> guard = guard_root.borrow(); if (guard.deref()->fd != ready || guard.deref()->events != POLLIN) return 13; }
+    Ptr<uint64_t> counter = Ptr<uint64_t>::alloc(0);
+    if (refcount_read(ready, counter.to_any(), 8) != 8 || counter.read() != 1) return 14;
+    if (refcount_read(ready, counter.to_any(), 8) != 8 || counter.read() != 1) return 15;
+    if (refcount_read(ready, counter.to_any(), 8) != -1 || error.read() != EAGAIN) return 16;
+    if (refcount_poll(entries.clone(), 3, 0) != 0 || revents(&_Const entries, 0) != 0) return 17;
+    if (refcount_poll(Ptr<Pollfd>::null(), 0, 0) != 0) return 18;
+    counter.delete(); entries.delete(); close(ready); close(quiet); return 0;
+}
+_Unsafe static int check_native_poll_flags(void) {
+    int pair[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0 || close(pair[1]) != 0) return 38;
+    struct pollfd native = {.fd = pair[0], .events = POLLRDHUP | 0x4000, .revents = 0};
+    int expected = poll(&native, 1, 0); if (expected != 1 || !(native.revents & POLLRDHUP)) return 39;
+    int logical = pair[0];
+    Ptr<Pollfd> item = one_poll(logical, native.events);
+    if (refcount_poll(item.clone(), 1, 0) != expected || revents(&_Const item, 0) != native.revents) return 40;
+    { StrongPtr<Pollfd> held_root = item.upgrade(); BorrowRef<Pollfd> held = held_root.borrow(); if (held.deref()->events != native.events) return 41; }
+    item.delete(); close(logical); return 0;
+}
+_Unsafe static int check_select(void) {
+    int fd = refcount_eventfd(0, EFD_NONBLOCK); if (fd < 0) return 20;
+    Ptr<fd_set> read = new_set(), write = new_set(), except = new_set(); Ptr<Timeval> timeout = timer(0, 100000);
+    refcount_FD_SET(fd, read.clone());
+    refcount_FD_SET(fd, write.clone()); refcount_FD_SET(fd, except.clone());
+    if (refcount_select(fd + 1, read.clone(), write.clone(), except.clone(), timeout.clone()) != 1) return 22;
+    if (refcount_FD_ISSET(fd, read.clone()) || !refcount_FD_ISSET(fd, write.clone()) || refcount_FD_ISSET(fd, except.clone())) return 23;
+    { StrongPtr<Timeval> guard_root = timeout.upgrade(); BorrowRef<Timeval> guard = guard_root.borrow(); if (guard.deref()->tv_sec != 0 || guard.deref()->tv_usec < 0 || guard.deref()->tv_usec > 100000) return 24; }
+    refcount_FD_CLR(fd, write.clone()); if (refcount_FD_ISSET(fd, write.clone())) return 25;
+    refcount_FD_SET(fd, write.clone()); refcount_FD_ZERO(write.clone()); if (refcount_FD_ISSET(fd, write.clone())) return 26;
+    // EINVAL 不擅自保留旧timeout：Linux也可能写回略减的剩余时间。
+    refcount_FD_SET(fd, read.clone());
+    { StrongPtr<Timeval> guard_root = timeout.upgrade(); BorrowMut<Timeval> guard = guard_root.borrow_mut(); guard.deref()->tv_sec = 7; guard.deref()->tv_usec = 300000; }
+    Ptr<int> error = cpp2rust_errno();
+    if (refcount_select(-1, read.clone(), write.clone(), except.clone(), timeout.clone()) != -1 || error.read() != EINVAL || !refcount_FD_ISSET(fd, read.clone())) return 27;
+    { StrongPtr<Timeval> guard_root = timeout.upgrade(); BorrowRef<Timeval> guard = guard_root.borrow(); if (guard.deref()->tv_sec < 0 || guard.deref()->tv_sec > 7 || guard.deref()->tv_usec < 0 || guard.deref()->tv_usec >= 1000000 ||
+          guard.deref()->tv_sec * 1000000 + guard.deref()->tv_usec > 7300000) return 28; }
+    // 原生 select(nfds=0) 不检查任何位，glibc 不回写 fdset，保留调用前内容。
+    { StrongPtr<Timeval> guard_root = timeout.upgrade(); BorrowMut<Timeval> guard = guard_root.borrow_mut(); guard.deref()->tv_sec = 0; guard.deref()->tv_usec = 0; }
+    if (refcount_select(0, read.clone(), Ptr<fd_set>::null(), Ptr<fd_set>::null(), timeout.clone()) != 0 || !refcount_FD_ISSET(fd, read.clone())) return 29;
+    if (refcount_select(INT_MAX, Ptr<fd_set>::null(), Ptr<fd_set>::null(), Ptr<fd_set>::null(), timeout.clone()) != 0) return 36;
+    read.delete(); write.delete(); except.delete(); timeout.delete(); close(fd); return 0;
+}
+_Unsafe int c2tc_wait_arm_interrupt(void);
+_Unsafe static int check_select_interrupted(void) {
+    struct timeval native = {.tv_sec = 1, .tv_usec = 0};
+    if (c2tc_wait_arm_interrupt() != 0) return 42;
+    int expected = select(0, NULL, NULL, NULL, &native);
+    if (expected != -1 || errno != EINTR || native.tv_sec != 0 || native.tv_usec <= 0) return 43;
+    Ptr<Timeval> timeout = timer(1, 0);
+    if (c2tc_wait_arm_interrupt() != 0) return 44;
+    int actual = refcount_select(0, Ptr<fd_set>::null(), Ptr<fd_set>::null(), Ptr<fd_set>::null(), timeout.clone());
+    Ptr<int> error = cpp2rust_errno();
+    if (actual != expected || error.read() != EINTR) return 45;
+    Timeval remaining = timeout.read();
+    timeout.delete();
+    return remaining.tv_sec == 0 && remaining.tv_usec > 0 && remaining.tv_usec < 1000000 ? 0 : 46;
+}
+_Unsafe static int check_raw(void) {
+    int fd = eventfd(1, EFD_NONBLOCK); if (fd < 0) return 30;
+    struct pollfd item = { .fd = fd, .events = POLLIN, .revents = 0 };
+    if (poll(&item, 1, 0) != 1 || !(item.revents & POLLIN)) return 31;
+    fd_set set; FD_ZERO(&set); FD_SET(fd, &set);
+    if (!FD_ISSET(fd, &set)) return 32;
+    struct timeval timeout = {0}; if (select(fd + 1, &set, NULL, NULL, &timeout) != 1 || !FD_ISSET(fd, &set)) return 33;
+    FD_CLR(fd, &set); if (FD_ISSET(fd, &set)) return 34;
+    close(fd); if (eventfd(0, 0x40000000) != -1 || errno != EINVAL) return 35;
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc == 2) { Ptr<Pollfd> item = one_poll(-1, 0); return refcount_poll(item, 2, 0); }
+        if (argc == 3) return refcount_poll(Ptr<Pollfd>::null(), 1, 0);
+        if (argc == 4) { Ptr<Pollfd> stale = one_poll(-1, 0); stale.delete(); return refcount_poll(stale, 1, 0); }
+        if (argc == 5) { Ptr<Pollfd> invalid = one_poll(1000000, POLLIN); int result = refcount_poll(invalid.clone(), 1, 0); _Bool ok = result == 1 && (revents(&_Const invalid, 0) & POLLNVAL); invalid.delete(); return ok ? 0 : 90; }
+        if (argc == 6) { Ptr<Pollfd> value = one_poll(-1, 0); StrongPtr<Pollfd> held_root = value.upgrade(); BorrowRef<Pollfd> held = held_root.borrow(); int result = refcount_poll(value, 1, 0); int fd = held.deref()->fd; return result + fd; }
+        if (argc == 7) { Ptr<fd_set> invalid = new_set(); refcount_FD_SET(17, invalid.clone()); close(17); int result = refcount_select(18, invalid, Ptr<fd_set>::null(), Ptr<fd_set>::null(), timer(0, 0)); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 91; }
+        if (argc == 8) { Ptr<fd_set> value = new_set(); StrongPtr<fd_set> held_root = value.upgrade(); BorrowRef<fd_set> held = held_root.borrow(); int result = refcount_select(0, value, Ptr<fd_set>::null(), Ptr<fd_set>::null(), timer(0, 0)); int bit = FD_ISSET(0, held.deref()); return result + bit; }
+        if (argc == 9) {
+            // 检查实际 fd_set 位容量；原生宏本身没有编译器插入的边界检查。
+            int high = fcntl(1, F_DUPFD_CLOEXEC, FD_SETSIZE); if (high < 0) return 80;
+            int fd = high;
+            Ptr<fd_set> value = new_set(); refcount_FD_SET(fd, value.clone());
+            if (refcount_FD_ISSET(fd, value.clone())) return 81;
+            return refcount_select(fd + 1, value, Ptr<fd_set>::null(), Ptr<fd_set>::null(), timer(0, 0));
+        }
+        int result = wait_defaults(); if (result == 0) result = check_mapping(); if (result == 0) result = check_poll_event();
+        if (result == 0) result = check_native_poll_flags();
+        if (result == 0) result = check_select(); if (result == 0) result = check_raw();
+        if (result == 0) result = check_select_interrupted(); return result;
+    }
+}

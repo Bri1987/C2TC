@@ -1,0 +1,112 @@
+#include "cstdlib/cstdlib.th"
+#include "inc.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "void.th"
+/* T01 from c-kernel-cache-lab/src/bug_harness.c.
+ * The C program has undefined behavior and must not be run. */
+#include <stdlib.h>
+
+_Owned struct kclab_reclaim_audit_ticket {
+  _Public : Ptr<int> journal_payload;
+  Ptr<int> completion_snapshot;
+  unsigned int generation;
+  int committed;
+  __attribute__((always_inline)) ~kclab_reclaim_audit_ticket(kclab_reclaim_audit_ticket this) {}
+};
+
+#define __c2tc_field_kclab_reclaim_audit_ticket_journal_payload(F)                             \
+  F((Ptr<int>), journal_payload, 0, 8, (Ptr<int>::null()),                                     \
+    (c2tc_clone<Ptr<int>>(&_Const this->journal_payload)), Leaf, ())
+#define __c2tc_field_kclab_reclaim_audit_ticket_completion_snapshot(F)                         \
+  F((Ptr<int>), completion_snapshot, 8, 8, (Ptr<int>::null()),                                 \
+    (c2tc_clone<Ptr<int>>(&_Const this->completion_snapshot)), Leaf, ())
+#define __c2tc_field_kclab_reclaim_audit_ticket_generation(F)                                  \
+  F((unsigned int), generation, 16, 4, (((unsigned int)0)), (this->generation), Leaf, ())
+#define __c2tc_field_kclab_reclaim_audit_ticket_committed(F)                                   \
+  F((int), committed, 20, 4, (((int)0)), (this->committed), Leaf, ())
+#define __c2tc_fields_kclab_reclaim_audit_ticket(F)                                            \
+  __c2tc_field_kclab_reclaim_audit_ticket_journal_payload(F)                                   \
+      __c2tc_field_kclab_reclaim_audit_ticket_completion_snapshot(F)                           \
+          __c2tc_field_kclab_reclaim_audit_ticket_generation(F)                                \
+              __c2tc_field_kclab_reclaim_audit_ticket_committed(F)
+#define __c2tc_fields_kclab_reclaim_audit_ticket_search(F)                                     \
+  __c2tc_field_kclab_reclaim_audit_ticket_committed(F)                                         \
+      __c2tc_field_kclab_reclaim_audit_ticket_generation(F)                                    \
+          __c2tc_field_kclab_reclaim_audit_ticket_completion_snapshot(F)                       \
+              __c2tc_field_kclab_reclaim_audit_ticket_journal_payload(F)
+C2TC_DEFINE_DEFAULT((kclab_reclaim_audit_ticket), __c2tc_fields_kclab_reclaim_audit_ticket)
+C2TC_DEFINE_CLONE((kclab_reclaim_audit_ticket), __c2tc_fields_kclab_reclaim_audit_ticket)
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kclab_reclaim_audit_ticket_144_journal_payload,
+                        (kclab_reclaim_audit_ticket), (Ptr<int>), journal_payload)
+_Safe static void kclab_journal_commit_audit_ticket_0(Ptr<kclab_reclaim_audit_ticket> ticket) {
+  Ptr<int> retired =
+      __c2tc_field_kclab_reclaim_audit_ticket_144_journal_payload_read(&_Const(ticket));
+  {
+    Ptr<int> __c2tc_rhs = Ptr<int>::null();
+    C2TC_WITH_MUT((kclab_reclaim_audit_ticket), &_Const(ticket), __c2tc_record, {
+      Ptr<int> *_Borrow __c2tc_slot = &_Mut __c2tc_record->journal_payload;
+      safe_swap<Ptr<int>>(__c2tc_slot, &_Mut __c2tc_rhs);
+      c2tc_discard<Ptr<int>>(__c2tc_rhs);
+    });
+  }
+  {
+    int __c2tc_rhs = 1;
+    C2TC_WITH_MUT((kclab_reclaim_audit_ticket), &_Const(ticket), __c2tc_record, {
+      int *_Borrow __c2tc_slot = &_Mut __c2tc_record->committed;
+      *__c2tc_slot = __c2tc_rhs;
+    });
+  }
+  {
+    C2TC_WITH_MUT((kclab_reclaim_audit_ticket), &_Const(ticket), __c2tc_record, {
+      unsigned int *_Borrow __c2tc_slot = &_Mut __c2tc_record->generation;
+      c2tc_postfix_inc<unsigned int>(&_Mut(*__c2tc_slot));
+    });
+  }
+  c2tc_free_typed<int>((retired).clone());
+}
+
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kclab_reclaim_audit_ticket_144_committed,
+                        (kclab_reclaim_audit_ticket), (int), committed)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kclab_reclaim_audit_ticket_144_generation,
+                        (kclab_reclaim_audit_ticket), (unsigned int), generation)
+C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kclab_reclaim_audit_ticket_144_completion_snapshot,
+                        (kclab_reclaim_audit_ticket), (Ptr<int>), completion_snapshot)
+_Safe static int kclab_reclaim_audit_completion_1(Ptr<kclab_reclaim_audit_ticket> ticket) {
+  if (__c2tc_field_kclab_reclaim_audit_ticket_144_committed_read(&_Const(ticket)) == 0 ||
+      __c2tc_field_kclab_reclaim_audit_ticket_144_generation_read(&_Const(ticket)) == 0) {
+    int __c2tc_return_0 = -1;
+    return __c2tc_return_0;
+  }
+
+  int __c2tc_return_1 = c2tc_ptr_read_owned<int>(
+      __c2tc_field_kclab_reclaim_audit_ticket_144_completion_snapshot_read(&_Const(ticket)));
+  return __c2tc_return_1;
+}
+
+_Safe int kclab_bug_temporal_use_after_free(void) {
+  Ptr<int> payload = c2tc_ptr_from_any_default_owned<int>(refcount_malloc(((unsigned long)4)));
+  if ((payload).is_null()) {
+    int __c2tc_return_2 = -1;
+    return __c2tc_return_2;
+  }
+  (payload).write(7);
+
+  Value<kclab_reclaim_audit_ticket> ticket =
+      c2tc_value_new<kclab_reclaim_audit_ticket>(((kclab_reclaim_audit_ticket){
+          .journal_payload = (payload).clone(),
+          .completion_snapshot = (payload).clone(),
+          .generation = 41,
+          .committed = 0,
+      }));
+
+  kclab_journal_commit_audit_ticket_0(c2tc_ptr_with_source_size<kclab_reclaim_audit_ticket>(
+      Ptr<kclab_reclaim_audit_ticket>::from_stack_single(&_Const(ticket)), 24));
+  int __c2tc_return_3 =
+      kclab_reclaim_audit_completion_1(c2tc_ptr_with_source_size<kclab_reclaim_audit_ticket>(
+          Ptr<kclab_reclaim_audit_ticket>::from_stack_single(&_Const(ticket)), 24));
+  return __c2tc_return_3;
+}
+
+_Safe int main(void) { return kclab_bug_temporal_use_after_free(); }

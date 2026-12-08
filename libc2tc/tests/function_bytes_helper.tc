@@ -1,0 +1,11 @@
+#include "libc2tc.th"
+
+typedef _Safe int (*Callback)(int);
+
+_Safe AnyPtr function_bytes_erase(const Ptr<Callback> *_Borrow pointer) {
+    return pointer->to_any();
+}
+
+_Safe void function_bytes_encode(const Callback *_Borrow value, C2TCObjectSliceMut bytes) {
+    c2tc_function_to_object<Callback>(value, bytes);
+}

@@ -1,0 +1,321 @@
+#pragma once
+#include "c2tc_runtime.th"
+#include "libc2tc_macros.th"
+#include "rc.th"
+#include "reinterpret.th"
+#include "void.th"
+_Owned struct cJSON;
+typedef _Safe AnyPtr (*__c2tc_cJSON_Hooks_malloc_fn)(unsigned long);
+typedef _Safe void (*__c2tc_cJSON_Hooks_free_fn)(AnyPtr);
+
+/*
+  Copyright (c) 2009-2017 Dave Gamble and cJSON contributors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+*/
+
+#include <stddef.h>
+
+/* The cJSON structure: */
+_Owned struct cJSON {
+  _Public : Ptr<cJSON> next;
+  Ptr<cJSON> prev;
+  Ptr<cJSON> child;
+  int type;
+  Ptr<char> valuestring;
+  int valueint;
+  double valuedouble;
+  Ptr<char> string;
+  ~cJSON(cJSON this) {}
+};
+
+#ifndef __C2TC_REPR_DECLARE_cJSON
+#define __C2TC_REPR_DECLARE_cJSON
+C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(cJSON, __c2tc_cJSON_repr)
+#endif
+
+#define __c2tc_cJSON_next_field(F)                                                                                     \
+  F((Ptr<cJSON>), next, 0, 8, (Ptr<cJSON>::null()), (c2tc_clone<Ptr<cJSON>>(&_Const this->next)), Leaf,                \
+      (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
+#define __c2tc_cJSON_prev_field(F)                                                                                     \
+  F((Ptr<cJSON>), prev, 8, 8, (Ptr<cJSON>::null()), (c2tc_clone<Ptr<cJSON>>(&_Const this->prev)), Leaf,                \
+      (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
+#define __c2tc_cJSON_child_field(F)                                                                                    \
+  F((Ptr<cJSON>), child, 16, 8, (Ptr<cJSON>::null()), (c2tc_clone<Ptr<cJSON>>(&_Const this->child)), Leaf,             \
+      (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
+#define __c2tc_cJSON_type_field(F)                                                                                     \
+  F((int), type, 24, 4, (((int)0)), (this->type), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
+#define __c2tc_cJSON_valuestring_field(F)                                                                              \
+  F((Ptr<char>), valuestring, 32, 8, (Ptr<char>::null()), (c2tc_clone<Ptr<char>>(&_Const this->valuestring)), Leaf,    \
+      (c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()))
+#define __c2tc_cJSON_valueint_field(F)                                                                                 \
+  F((int), valueint, 40, 4, (((int)0)), (this->valueint), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
+#define __c2tc_cJSON_valuedouble_field(F)                                                                              \
+  F((double), valuedouble, 48, 8, (((double)0)), (this->valuedouble), Leaf,                                            \
+      (c2tc_byte_repr_ops<C2TCScalarByteRepr<double>>()))
+#define __c2tc_cJSON_string_field(F)                                                                                   \
+  F((Ptr<char>), string, 56, 8, (Ptr<char>::null()), (c2tc_clone<Ptr<char>>(&_Const this->string)), Leaf,              \
+      (c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()))
+#define __c2tc_cJSON_fields(F)                                                                                         \
+  __c2tc_cJSON_next_field(F) __c2tc_cJSON_prev_field(F) __c2tc_cJSON_child_field(F) __c2tc_cJSON_type_field(F)         \
+      __c2tc_cJSON_valuestring_field(F) __c2tc_cJSON_valueint_field(F) __c2tc_cJSON_valuedouble_field(F)               \
+          __c2tc_cJSON_string_field(F)
+#define __c2tc_cJSON_fields_search(F)                                                                                  \
+  if (offset >= 32) {                                                                                                  \
+    __c2tc_cJSON_string_field(F) __c2tc_cJSON_valuedouble_field(F) __c2tc_cJSON_valueint_field(F)                      \
+        __c2tc_cJSON_valuestring_field(F)                                                                              \
+  }                                                                                                                    \
+  __c2tc_cJSON_type_field(F) __c2tc_cJSON_child_field(F) __c2tc_cJSON_prev_field(F) __c2tc_cJSON_next_field(F)
+C2TC_DEFINE_DEFAULT((cJSON), __c2tc_cJSON_fields)
+C2TC_DEFINE_CLONE((cJSON), __c2tc_cJSON_fields)
+C2TC_DEFINE_RECORD((cJSON), 64, __c2tc_cJSON_fields_search)
+C2TC_DEFINE_BYTE_REPR((cJSON), 64, __c2tc_cJSON_fields)
+C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(cJSON, __c2tc_cJSON_repr)
+
+    ;
+
+typedef struct cJSON_Hooks {
+  /* malloc/free are CDECL on Windows regardless of the default calling convention of the compiler, so ensure the hooks
+   * allow passing those functions directly. */
+  __c2tc_cJSON_Hooks_malloc_fn malloc_fn;
+  __c2tc_cJSON_Hooks_free_fn free_fn;
+} cJSON_Hooks;
+
+typedef int cJSON_bool;
+
+/* Limits how deeply nested arrays/objects can be before cJSON rejects to parse them.
+ * This is to prevent stack overflows. */
+
+/* returns the version of cJSON as a string */
+_Safe Ptr<char> cJSON_Version(void);
+
+/* Supply malloc, realloc and free functions to cJSON */
+_Safe void cJSON_InitHooks(Ptr<struct cJSON_Hooks> hooks);
+
+/* Memory Management: the caller is always responsible to free the results from all variants of cJSON_Parse (with
+ * cJSON_Delete) and cJSON_Print (with stdlib free, cJSON_Hooks.free_fn, or cJSON_free as appropriate). The exception is
+ * cJSON_PrintPreallocated, where the caller has full responsibility of the buffer. */
+/* Supply a block of JSON, and this returns a cJSON object you can interrogate. */
+_Safe Ptr<cJSON> cJSON_Parse(Ptr<char> value);
+
+_Safe Ptr<cJSON> cJSON_ParseWithLength(Ptr<char> value, unsigned long buffer_length);
+
+/* ParseWithOpts allows you to require (and check) that the JSON is null terminated, and to retrieve the pointer to the
+ * final byte parsed. */
+/* If you supply a ptr in return_parse_end and parsing fails, then return_parse_end will contain a pointer to the error
+ * so will match cJSON_GetErrorPtr(). */
+_Safe Ptr<cJSON> cJSON_ParseWithOpts(Ptr<char> value, Ptr<Ptr<char>> return_parse_end, int require_null_terminated);
+
+_Safe Ptr<cJSON> cJSON_ParseWithLengthOpts(
+    Ptr<char> value, unsigned long buffer_length, Ptr<Ptr<char>> return_parse_end, int require_null_terminated);
+
+/* Render a cJSON entity to text for transfer/storage. */
+_Safe Ptr<char> cJSON_Print(Ptr<cJSON> item);
+
+/* Render a cJSON entity to text for transfer/storage without any formatting. */
+_Safe Ptr<char> cJSON_PrintUnformatted(Ptr<cJSON> item);
+
+/* Render a cJSON entity to text using a buffered strategy. prebuffer is a guess at the final size. guessing well
+ * reduces reallocation. fmt=0 gives unformatted, =1 gives formatted */
+_Safe Ptr<char> cJSON_PrintBuffered(Ptr<cJSON> item, int prebuffer, int fmt);
+
+/* Render a cJSON entity to text using a buffer already allocated in memory with given length. Returns 1 on success and
+ * 0 on failure. */
+/* NOTE: cJSON is not always 100% accurate in estimating how much memory it will use, so to be safe allocate 5 bytes
+ * more than you actually need */
+_Safe int cJSON_PrintPreallocated(Ptr<cJSON> item, Ptr<char> buffer, const int length, const int format);
+
+/* Delete a cJSON entity and all subentities. */
+_Safe void cJSON_Delete(Ptr<cJSON> item);
+
+/* Returns the number of items in an array (or object). */
+_Safe int cJSON_GetArraySize(Ptr<cJSON> array);
+
+/* Retrieve item number "index" from array "array". Returns NULL if unsuccessful. */
+_Safe Ptr<cJSON> cJSON_GetArrayItem(Ptr<cJSON> array, int index);
+
+/* Get item "string" from object. Case insensitive. */
+_Safe Ptr<cJSON> cJSON_GetObjectItem(const Ptr<cJSON> object, const Ptr<char> string);
+
+_Safe Ptr<cJSON> cJSON_GetObjectItemCaseSensitive(const Ptr<cJSON> object, const Ptr<char> string);
+
+_Safe int cJSON_HasObjectItem(Ptr<cJSON> object, Ptr<char> string);
+
+/* For analysing failed parses. This returns a pointer to the parse error. You'll probably need to look a few chars back
+ * to make sense of it. Defined when cJSON_Parse() returns 0. 0 when cJSON_Parse() succeeds. */
+_Safe Ptr<char> cJSON_GetErrorPtr(void);
+
+/* Check item type and return its value */
+_Safe Ptr<char> cJSON_GetStringValue(const Ptr<cJSON> item);
+
+_Safe double cJSON_GetNumberValue(const Ptr<cJSON> item);
+
+/* These functions check the type of an item */
+_Safe int cJSON_IsInvalid(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsFalse(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsTrue(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsBool(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsNull(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsNumber(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsString(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsArray(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsObject(const Ptr<cJSON> item);
+
+_Safe int cJSON_IsRaw(const Ptr<cJSON> item);
+
+/* These calls create a cJSON item of the appropriate type. */
+_Safe Ptr<cJSON> cJSON_CreateNull(void);
+
+_Safe Ptr<cJSON> cJSON_CreateTrue(void);
+
+_Safe Ptr<cJSON> cJSON_CreateFalse(void);
+
+_Safe Ptr<cJSON> cJSON_CreateBool(int boolean);
+
+_Safe Ptr<cJSON> cJSON_CreateNumber(double num);
+
+_Safe Ptr<cJSON> cJSON_CreateString(Ptr<char> string);
+
+/* raw json */
+_Safe Ptr<cJSON> cJSON_CreateRaw(Ptr<char> raw);
+
+_Safe Ptr<cJSON> cJSON_CreateArray(void);
+
+_Safe Ptr<cJSON> cJSON_CreateObject(void);
+
+/* Create a string where valuestring references a string so
+ * it will not be freed by cJSON_Delete */
+_Safe Ptr<cJSON> cJSON_CreateStringReference(Ptr<char> string);
+
+/* Create an object/array that only references it's elements so
+ * they will not be freed by cJSON_Delete */
+_Safe Ptr<cJSON> cJSON_CreateObjectReference(Ptr<cJSON> child);
+
+_Safe Ptr<cJSON> cJSON_CreateArrayReference(Ptr<cJSON> child);
+
+/* These utilities create an Array of count items.
+ * The parameter count cannot be greater than the number of elements in the number array, otherwise array access will be
+ * out of bounds.*/
+_Safe Ptr<cJSON> cJSON_CreateIntArray(Ptr<int> numbers, int count);
+
+_Safe Ptr<cJSON> cJSON_CreateFloatArray(Ptr<float> numbers, int count);
+
+_Safe Ptr<cJSON> cJSON_CreateDoubleArray(Ptr<double> numbers, int count);
+
+_Safe Ptr<cJSON> cJSON_CreateStringArray(Ptr<Ptr<char>> strings, int count);
+
+/* Append item to the specified array/object. */
+_Safe int cJSON_AddItemToArray(Ptr<cJSON> array, Ptr<cJSON> item);
+
+_Safe int cJSON_AddItemToObject(Ptr<cJSON> object, Ptr<char> string, Ptr<cJSON> item);
+
+/* Use this when string is definitely const (i.e. a literal, or as good as), and will definitely survive the cJSON
+ * object. WARNING: When this function was used, make sure to always check that (item->type & cJSON_StringIsConst) is
+ * zero before writing to `item->string` */
+_Safe int cJSON_AddItemToObjectCS(Ptr<cJSON> object, Ptr<char> string, Ptr<cJSON> item);
+
+/* Append reference to item to the specified array/object. Use this when you want to add an existing cJSON to a new
+ * cJSON, but don't want to corrupt your existing cJSON. */
+_Safe int cJSON_AddItemReferenceToArray(Ptr<cJSON> array, Ptr<cJSON> item);
+
+_Safe int cJSON_AddItemReferenceToObject(Ptr<cJSON> object, Ptr<char> string, Ptr<cJSON> item);
+
+/* Remove/Detach items from Arrays/Objects. */
+_Safe Ptr<cJSON> cJSON_DetachItemViaPointer(Ptr<cJSON> parent, const Ptr<cJSON> item);
+
+_Safe Ptr<cJSON> cJSON_DetachItemFromArray(Ptr<cJSON> array, int which);
+
+_Safe void cJSON_DeleteItemFromArray(Ptr<cJSON> array, int which);
+
+_Safe Ptr<cJSON> cJSON_DetachItemFromObject(Ptr<cJSON> object, Ptr<char> string);
+
+_Safe Ptr<cJSON> cJSON_DetachItemFromObjectCaseSensitive(Ptr<cJSON> object, Ptr<char> string);
+
+_Safe void cJSON_DeleteItemFromObject(Ptr<cJSON> object, Ptr<char> string);
+
+_Safe void cJSON_DeleteItemFromObjectCaseSensitive(Ptr<cJSON> object, Ptr<char> string);
+
+/* Update array items. */
+_Safe int cJSON_InsertItemInArray(Ptr<cJSON> array, int which, Ptr<cJSON> newitem);
+/* Shifts pre-existing items to the right. */
+_Safe int cJSON_ReplaceItemViaPointer(const Ptr<cJSON> parent, const Ptr<cJSON> item, Ptr<cJSON> replacement);
+
+_Safe int cJSON_ReplaceItemInArray(Ptr<cJSON> array, int which, Ptr<cJSON> newitem);
+
+_Safe int cJSON_ReplaceItemInObject(Ptr<cJSON> object, Ptr<char> string, Ptr<cJSON> newitem);
+
+_Safe int cJSON_ReplaceItemInObjectCaseSensitive(Ptr<cJSON> object, Ptr<char> string, Ptr<cJSON> newitem);
+
+/* Duplicate a cJSON item */
+_Safe Ptr<cJSON> cJSON_Duplicate(Ptr<cJSON> item, int recurse);
+
+/* Duplicate will create a new, identical cJSON item to the one you pass, in new memory that will
+ * need to be released. With recurse!=0, it will duplicate any children connected to the item.
+ * The item->next and ->prev pointers are always zero on return from Duplicate. */
+/* Recursively compare two cJSON items for equality. If either a or b is NULL or invalid, they will be considered
+ * unequal. case_sensitive determines if object keys are treated case sensitive (1) or case insensitive (0) */
+_Safe int cJSON_Compare(const Ptr<cJSON> a, const Ptr<cJSON> b, const int case_sensitive);
+
+/* Minify a strings, remove blank characters(such as ' ', '\t', '\r', '\n') from strings.
+ * The input pointer json cannot point to a read-only address area, such as a string constant,
+ * but should point to a readable and writable address area. */
+_Safe void cJSON_Minify(Ptr<char> json);
+
+/* Helper functions for creating and adding items to an object at the same time.
+ * They return the added item or NULL on failure. */
+_Safe Ptr<cJSON> cJSON_AddNullToObject(const Ptr<cJSON> object, const Ptr<char> name);
+
+_Safe Ptr<cJSON> cJSON_AddTrueToObject(const Ptr<cJSON> object, const Ptr<char> name);
+
+_Safe Ptr<cJSON> cJSON_AddFalseToObject(const Ptr<cJSON> object, const Ptr<char> name);
+
+_Safe Ptr<cJSON> cJSON_AddBoolToObject(const Ptr<cJSON> object, const Ptr<char> name, const int boolean);
+
+_Safe Ptr<cJSON> cJSON_AddNumberToObject(const Ptr<cJSON> object, const Ptr<char> name, const double number);
+
+_Safe Ptr<cJSON> cJSON_AddStringToObject(const Ptr<cJSON> object, const Ptr<char> name, const Ptr<char> string);
+
+_Safe Ptr<cJSON> cJSON_AddRawToObject(const Ptr<cJSON> object, const Ptr<char> name, const Ptr<char> raw);
+
+_Safe Ptr<cJSON> cJSON_AddObjectToObject(const Ptr<cJSON> object, const Ptr<char> name);
+
+_Safe Ptr<cJSON> cJSON_AddArrayToObject(const Ptr<cJSON> object, const Ptr<char> name);
+
+/* When assigning an integer value, it needs to be propagated to valuedouble too. */
+
+/* helper for the cJSON_SetNumberValue macro */
+_Safe double cJSON_SetNumberHelper(Ptr<cJSON> object, double number);
+
+/* Change the valuestring of a cJSON_String object, only takes effect when type of object is cJSON_String */
+_Safe Ptr<char> cJSON_SetValuestring(Ptr<cJSON> object, Ptr<char> valuestring);
+
+/* If the object is not a boolean type this does nothing and returns cJSON_Invalid else it returns the new type*/
+
+/* malloc/free objects using the malloc/free functions that have been set with cJSON_InitHooks */
+_Safe AnyPtr cJSON_malloc(unsigned long size);
+
+_Safe void cJSON_free(AnyPtr object);

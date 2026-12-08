@@ -1,0 +1,27 @@
+#include "ifaddrs_basic.th"
+#include <arpa/inet.h>
+
+_Safe int c2tc_test_ifaddrs_other(const Ifaddrs * _Borrow node) {
+    if (node->ifa_flags != 0x42)
+        return 1;
+    const Ptr<Ifaddrs> *_Borrow next = &_Const node->ifa_next;
+    if (!next->is_null()) return 2;
+    const Ptr<char> *_Borrow name = &_Const node->ifa_name;
+    unsigned char expected[4] = {'e', 'n', '0', 0};
+    for (size_t i = 0; i < 4; ++i) {
+        Ptr<char> at = name->offset_by((ptrdiff_t)i);
+        if (at.read() != expected[i]) return 3;
+    }
+
+    Ptr<SockaddrIn> ipv4 = c2tc_reinterpret_cast_with_both<Sockaddr, SockaddrIn>(&_Const node->ifa_addr, &_Const c2tc_sockaddr_repr, &_Const c2tc_sockaddr_in_repr);
+    SockaddrIn value4 = ipv4.read();
+    Ptr<SockaddrIn6> ipv6 = c2tc_reinterpret_cast_with_both<Sockaddr, SockaddrIn6>(&_Const node->ifa_netmask, &_Const c2tc_sockaddr_repr, &_Const c2tc_sockaddr_in6_repr);
+    SockaddrIn6 value6 = ipv6.read();
+    _Unsafe {
+        if (value4.sin_family != AF_INET || ntohs(value4.sin_port) != 8080 || ntohl(value4.sin_addr.s_addr) != 0x7f000001U) return 5;
+        if (value6.sin6_family != AF_INET6 || ntohs(value6.sin6_port) != 443 || value6.sin6_scope_id != 0) return 7;
+    }
+    for (size_t i = 0; i < value4.sin_zero.length(); ++i) if (*value4.sin_zero.get(i) != 0) return 6;
+    for (size_t i = 0; i < 16; ++i) if (*value6.sin6_addr.s6_addr_bytes.get(i) != i) return 8;
+    return 0;
+}

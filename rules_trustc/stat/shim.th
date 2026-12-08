@@ -1,0 +1,21 @@
+#ifndef C2TC_RULE_SHIM_STAT_H
+#define C2TC_RULE_SHIM_STAT_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include <sys/stat.h>
+#include <stdint.h>
+#include "libc2tc_macros.th"
+#include "time/shim.th"
+
+// 直接使用目标平台的 struct stat 布局。
+typedef struct stat Stat;
+
+// 对应 Record/ByteRepr 派生；按源 C 布局提供定位和编解码。
+C2TC_DECLARE_NATIVE_RECORD(Stat)
+_Safe C2TCByteRepr<Stat> c2tc_stat_byte_repr(void);
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Stat, c2tc_stat_byte_repr())
+
+#endif

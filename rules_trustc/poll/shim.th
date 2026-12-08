@@ -1,0 +1,19 @@
+#ifndef C2TC_RULE_SHIM_POLL_H
+#define C2TC_RULE_SHIM_POLL_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include <poll.h>
+#include "libc2tc_macros.th"
+
+// 数值字段沿用原生 C 布局和按值复制。
+typedef struct pollfd Pollfd;
+
+// 对应 Record/ByteRepr 派生；保留同一源布局的字段定位和受检编解码。
+C2TC_DECLARE_NATIVE_RECORD(Pollfd)
+_Safe C2TCByteRepr<Pollfd> c2tc_pollfd_byte_repr(void);
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Pollfd, c2tc_pollfd_byte_repr())
+
+#endif

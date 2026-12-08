@@ -1,0 +1,30 @@
+#include "poll.th"
+#include "common/native.th"
+
+// 只转换受检记录，不改写原生 fd。
+_Safe int refcount_poll(Ptr<Pollfd> source, nfds_t count, int timeout) {
+    Vec<struct pollfd> native = Vec<struct pollfd>::new();
+    for (size_t i = 0; i < count; ++i) {
+        Ptr<Pollfd> slot = source.offset_by((ptrdiff_t)i);
+        StrongPtr<Pollfd> root = slot.upgrade();
+        BorrowMut<Pollfd> guard = root.borrow_mut();
+        native.push(*guard.deref());
+    }
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous, result = 0;
+    struct pollfd *data = nullptr;
+    if (!native.is_empty()) {
+        struct pollfd *_Borrow first = native.get_mut(0);
+        data = _Unsafe((struct pollfd *)first);
+    }
+    _Unsafe {
+        errno = previous; result = poll(data, count, timeout); failure = errno;
+    }
+    error.write(failure);
+    // 保留原生调用实际写入，包括错误/中断；不预清零或只在成功时回写。
+    for (size_t i = 0; i < native.length(); ++i) {
+        Ptr<Pollfd> slot = source.offset_by((ptrdiff_t)i);
+        slot.write(*native.get(i));
+    }
+    return result;
+}

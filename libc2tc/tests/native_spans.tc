@@ -1,0 +1,56 @@
+#include "libc2tc.th"
+
+_Safe int main(int argc, char **argv) {
+    unsigned char first[12] = { 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41 };
+    unsigned char second[3] = { 43, 47, 53 };
+    unsigned char third[1] = { 61 };
+    Ptr<int> owner = Ptr<int>::alloc(0);
+    Ptr<int> other = Ptr<int>::alloc(0);
+    _Unsafe Ptr<unsigned char> a = c2tc_native_span<int>(
+        &_Const owner, (struct C2TCNativeSpan){ first, sizeof(first) });
+    _Unsafe Ptr<unsigned char> again = c2tc_native_span<int>(
+        &_Const owner, (struct C2TCNativeSpan){ first, sizeof(first) });
+    _Unsafe Ptr<unsigned char> b = c2tc_native_span<int>(
+        &_Const owner, (struct C2TCNativeSpan){ second, sizeof(second) });
+    _Unsafe Ptr<unsigned char> separate = c2tc_native_span<int>(
+        &_Const other, (struct C2TCNativeSpan){ third, sizeof(third) });
+    if (!a.eq(&_Const again) || a.eq(&_Const b) || a.eq(&_Const separate)) return 1;
+    struct C2TCPointerRange range = a.source_range();
+    if (!c2tc_position_equal(range.begin, a.position()) || range.length != sizeof(first) ||
+        range.begin.region == 0 || range.begin.root != owner.position().root) return 2;
+    if (b.source_range().length != sizeof(second)) return 3;
+    Ptr<unsigned char> tail = a.offset_by(2);
+    if (!c2tc_position_equal(tail.source_range().begin, range.begin) ||
+        tail.source_range().length != sizeof(first) || tail.read() != 7) return 4;
+    tail.write(59);
+    if (first[2] != 59 || again.read_at(2) != 59 || b.read() != 43) return 5;
+    size_t address = a.to_int();
+    Ptr<unsigned char> restored = Ptr<unsigned char>::from_int(address + sizeof(first) - 1);
+    if (restored.read() != 41) return 6;
+    Ptr<unsigned char> end = Ptr<unsigned char>::from_int(address + sizeof(first));
+    Ptr<unsigned char> expected_end = a.offset_by(sizeof(first));
+    if (!end.eq(&_Const expected_end)) return 7;
+    if (argc == 2) { int value = end.read(); return value; }
+    if (argc == 3) {
+        owner.delete();
+        int value = a.read(); return value;
+    }
+    if (argc == 4) {
+        owner.delete();
+        int value = (int)a.source_range().length; return value;
+    }
+    if (argc == 5) {
+        StrongPtr<int> root = owner.upgrade();
+        BorrowRef<int> held = root.borrow();
+        a.write(1);
+    }
+    if (argc == 6) {
+        StrongPtr<int> root = owner.upgrade();
+        BorrowMut<int> held = root.borrow_mut();
+        int value = a.read(); return value;
+    }
+    if (argc == 7) a.delete();
+    owner.delete();
+    other.delete();
+    return 0;
+}

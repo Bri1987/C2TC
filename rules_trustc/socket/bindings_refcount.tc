@@ -1,0 +1,19 @@
+#include "common/bindings.th"
+#include "socket/socket.th"
+
+C2TC_TYPE_RULE(t1, (Sockaddr), (Sockaddr){ .sa_family = 0, .sa_data = c2tc_socket_zero_bytes<char>(14) })
+C2TC_TYPE_RULE(t2, (SockaddrStorage), (SockaddrStorage){ .ss_family = 0, .__pad = c2tc_socket_zero_bytes<unsigned char>(126) })
+C2TC_TYPE_RULE(t3, (SockaddrUn), (SockaddrUn){ .sun_family = 0, .sun_path = c2tc_socket_zero_bytes<char>(108) })
+C2TC_RULE(f6, refcount_socket)
+C2TC_RULE(f7, refcount_setsockopt)
+C2TC_RULE(f8, refcount_getsockopt)
+C2TC_RULE(f9, refcount_recv)
+C2TC_RULE(f10, refcount_send)
+C2TC_RULE(f11, refcount_socketpair)
+C2TC_RULE(f12, refcount_getsockname)
+C2TC_RULE(f13, refcount_connect)
+C2TC_RULE(f14, refcount_getpeername)
+C2TC_RULE(f16, refcount_bind)
+C2TC_RULE(f17, refcount_listen)
+C2TC_RULE(f18, refcount_recvfrom)
+C2TC_RULE(f19, refcount_sendto)

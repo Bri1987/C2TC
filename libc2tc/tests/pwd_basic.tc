@@ -1,0 +1,37 @@
+#include "pwd_basic.th"
+#include "cstr.th"
+
+_Safe void c2tc_test_pwd_delete(const Ptr<char> * _Borrow field) {
+    field->delete();
+}
+
+_Safe int pwd_basic(void) {
+    Passwd empty = (Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()};
+    if (!empty.pw_name.is_null()) return 1;
+
+    _Unsafe {
+        unsigned char name[] = {'a', 'd', 'a'};
+        Passwd user = (Passwd){.pw_name = Ptr<char>::alloc_c_str(Slice<unsigned char>::new((const unsigned char *_Borrow)&name[0], sizeof(name))), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()};
+        user.pw_uid = 501; user.pw_gid = 20;
+        if (c2tc_test_pwd_other(&_Const user) != 0) return 2;
+        Passwd copy = user.clone();
+        {
+            copy.pw_uid = 999;
+        }
+        if (user.pw_uid != 501)
+            return 3;
+
+        Passwd independent = (Passwd){.pw_name = Ptr<char>::alloc_c_str(Slice<unsigned char>::new((const unsigned char *_Borrow)&name[0], sizeof(name))), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()};
+        independent.pw_uid = 501; independent.pw_gid = 20;
+        name[0] = 'Z';
+        if (c2tc_test_pwd_other(&_Const independent) != 0) return 4;
+        Ptr<char> first = user.pw_name.clone();
+        first.write('b');
+        if (independent.pw_name.read() != 'a' ||
+            copy.pw_name.read() != 'b') return 5;
+
+        c2tc_test_pwd_delete(&_Const user.pw_name);
+        c2tc_test_pwd_delete(&_Const independent.pw_name);
+    }
+    return 0;
+}

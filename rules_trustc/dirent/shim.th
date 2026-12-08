@@ -1,0 +1,39 @@
+#ifndef C2TC_RULE_SHIM_DIRENT_H
+#define C2TC_RULE_SHIM_DIRENT_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include <dirent.h>
+#include <stdint.h>
+#include "libc2tc_macros.th"
+
+// C 记录与数组直接使用原生布局、零初始化及值复制。
+typedef struct dirent Dirent;
+
+// 对应 derive(Record) 的源字段位置；不使用包装后目标结构体的 offsetof。
+// 原生 _Impl 在 shim.tc 中核对并定义一次；Root 按具体方法跨文件调用。
+C2TC_DECLARE_NATIVE_RECORD(Dirent)
+// 对应 derive(ByteRepr) 与 byte_size/offset/字段 byte_size 属性；C padding 不编码。
+_Safe C2TCByteRepr<Dirent> c2tc_dirent_byte_repr(void);
+
+// 原生 DIR 不透明：保存其句柄供受检指针访问，关闭由源 closedir 显式执行。
+// 原生 Rc 的固定控制块承载流身份，CDir 值移动/交换不改变已返回记录的根。
+// 不继承 nix::dir::Dir 的自动关闭协议。
+_Owned struct CDir {
+_Private:
+    Value<DIR *> owner;
+
+_Public:
+    ~CDir(CDir this) {}
+
+    // 取用原生目录流；调用者保证句柄仍打开。
+    _Unsafe CDir adopt(DIR *opened);
+    _Unsafe DIR *raw_dir(const This *_Borrow this);
+    _Unsafe DIR *closing_raw(const This *_Borrow this);
+    _Unsafe Ptr<unsigned char> entry_bytes(const This *_Borrow this, struct dirent *entry);
+};
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Dirent, c2tc_dirent_byte_repr())
+
+#endif

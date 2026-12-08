@@ -1,0 +1,13 @@
+#ifndef C2TC_TEST_STAT_BASIC_H
+#define C2TC_TEST_STAT_BASIC_H
+
+#include "stat/shim.th"
+#include "stat_expected.h"
+
+_Unsafe void c2tc_stat_test_extract(const struct stat *source, struct C2TCStatExpected *target);
+
+_Unsafe int c2tc_stat_test_fill(struct stat *target);
+_Safe int stat_check_other(const Stat * _Borrow item,
+                           const struct C2TCStatExpected * _Borrow expected);
+
+#endif

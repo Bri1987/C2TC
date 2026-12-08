@@ -1,0 +1,67 @@
+#include "pwd.th"
+#include "common/native.th"
+#include <string.h>
+
+// 在原生缓冲借用内提取整数偏移；借用结束后不再使用其原生字段地址。
+_Unsafe static void pwd_offsets(const struct passwd *value, const void *buffer, size_t length, ptrdiff_t *offsets) {
+    const char *fields[5] = {value->pw_name, value->pw_passwd, value->pw_gecos, value->pw_dir, value->pw_shell};
+    for (size_t i = 0; i < 5; ++i) {
+        offsets[i] = -1;
+        if (fields[i] == NULL) continue;
+        uintptr_t offset = (uintptr_t)fields[i] - (uintptr_t)buffer;
+        if (offset >= length || offset > PTRDIFF_MAX) c2tc_ptr_fail("ub: invalid native passwd field");
+        offsets[i] = (ptrdiff_t)offset;
+    }
+}
+
+// 原生查询直接写受检缓冲，字段保留原生偏移。
+_Safe int refcount_getpwuid_r(uid_t a0, Ptr<Passwd> a1, Ptr<char> a2, size_t a3, Ptr<Ptr<Passwd>> a4) {
+    Ptr<int> error = cpp2rust_errno(); int previous = error.read();
+    struct passwd native = {.pw_name = nullptr, .pw_passwd = nullptr, .pw_gecos = nullptr, .pw_dir = nullptr, .pw_shell = nullptr};
+    struct passwd *found = nullptr;
+    char empty = 0; ptrdiff_t offsets[5] = {0}; int code = 0, failure = previous;
+    if (a3 == 0) _Unsafe {
+        errno = previous; code = getpwuid_r(a0, &native, &empty, 0, &found); failure = errno;
+        if (code == 0 && found != nullptr) pwd_offsets(&native, &empty, 0, offsets);
+    } else {
+        StrongPtr<char> guard_root = a2.upgrade();
+        ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const guard_root, a3, true, 0);
+        _Unsafe {
+            char *data = (char *)guard.write_data();
+            errno = previous; code = getpwuid_r(a0, &native, data, a3, &found); failure = errno;
+            if (code == 0 && found != nullptr) pwd_offsets(&native, data, a3, offsets);
+        }
+    }
+    // 原生借用和重解释回写先结束，再在 Safe 中发布字段及输出记录。
+    error.write(failure);
+    if (code != 0 || found == nullptr) { a4.write(Ptr<Passwd>::null()); return code; }
+    Passwd value = {
+        .pw_name = offsets[0] < 0 ? Ptr<char>::null() : a2.offset_by(offsets[0]),
+        .pw_passwd = offsets[1] < 0 ? Ptr<char>::null() : a2.offset_by(offsets[1]),
+        .pw_uid = native.pw_uid, .pw_gid = native.pw_gid,
+        .pw_gecos = offsets[2] < 0 ? Ptr<char>::null() : a2.offset_by(offsets[2]),
+        .pw_dir = offsets[3] < 0 ? Ptr<char>::null() : a2.offset_by(offsets[3]),
+        .pw_shell = offsets[4] < 0 ? Ptr<char>::null() : a2.offset_by(offsets[4])};
+    a1.write(value); a4.write(a1.clone()); return 0;
+}
+
+// 原生 NSS 字符串只在复制期间借用；NULL 和空字符串分别保留。
+_Unsafe static Ptr<char> pwd_string(const char *value) {
+    if (value == NULL) return Ptr<char>::null();
+    const unsigned char *data = (const unsigned char *)value;
+    Slice<unsigned char> bytes = Slice<unsigned char>::new((const unsigned char *_Borrow)data, strlen(value));
+    Ptr<char> result = Ptr<char>::alloc_c_str(bytes); return result;
+}
+// 原生静态记录的字符串副本仍待消除；转换局限本 API 边界，不再导出通用工厂。
+_Safe Ptr<Passwd> refcount_getpwuid(uid_t a0) {
+    Ptr<int> error = cpp2rust_errno(); int previous = error.read();
+    struct passwd *native = nullptr; int failure = previous;
+    _Unsafe { errno = previous; native = getpwuid(a0); failure = errno; }
+    error.write(failure);
+    if (native == nullptr) return Ptr<Passwd>::null();
+    _Unsafe Passwd value = {
+        .pw_name = pwd_string(native->pw_name), .pw_passwd = pwd_string(native->pw_passwd),
+        .pw_uid = native->pw_uid, .pw_gid = native->pw_gid,
+        .pw_gecos = pwd_string(native->pw_gecos), .pw_dir = pwd_string(native->pw_dir), .pw_shell = pwd_string(native->pw_shell)};
+    Ptr<Passwd> result = Ptr<Passwd>::alloc(value); return result;
+}

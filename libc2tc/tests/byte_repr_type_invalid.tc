@@ -1,0 +1,21 @@
+#include "reinterpret.th"
+
+_Safe double wrong_decoder(Slice<unsigned char> bytes) { return 0.0; }
+
+#ifdef PRIVATE_CALLBACKS
+_Safe _Bool inspect_private_callbacks(const C2TCByteReprOps *_Borrow repr) {
+    return repr->callbacks.type_token != nullptr;
+}
+#elif defined(BAD_CALLBACK)
+// 编译拒绝：int 的 ByteRepr 不能接受返回 double 的安全回调。
+_Safe C2TCByteRepr<int> mismatched_callback(void) {
+    C2TCByteRepr<int> repr = { .byte_size = sizeof(int), .to_bytes = nullptr,
+        .from_bytes = wrong_decoder, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+    return repr;
+}
+#else
+// 编译拒绝：不能拿 double 的表示解码 int。
+_Safe int mismatched_repr(const C2TCByteRepr<double> *_Borrow repr, Slice<unsigned char> bytes) {
+    int value = c2tc_byte_repr_from<int>(repr, bytes); return value;
+}
+#endif

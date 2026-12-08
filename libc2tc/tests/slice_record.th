@@ -1,0 +1,48 @@
+#ifndef C2TC_TEST_SLICE_RECORD_H
+#define C2TC_TEST_SLICE_RECORD_H
+#include "libc2tc.th"
+
+// 复用字符记录定位的写法；源布局 first:0, chars:1, tail:4, values:8, size:32。
+// 目标记录的数组/Vec 含包装，地址只能由定位方法取得。
+static int record_drops = 0;
+_Owned struct SliceRecord {
+_Public:
+    signed char first;
+    FixedArray<signed char> chars;
+    signed char tail;
+    Vec<signed char> values;
+    ~SliceRecord(SliceRecord this) { _Unsafe ++record_drops; }
+};
+_Unsafe const void *SliceRecord::locate(const This *this, size_t off, C2TCFieldType type) {
+    const SliceRecord *p = (const SliceRecord *)this;
+    if (off == 0 && type == c2tc_field_type_token<SliceRecord>) return (const void *)p;
+    if (off == 0) return c2tc_locate_leaf<signed char>(&p->first, 0, type);
+    if (off == 1) return c2tc_locate_leaf<FixedArray<signed char>>(&p->chars, 0, type);
+    if (off == 4) return c2tc_locate_leaf<signed char>(&p->tail, 0, type);
+    if (off == 8) return c2tc_locate_leaf<Vec<signed char>>(&p->values, 0, type);
+    return NULL;
+}
+_Unsafe void *SliceRecord::locate_mut(This *this, size_t off, C2TCFieldType type) {
+    SliceRecord *p = (SliceRecord *)this;
+    if (off == 0 && type == c2tc_field_type_token<SliceRecord>) return (void *)p;
+    if (off == 0) return c2tc_locate_leaf_mut<signed char>(&p->first, 0, type);
+    if (off == 1) return c2tc_locate_leaf_mut<FixedArray<signed char>>(&p->chars, 0, type);
+    if (off == 4) return c2tc_locate_leaf_mut<signed char>(&p->tail, 0, type);
+    if (off == 8) return c2tc_locate_leaf_mut<Vec<signed char>>(&p->values, 0, type);
+    return NULL;
+}
+_Unsafe size_t SliceRecord::len_at(const This *this, size_t off) {
+    const SliceRecord *_Borrow p = (const SliceRecord *_Borrow)this;
+    if (off == 1) return p->chars.length();
+    if (off == 8) return p->values.length();
+    return SIZE_MAX;
+}
+_Safe struct C2TCRecordLayout record(void) { _Unsafe return c2tc_record<SliceRecord>(32); }
+_Safe SliceRecord make_record(void) {
+    Vec<signed char> chars = Vec<signed char>::new(); chars.push(1); chars.push(2); chars.push(3);
+    Vec<signed char> values = Vec<signed char>::new(); values.push(4); values.push(5);
+    SliceRecord value = {.first = 7, .chars = FixedArray<signed char>::from_vec(chars), .tail = 9, .values = values};
+    return value;
+}
+
+#endif

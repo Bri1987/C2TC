@@ -1,0 +1,81 @@
+#include "ifaddrs.th"
+#include "common/native.th"
+#include <string.h>
+#include <netpacket/packet.h>
+
+// 对应原 mk_addr；在原生链表存活时复制实际地址字节，不经地址快照和encode。
+_Unsafe static Ptr<Sockaddr> interface_address(const struct sockaddr *source) {
+    if (source == NULL) return Ptr<Sockaddr>::null();
+    size_t length;
+    if (source->sa_family == AF_INET) length = sizeof(struct sockaddr_in);
+    else if (source->sa_family == AF_INET6) length = sizeof(struct sockaddr_in6);
+    else if (source->sa_family == AF_PACKET) {
+        // Linux getifaddrs 的硬件地址可长于 sockaddr_ll::sll_addr（如 InfiniBand）。
+        length = offsetof(struct sockaddr_ll, sll_addr) + ((const struct sockaddr_ll *)source)->sll_halen;
+        if (length < sizeof(struct sockaddr_ll)) length = sizeof(struct sockaddr_ll);
+    } else length = sizeof(struct sockaddr);
+    const unsigned char *bytes = (const unsigned char *)source;
+    Vec<unsigned char> copy = Vec<unsigned char>::new();
+    for (size_t i = 0; i < length; ++i) copy.push(bytes[i]);
+    FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(copy);
+    Ptr<unsigned char> owner = Ptr<unsigned char>::alloc_array(array);
+    Ptr<Sockaddr> result = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const owner, &_Const c2tc_sockaddr_repr);
+    return result;
+}
+// 原生表存活期间深拷贝到目标链表，复制完成后释放原生表。
+_Safe int refcount_getifaddrs(Ptr<Ptr<Ifaddrs>> a0) {
+    Ptr<Ifaddrs> head = Ptr<Ifaddrs>::null();
+    Ptr<Ifaddrs> tail = Ptr<Ifaddrs>::null();
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure = previous;
+    _Unsafe {
+        struct ifaddrs *raw = NULL;
+        errno = previous;
+        int result = getifaddrs(&raw); failure = errno;
+        if (result < 0) { error.write(failure); return result; }
+        struct ifaddrs *at = raw;
+        while (at != NULL) {
+            const unsigned char *bytes = (const unsigned char *)at->ifa_name;
+            Slice<unsigned char> name = Slice<unsigned char>::new(
+                (const unsigned char *_Borrow)bytes, strlen((const char *)bytes));
+            Ptr<Sockaddr> address = interface_address(at->ifa_addr);
+            Ptr<Sockaddr> mask = interface_address(at->ifa_netmask);
+            uint32_t flags = at->ifa_flags;
+            _Safe {
+                Ptr<char> name_ptr = Ptr<char>::alloc_c_str(name);
+                Ifaddrs node = {.ifa_next = Ptr<Ifaddrs>::null(), .ifa_name = name_ptr,
+                    .ifa_flags = flags, .ifa_addr = address, .ifa_netmask = mask};
+                Ptr<Ifaddrs> entry = Ptr<Ifaddrs>::alloc(node);
+                if (head.is_null()) {
+                    Ptr<Ifaddrs> first = entry.clone();
+                    safe_swap<Ptr<Ifaddrs>>(&_Mut head, &_Mut first);
+                } else {
+                    StrongPtr<Ifaddrs> previous_root = tail.upgrade();
+                    BorrowMut<Ifaddrs> previous = previous_root.borrow_mut();
+                    Ptr<Ifaddrs> link = entry.clone();
+                    safe_swap<Ptr<Ifaddrs>>(&_Mut previous.deref()->ifa_next, &_Mut link);
+                }
+                safe_swap<Ptr<Ifaddrs>>(&_Mut tail, &_Mut entry);
+            }
+            at = at->ifa_next;
+        }
+        freeifaddrs(raw);
+    }
+    a0.write(head);
+    if (failure != previous) error.write(failure);
+    return 0;
+}
+// 先释放节点指向的对象，再释放节点本身。
+_Safe void refcount_freeifaddrs(Ptr<Ifaddrs> a0) {
+    Ptr<Ifaddrs> current = a0;
+    while (!current.is_null()) {
+        Ptr<Ifaddrs> next = Ptr<Ifaddrs>::null();
+        {
+            StrongPtr<Ifaddrs> record_root = current.upgrade();
+            BorrowRef<Ifaddrs> record = record_root.borrow();
+            record.deref()->ifa_name.delete(); record.deref()->ifa_addr.delete(); record.deref()->ifa_netmask.delete();
+            Ptr<Ifaddrs> link = record.deref()->ifa_next.clone(); safe_swap<Ptr<Ifaddrs>>(&_Mut next, &_Mut link);
+        }
+        current.delete(); safe_swap<Ptr<Ifaddrs>>(&_Mut current, &_Mut next);
+    }
+}

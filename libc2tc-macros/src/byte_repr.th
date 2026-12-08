@@ -1,0 +1,201 @@
+#ifndef C2TC_MACROS_BYTE_REPR_H
+#define C2TC_MACROS_BYTE_REPR_H
+#include "default.th"
+
+// Copy 操作表放在当前表达式的原生临时对象里，借用仅供本次调用使用。
+#define C2TC_BORROW_BYTE_REPR(...) \
+    &_Const (__typeof__(__VA_ARGS__)[1]){__VA_ARGS__}[0]
+
+// 字节表示按源 C 的大小、字段偏移和宽度编码。
+#define C2TC_ENCODE_Field(field_type, name, start, width, initial, copy, kind, repr) \
+    { C2TCByteRepr<C2TC_UNPAREN field_type> codec = C2TC_UNPAREN repr; \
+      c2tc_byte_repr_encode<C2TC_UNPAREN field_type>(&_Const codec, &_Const value->name, \
+          out.sub_mut(start, start + width)); }
+#define C2TC_DECODE_Field(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_CODEC_Field(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_UNPAREN field_type __c2tc_field_##name = \
+        c2tc_byte_repr_from<C2TC_UNPAREN field_type>( \
+            &_Const __c2tc_repr_##name, bytes.sub(start, start + width));
+// 解码提供者单列在字段构造前；借用只在一次解码调用期间存活。
+#define C2TC_CODEC_Field(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TCByteRepr<C2TC_UNPAREN field_type> __c2tc_repr_##name = C2TC_UNPAREN repr;
+#define C2TC_ENCODE_Leaf C2TC_ENCODE_Field
+#define C2TC_ENCODE_Record C2TC_ENCODE_Field
+#define C2TC_ENCODE_Array C2TC_ENCODE_Field
+#define C2TC_DECODE_Leaf C2TC_DECODE_Field
+#define C2TC_DECODE_Record C2TC_DECODE_Field
+#define C2TC_DECODE_Array C2TC_DECODE_Field
+// 函数指针按位置解码，避免泛型返回值丢失参数的所有权限定。
+#define C2TC_ENCODE_FunctionPointer C2TC_ENCODE_Field
+#define C2TC_DECODE_FunctionPointer(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_CODEC_Field(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_UNPAREN field_type __c2tc_field_##name = nullptr; \
+    c2tc_byte_repr_decode_into<C2TC_UNPAREN field_type>( \
+        &_Const __c2tc_repr_##name, bytes.sub(start, start + width), &_Mut __c2tc_field_##name);
+// 零宽字段仍须验证原派生的 start..start 切片，再沿用固定容量初始化规则。
+#define C2TC_ENCODE_EmptyArray(field_type, name, start, width, initial, copy, kind, repr) \
+    { __typeof__(out) empty = out.sub_mut(start, start); }
+#define C2TC_DECODE_EmptyArray(field_type, name, start, width, initial, copy, kind, repr) \
+    { __typeof__(bytes) empty = bytes.sub(start, start); } \
+    C2TC_FIELD_DEFAULT(field_type, name, start, width, initial, copy, kind, repr)
+// A native C array keeps its inline elements when a surrounding record needs a codec.
+#define C2TC_ENCODE_CArray(type, name, start, width, initial, copy, kind, repr) { \
+    C2TCByteRepr<C2TC_UNPAREN type> codec = C2TC_UNPAREN repr; \
+    size_t count = sizeof(value->name) / sizeof(value->name[0]); \
+    size_t stride = codec.byte_size; \
+    if (c2tc_checked_byte_len(count, stride) != (width)) c2tc_fail("native array codec width mismatch"); \
+    for (size_t i = 0; i < count; ++i) \
+        c2tc_byte_repr_encode<C2TC_UNPAREN type>(&_Const codec, &_Const value->name[i], \
+            out.sub_mut((start) + i * stride, (start) + (i + 1) * stride)); \
+}
+#define C2TC_ENCODE_BitField(type, name, start, width, initial, copy, kind, repr) \
+    c2tc_encode_bit_field((uintmax_t)value->name, out, C2TC_UNPAREN repr);
+#define C2TC_DECODE_BitField(type, name, start, width, initial, copy, kind, repr) \
+    C2TC_UNPAREN type __c2tc_field_##name = (C2TC_UNPAREN type)c2tc_decode_bit_field(bytes, C2TC_UNPAREN repr);
+#define C2TC_DECODE_CArray(type, name, start, width, initial, copy, kind, repr)
+#define C2TC_DECODE_INIT_CArray(type, name, start, width, initial, copy, kind, repr) .name = {},
+#define C2TC_DECODE_INIT_Leaf C2TC_FIELD_INITIALIZER
+#define C2TC_DECODE_INIT_BitField C2TC_FIELD_INITIALIZER
+#define C2TC_DECODE_INIT_Record C2TC_FIELD_INITIALIZER
+#define C2TC_DECODE_INIT_Array C2TC_FIELD_INITIALIZER
+#define C2TC_DECODE_INIT_EmptyArray C2TC_FIELD_INITIALIZER
+#define C2TC_DECODE_INIT_FunctionPointer C2TC_FIELD_INITIALIZER
+#define C2TC_DECODE_INIT(type, name, start, width, initial, copy, kind, repr) \
+    C2TC_DECODE_INIT_##kind(type, name, start, width, initial, copy, kind, repr)
+#define C2TC_DECODE_INLINE_CArray(type, name, start, width, initial, copy, kind, repr) { \
+    C2TCByteRepr<C2TC_UNPAREN type> codec = C2TC_UNPAREN repr; \
+    size_t count = sizeof(value.name) / sizeof(value.name[0]); \
+    size_t stride = codec.byte_size; \
+    if (c2tc_checked_byte_len(count, stride) != (width)) c2tc_fail("native array codec width mismatch"); \
+    for (size_t i = 0; i < count; ++i) \
+        value.name[i] = c2tc_byte_repr_from<C2TC_UNPAREN type>(&_Const codec, \
+            bytes.sub((start) + i * stride, (start) + (i + 1) * stride)); \
+}
+#define C2TC_DECODE_INLINE_Leaf(...)
+#define C2TC_DECODE_INLINE_BitField(...)
+#define C2TC_DECODE_INLINE_Record(...)
+#define C2TC_DECODE_INLINE_Array(...)
+#define C2TC_DECODE_INLINE_EmptyArray(...)
+#define C2TC_DECODE_INLINE_FunctionPointer(...)
+#define C2TC_DECODE_INLINE(type, name, start, width, initial, copy, kind, repr) \
+    C2TC_DECODE_INLINE_##kind(type, name, start, width, initial, copy, kind, repr)
+#define C2TC_FIELD_ENCODE(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_ENCODE_##kind(field_type, name, start, width, initial, copy, kind, repr)
+#define C2TC_FIELD_DECODE(field_type, name, start, width, initial, copy, kind, repr) \
+    C2TC_DECODE_##kind(field_type, name, start, width, initial, copy, kind, repr)
+
+#define C2TC_BYTE_REPR_METHOD(T, source_size, overwrite) \
+    __attribute__((weak)) _Safe C2TCByteRepr<C2TC_UNPAREN T> C2TC_UNPAREN T::byte_repr(void) { \
+        C2TCByteRepr<C2TC_UNPAREN T> repr = { .byte_size = source_size, \
+            .to_bytes = C2TC_UNPAREN T::c2tc_encode, .from_bytes = C2TC_UNPAREN T::c2tc_decode, \
+            .layout_token = nullptr, .has_fixed_size = true, .can_overwrite_byte = (overwrite), \
+            C2TC_BASE_BYTE_REPR_METHODS, \
+            .to_object = C2TC_UNPAREN T::c2tc_encode_object, .from_object = C2TC_UNPAREN T::c2tc_decode_object }; \
+        return repr; \
+    }
+// 原派生只检查字段切片；尾部 padding 和无字段记录不额外要求整对象长度。
+#define C2TC_DEFINE_BYTE_REPR(T, source_size, fields, ...) \
+    __attribute__((weak)) _Safe void C2TC_UNPAREN T::c2tc_encode(const This *_Borrow value, SliceMut<unsigned char> out) { \
+        _Static_assert(is_struct<C2TC_UNPAREN T>(), "ByteRepr requires a struct"); \
+        fields(C2TC_FIELD_ENCODE) \
+    } \
+    __attribute__((weak)) _Safe C2TC_UNPAREN T C2TC_UNPAREN T::c2tc_decode(Slice<unsigned char> bytes) { \
+        fields(C2TC_FIELD_DECODE) \
+        C2TC_UNPAREN T value = { fields(C2TC_DECODE_INIT) }; \
+        fields(C2TC_DECODE_INLINE) \
+        return value; \
+    } \
+    __attribute__((weak)) _Safe void C2TC_UNPAREN T::c2tc_encode_object(const This *_Borrow value, C2TCObjectSliceMut out) { \
+        fields(C2TC_FIELD_ENCODE) \
+    } \
+    __attribute__((weak)) _Safe C2TC_UNPAREN T C2TC_UNPAREN T::c2tc_decode_object(C2TCObjectSlice bytes) { \
+        fields(C2TC_FIELD_DECODE) \
+        C2TC_UNPAREN T value = { fields(C2TC_DECODE_INIT) }; \
+        fields(C2TC_DECODE_INLINE) \
+        return value; \
+    } \
+    C2TC_BYTE_REPR_METHOD(T, source_size, false __VA_OPT__(|| (__VA_ARGS__)))
+
+// 对应 converter 的 C 联合体字节存储；不是让原 ByteRepr 派生接受 native union。
+#define C2TC_DEFINE_UNION_BYTE_REPR(T, source_size) \
+    __attribute__((weak)) _Safe void C2TC_UNPAREN T::c2tc_encode(const This *_Borrow value, SliceMut<unsigned char> out) { \
+        out = out.sub_mut(0, source_size); \
+        c2tc_array_to_bytes<unsigned char, C2TCScalarByteRepr<unsigned char>>(&_Const value->__bytes, out); \
+    } \
+    __attribute__((weak)) _Safe C2TC_UNPAREN T C2TC_UNPAREN T::c2tc_decode(Slice<unsigned char> bytes) { \
+        bytes = bytes.sub(0, source_size); \
+        FixedArray<unsigned char> storage = c2tc_array_from_bytes<unsigned char, C2TCScalarByteRepr<unsigned char>>(bytes); \
+        C2TC_UNPAREN T value = { .__bytes = storage }; return value; \
+    } \
+    __attribute__((weak)) _Safe void C2TC_UNPAREN T::c2tc_encode_object(const This *_Borrow value, C2TCObjectSliceMut out) { \
+        c2tc_array_to_bytes<unsigned char, C2TCScalarByteRepr<unsigned char>>(&_Const value->__bytes, out.sub_mut(0, source_size)); \
+    } \
+    __attribute__((weak)) _Safe C2TC_UNPAREN T C2TC_UNPAREN T::c2tc_decode_object(C2TCObjectSlice bytes) { \
+        FixedArray<unsigned char> storage = c2tc_array_from_bytes<unsigned char, C2TCScalarByteRepr<unsigned char>>(bytes.sub(0, source_size)); \
+        C2TC_UNPAREN T value = { .__bytes = storage }; return value; \
+    } \
+    C2TC_BYTE_REPR_METHOD(T, source_size, false)
+
+// 具体 C 记录的前置提供者；核心派生也可独立用于已有泛型类型。
+#define C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(T, PROVIDER) \
+    typedef struct PROVIDER { unsigned char unused; } PROVIDER; \
+    __attribute__((weak)) _Safe C2TCByteRepr<T> __c2tc_byte_repr_##T(void); \
+    __attribute__((weak)) _Safe C2TCByteRepr<T> PROVIDER::ops(const This *_Borrow this);
+#define C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(T, PROVIDER) \
+    __attribute__((weak)) _Safe C2TCByteRepr<T> __c2tc_byte_repr_##T(void) { return T::byte_repr(); } \
+    __attribute__((weak)) _Safe C2TCByteRepr<T> PROVIDER::ops(const This *_Borrow this) { return T::byte_repr(); }
+#define C2TC_DECLARE_RECORD_BYTE_REPR(T) \
+    C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(T, __c2tc_ByteRepr_##T)
+#define C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER(T) \
+    C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(T, __c2tc_ByteRepr_##T)
+
+// 无状态大小类型对应源 byte_size 属性；数组提供者沿用运行库原实现。
+#define C2TC_DEFINE_BYTE_SIZE(Tag, size) \
+    typedef struct Tag { unsigned char unused; } Tag; \
+    __attribute__((weak)) _Safe size_t Tag::byte_size(const This *_Borrow this) { return size; }
+
+// 对应系统记录的 ByteRepr：先检查整对象长度，再按源顺序处理字段。
+// 标量/Ptr 沿用 start..对象末尾，数组沿用固定字段范围；不写 padding。
+#define C2TC_NATIVE_ENCODE_Value(size, kind, T, name, start, width) \
+    c2tc_byte_repr_encode<C2TC_NATIVE_TYPE(kind, T)>(nullptr, &_Const value->name, output.sub_mut(start, size));
+#define C2TC_NATIVE_DECODE_Value(size, kind, T, name, start, width) \
+    C2TC_NATIVE_TYPE(kind, T) name = c2tc_byte_repr_decode<C2TC_NATIVE_TYPE(kind, T)>(nullptr, input.sub(start, input.length()));
+#define C2TC_NATIVE_ENCODE_Pointer C2TC_NATIVE_ENCODE_Value
+#define C2TC_NATIVE_DECODE_Pointer C2TC_NATIVE_DECODE_Value
+#define C2TC_NATIVE_ENCODE_Array(size, kind, T, name, start, width) \
+    c2tc_array_to_bytes<C2TC_UNPAREN T, C2TCScalarByteRepr<C2TC_UNPAREN T>>(&_Const value->name, output.sub_mut(start, start + (width)));
+#define C2TC_NATIVE_DECODE_Array(size, kind, T, name, start, width) \
+    FixedArray<C2TC_UNPAREN T> name = c2tc_array_from_bytes<C2TC_UNPAREN T, C2TCScalarByteRepr<C2TC_UNPAREN T>>(input.sub(start, start + (width)));
+// 嵌套系统记录沿用已有提供者，编码/解码的子切片范围与手写派生一致。
+#define C2TC_NATIVE_REPR_NAME(T) __c2tc_ByteRepr_##T
+#define C2TC_NATIVE_REPR_PROVIDER(T) C2TC_NATIVE_REPR_NAME(T)
+#define C2TC_NATIVE_ENCODE_Record(size, kind, T, name, start, width) \
+    { C2TCByteRepr<C2TC_UNPAREN T> codec = c2tc_byte_repr_ops<C2TC_NATIVE_REPR_PROVIDER(C2TC_UNPAREN T)>(); \
+      const C2TC_UNPAREN T *_Borrow field = &_Const value->name; \
+      c2tc_byte_repr_to<C2TC_UNPAREN T>(&_Const codec, field, output.sub_mut(start, size)); }
+#define C2TC_NATIVE_DECODE_Record(size, kind, T, name, start, width) \
+    C2TCByteRepr<C2TC_UNPAREN T> __c2tc_repr_##name = c2tc_byte_repr_ops<C2TC_NATIVE_REPR_PROVIDER(C2TC_UNPAREN T)>(); \
+    C2TC_UNPAREN T name = c2tc_byte_repr_from<C2TC_UNPAREN T>(&_Const __c2tc_repr_##name, input.sub(start, input.length()));
+#define C2TC_NATIVE_FIELD_ENCODE(size, kind, T, name, start, width) C2TC_NATIVE_ENCODE_##kind(size, kind, T, name, start, width)
+#define C2TC_NATIVE_FIELD_DECODE(size, kind, T, name, start, width) C2TC_NATIVE_DECODE_##kind(size, kind, T, name, start, width)
+#define C2TC_NATIVE_FIELD_INITIALIZER(C, kind, T, name, start, width) .name = name,
+#define C2TC_NATIVE_BYTE_REPR(T, source_size, prefix) \
+    { .byte_size = source_size, .to_bytes = prefix##_to_bytes, \
+      .from_bytes = prefix##_from_bytes, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS }
+#define C2TC_DEFINE_NATIVE_BYTE_REPR_OPS(T, source_size, prefix) \
+    _Safe C2TCByteRepr<T> prefix##_byte_repr(void) { \
+        C2TCByteRepr<T> repr = C2TC_NATIVE_BYTE_REPR(T, source_size, prefix); return repr; \
+    }
+#define C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(T, source_size, prefix, fields) \
+    _Safe static void prefix##_to_bytes(const T *_Borrow value, SliceMut<unsigned char> output) { \
+        output = output.sub_mut(0, source_size); fields(C2TC_NATIVE_FIELD_ENCODE, source_size) \
+    } \
+    _Safe static T prefix##_from_bytes(Slice<unsigned char> input) { \
+        input = input.sub(0, source_size); fields(C2TC_NATIVE_FIELD_DECODE, source_size) \
+        T value = { fields(C2TC_NATIVE_FIELD_INITIALIZER, T) }; return value; \
+    }
+#define C2TC_DEFINE_NATIVE_BYTE_REPR(T, source_size, prefix, fields) \
+    C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(T, source_size, prefix, fields) \
+    C2TC_DEFINE_NATIVE_BYTE_REPR_OPS(T, source_size, prefix)
+
+#endif

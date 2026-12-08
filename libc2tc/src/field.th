@@ -1,0 +1,697 @@
+#ifndef C2TC_FIELD_H
+#define C2TC_FIELD_H
+
+#include "rc.th"
+
+// 字段定位使用类型令牌，区分同宽度的不同字段类型。
+_Safe void c2tc_field_type_token<T>(void) {
+}
+
+// The concrete type supplies the layout and its locator methods.
+_Safe struct C2TCRecordLayout c2tc_record<R>(size_t byte_size) {
+    if (byte_size == 0) c2tc_fail("A field view requires a nonzero element size.");
+    struct C2TCRecordLayout record = { .type_token = c2tc_field_type_token<R>, .byte_size = byte_size, .record_at = nullptr };
+    return record;
+}
+
+static inline _Safe size_t c2tc_record_size_at(struct C2TCRecordLayout record, size_t offset, C2TCFieldType type) {
+    if (offset == 0 && type == record.type_token) return record.byte_size;
+    return record.record_at == nullptr ? 0 : record.record_at(offset, type);
+}
+
+// 记录递归由其定位回调完成。
+_Unsafe const void *c2tc_locate_leaf<T>(const T *value, size_t offset, C2TCFieldType type) {
+    return offset == 0 && type == c2tc_scalar_field_token<T>() ? (const void *)value : NULL;
+}
+_Unsafe void *c2tc_locate_leaf_mut<T>(T *value, size_t offset, C2TCFieldType type) {
+    return offset == 0 && type == c2tc_scalar_field_token<T>() ? (void *)value : NULL;
+}
+
+typedef C2TCFieldLocator<T, _Bool Write> = _Unsafe struct C2TCFieldMatch<T, Write> (*)(
+    ProjectionBorrow<void, Write>, size_t, size_t, C2TCFieldType, C2TCFieldType);
+
+typedef C2TCFieldRootAccess<T, _Bool Write> = _Unsafe void (*)(
+    struct C2TCSliceRoot, C2TCErasedVisit<T, Write>, void *_Borrow);
+
+struct C2TCRootOps {
+    C2TCFieldRootAccess<void, false> read;
+    C2TCFieldRootAccess<void, true> write;
+    C2TCFieldLocator<void, false> match_in_borrow;
+    C2TCFieldLocator<void, true> match_mut_in_borrow;
+    size_t (*source_byte_length)(struct C2TCSliceRoot, size_t);
+};
+
+struct C2TCFieldIndexKey {
+    uintptr_t source;
+    struct C2TCRecordLayout layout;
+    enum PtrTag source_tag;
+    // A typed root uses its region. A nested parent uses its element index.
+    size_t source_coordinate;
+    union {
+        C2TCFieldType root_type;
+        struct {
+            // Different array fields in one record can share the same field root.
+            size_t parent_field;
+            size_t element_stride;
+        } nested;
+    } detail;
+};
+
+struct C2TCFieldIndexEntry {
+    struct C2TCFieldIndexKey key;
+    void *control;
+    struct C2TCFieldIndexEntry **previous;
+    struct C2TCFieldIndexEntry *next;
+};
+
+_Unsafe ErasedRc c2tc_lookup_field_index(struct C2TCFieldIndexKey key);
+_Unsafe ErasedRc c2tc_publish_field_index(ErasedRc candidate, struct C2TCFieldIndexEntry *entry);
+_Unsafe void c2tc_unlink_field_index(const struct C2TCFieldIndexEntry *entry);
+
+_Unsafe static ErasedRc c2tc_publish_field_metadata<T>(ErasedRc candidate) {
+    struct C2TCFieldIndexEntry *entry;
+    {
+        const T *_Borrow metadata = c2tc_metadata_value<T>(candidate.metadata_ref());
+        entry = (struct C2TCFieldIndexEntry *)(const void *)&_Const metadata->index;
+    }
+    return c2tc_publish_field_index(candidate, entry);
+}
+
+// Field pointers share this metadata. It keeps a weak reference to the source.
+_Owned struct C2TCFieldRoot {
+_Public:
+    C2TCMetadataHeader header;
+    C2TCSliceWeak owner;
+    const struct C2TCRootOps *_Nonnull ops;
+    struct C2TCFieldIndexEntry index;
+
+    ~C2TCFieldRoot(C2TCFieldRoot this) {
+        _Unsafe c2tc_unlink_field_index(&this.index);
+    }
+}
+_NOT_SEND _NOT_SYNC;
+
+// Zero stride is used by nested projections that have already located the
+// record. The generated record methods also know about flexible members.
+_Safe ProjectionBorrow<R, Write>
+c2tc_root_record_at<R, C, _Bool Write>(ProjectionBorrow<C, Write> value,
+    size_t stride, size_t offset) {
+    if constexpr (is_same<C, R>()) {
+        if (stride != 0 && offset >= stride) c2tc_fail("The field offset is outside the record.");
+        return value;
+    } else {
+        if (stride == 0) c2tc_fail("An array of records requires a nonzero record stride.");
+        if constexpr (Write) return value->get_mut(offset / stride);
+        else return value->get(offset / stride);
+    }
+}
+
+static inline _Safe size_t c2tc_checked_field_length(size_t length) {
+    if (length == SIZE_MAX) c2tc_fail("No array field matches the requested location.");
+    return length;
+}
+
+// The caller borrows a concrete record. The result carries either the
+// matching field address or the length of a sequence at the source offset.
+_Safe struct C2TCFieldMatch<void, Write>
+c2tc_lookup_field_typed<R, _Bool Write>(ProjectionBorrow<R, Write> object,
+    size_t field, C2TCFieldType type, C2TCFieldType native_type) {
+    _Unsafe {
+        if (type == nullptr)
+            return (struct C2TCFieldMatch<void, Write>){ nullptr,
+                c2tc_checked_field_length(object->len_at(field)) };
+        {
+            C2TCOptionalField<void, Write> target = nullptr;
+            if constexpr (Write) target = (void *_Borrow _Nullable)object->locate_mut(field, type);
+            else target = (const void *_Borrow _Nullable)object->locate(field, type);
+            if (target != nullptr || native_type == nullptr)
+                return (struct C2TCFieldMatch<void, Write>){ target, SIZE_MAX };
+        }
+        // Read the length before borrowing a native array mutably.
+        size_t length = c2tc_checked_field_length(object->len_at(field));
+        C2TCOptionalField<void, Write> array = nullptr;
+        if constexpr (Write) array = (void *_Borrow _Nullable)object->locate_mut(field, native_type);
+        else array = (const void *_Borrow _Nullable)object->locate(field, native_type);
+        return (struct C2TCFieldMatch<void, Write>){ array, length };
+    }
+}
+
+_Unsafe struct C2TCFieldMatch<void, Write>
+c2tc_lookup_field<R, C, _Bool Write>(ProjectionBorrow<void, Write> address,
+    size_t stride, size_t offset, C2TCFieldType type, C2TCFieldType native_type) {
+    ProjectionBorrow<R, Write> object = c2tc_root_record_at<R, C, Write>(
+        (ProjectionBorrow<C, Write>)address, stride, offset);
+    size_t field = is_same<R, C>() ? offset : offset % stride;
+    return c2tc_lookup_field_typed<R, Write>(object, field, type, native_type);
+}
+
+// The typed guard stays on the stack until the erased visitor returns.
+_Unsafe static void c2tc_visit_field_root<C, _Bool Write>(struct C2TCSliceRoot root,
+    C2TCErasedVisit<void, Write> visit, void *_Borrow context) {
+    C2TCSliceStrong owner = C2TCSliceStrong::lock_source_root(root);
+    const RefCell<C> *_Borrow cell = c2tc_borrow_root_value<RefCell<C>>(&_Const owner);
+    if constexpr (Write) {
+        RefMut<C> guard = cell->borrow_mut();
+        visit((void *_Borrow)guard.deref(), context);
+    } else {
+        RefImmut<C> guard = cell->borrow_immut();
+        visit((const void *_Borrow)guard.deref(), context);
+    }
+}
+
+_Unsafe size_t c2tc_field_source_byte_length<R, C>(struct C2TCSliceRoot root, size_t width) {
+    C2TCSliceStrong owner = C2TCSliceStrong::lock_source_root(root);
+    if constexpr (is_same<R, C>()) return width;
+    else {
+        RefImmut<C> guard = c2tc_borrow_root_value<RefCell<C>>(&_Const owner)->borrow_immut();
+        size_t length = guard.deref()->length();
+        return c2tc_checked_byte_len(length, width);
+    }
+}
+
+// The root pairs the real source tag and layout with one typed table and a weak control block.
+_Unsafe static ErasedRc c2tc_root_new<R, C>(struct C2TCSliceRoot source,
+    struct C2TCRecordLayout record, size_t region, enum PtrTag source_tag) {
+    if (record.type_token != c2tc_field_type_token<R> || record.byte_size == 0) c2tc_fail("The record type or size does not match the requested field layout.");
+    // Vec fields follow the current buffer under the source borrow.
+    _Bool share = source.control != nullptr && (source_tag == PtrStackSingle || source_tag == PtrHeapSingle ||
+        source_tag == PtrStackArray || source_tag == PtrHeapArray || source_tag == PtrStackVec);
+    struct C2TCFieldIndexKey key = { .source = __builtin_bit_cast(uintptr_t, source.control),
+        .layout = record, .source_tag = source_tag, .source_coordinate = region,
+        .detail = { .root_type = share ? source.ops->type_token : nullptr } };
+    if (share) {
+        ErasedRc existing = c2tc_lookup_field_index(key);
+        if (existing.identity() != nullptr) return existing;
+    }
+    static const struct C2TCRootOps ops = {
+        .read = c2tc_visit_field_root<C, false>,
+        .write = c2tc_visit_field_root<C, true>,
+        .match_in_borrow = c2tc_lookup_field<R, C, false>,
+        .match_mut_in_borrow = c2tc_lookup_field<R, C, true>,
+        .source_byte_length = c2tc_field_source_byte_length<R, C>
+    };
+    C2TCSliceWeak weak = C2TCSliceWeak::retain(source);
+    C2TCFieldRoot root = { .header = C2TCMetadataHeader::empty(), .owner = weak, .ops = &ops,
+        .index = { .key = key, .control = nullptr, .previous = nullptr, .next = nullptr } };
+    ErasedRc candidate = c2tc_new_metadata<C2TCFieldRoot>(root);
+    if (share) return c2tc_publish_field_metadata<C2TCFieldRoot>(candidate);
+    return candidate;
+}
+
+_Safe static const C2TCFieldRoot *_Borrow c2tc_borrow_field_root<Tag>(
+    const RcSlot<Tag> *_Borrow slot) {
+    return rc_slot_borrow_as<C2TCFieldRoot, Tag>(slot);
+}
+
+_Safe static struct C2TCSliceRoot c2tc_field_source_root(const C2TCFieldRoot *_Borrow root) {
+    return root->owner.source_root();
+}
+
+_Safe static struct C2TCPointerPosition c2tc_field_origin(
+    const C2TCFieldRoot *_Borrow root, size_t field, _Bool separate) {
+    struct C2TCSliceRoot source = root->owner.source_root();
+    void *control = source.control;
+    struct C2TCPointerPosition place = { __builtin_bit_cast(size_t, control), field, root->index.key.source_coordinate };
+    if (!separate) return place;
+    _Unsafe size_t region = c2tc_storage_region_from_root(place, 0, source);
+    return (struct C2TCPointerPosition){ place.root, 0, region };
+}
+_Safe static struct C2TCPointerRange c2tc_field_source_range(const C2TCFieldRoot *_Borrow state) {
+    struct C2TCSliceRoot source = state->owner.source_root();
+    _Unsafe size_t length = state->ops->source_byte_length(source, state->index.key.layout.byte_size);
+    struct C2TCPointerPosition begin = { __builtin_bit_cast(size_t, source.control), 0, state->index.key.source_coordinate };
+    return (struct C2TCPointerRange){ begin, length };
+}
+// 字段来源只能恢复包含该字段的真实记录，不能借同一分配跨到相邻记录。
+_Safe static _Bool c2tc_field_recover_parent(const C2TCFieldRoot *_Borrow root, size_t field, _Bool separate_region,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    struct C2TCSliceRoot source = root->owner.source_root();
+    const struct C2TCFieldIndexKey *_Borrow key = &_Const root->index.key;
+    size_t start = request->position.offset, stride = key->layout.byte_size;
+    if (stride == 0) c2tc_fail("An array of records requires a nonzero record stride.");
+    if (separate_region || request->position.region != key->source_coordinate ||
+        request->position.root != __builtin_bit_cast(size_t, source.control) || start > field) return false;
+    size_t width = c2tc_record_size_at(key->layout, start % stride, request->type);
+    if (width == 0 || width > stride - start % stride || field - start >= width ||
+        (request->width != 0 && request->width != width)) return false;
+    struct PtrStorage parent = { .tag = PtrField, .control = __builtin_bit_cast(void *, root),
+        .offset = 0, .field = start, .shape = FieldSingle, .source_size = width, .root_ops = nullptr };
+    if ((key->source_tag == PtrStackSingle || key->source_tag == PtrHeapSingle) &&
+        start == 0 && request->type == key->layout.type_token) {
+        parent.tag = key->source_tag;
+        parent.control = source.control;
+        parent.field = 0;
+        parent.root_ops = source.ops;
+    }
+    *result = parent;
+    return true;
+}
+_Unsafe static size_t c2tc_field_length_borrowed(const C2TCFieldRoot *_Borrow root,
+    const void *_Borrow value, size_t field) {
+    return root->ops->match_in_borrow(value, root->index.key.layout.byte_size, field, nullptr, nullptr).native_length;
+}
+_Safe static size_t c2tc_field_length(const C2TCFieldRoot *_Borrow root, size_t field) {
+    size_t length;
+    _Unsafe {
+        C2TCSliceStrong owner = C2TCSliceStrong::lock_source_root(root->owner.source_root());
+        C2TCNativeBorrow guard = owner.native_borrow(false);
+        length = c2tc_field_length_borrowed(root, guard.read(), field);
+    }
+    return length;
+}
+
+_Unsafe struct C2TCByteStorage c2tc_field_byte_storage<T>(
+    const C2TCFieldRoot *_Borrow root, void *value, size_t field, enum FieldShape shape) {
+    if (shape != FieldArray) return (struct C2TCByteStorage){0};
+    return c2tc_array_byte_storage<T>(root->ops->match_in_borrow((const void *_Borrow)value,
+        root->index.key.layout.byte_size, field, c2tc_array_field_token<T>(), nullptr));
+}
+
+_Unsafe ProjectionBorrow<T, Write> c2tc_field_locate_in_borrow_impl<T, _Bool Write>(
+    const C2TCFieldRoot *_Borrow root, ProjectionBorrow<void, Write> value,
+    size_t offset, size_t field, enum FieldShape shape) {
+    C2TCFieldLocator<void, Write> locate;
+    if constexpr (Write) locate = root->ops->match_mut_in_borrow;
+    else locate = root->ops->match_in_borrow;
+    size_t coordinate = shape == FieldSingle ? field + offset : field;
+    C2TCFieldType native = shape == FieldArray ? c2tc_scalar_field_token<T>() : nullptr;
+    struct C2TCFieldMatch<void, Write> match = locate(value, root->index.key.layout.byte_size,
+        coordinate, c2tc_projected_field_type<T>(shape), native);
+    return c2tc_project_matched_field<T, Write>(match, shape, offset);
+}
+
+
+_Unsafe const T *_Borrow c2tc_field_locate_in_borrow<T>(const C2TCFieldRoot *_Borrow root,
+    const void *_Borrow value, size_t offset, size_t field, enum FieldShape shape) {
+    return c2tc_field_locate_in_borrow_impl<T, false>(root, value, offset, field, shape);
+}
+_Unsafe T *_Borrow c2tc_field_locate_mut_in_borrow<T>(const C2TCFieldRoot *_Borrow root,
+    void *_Borrow value, size_t offset, size_t field, enum FieldShape shape) {
+    return c2tc_field_locate_in_borrow_impl<T, true>(root, value, offset, field, shape);
+}
+_Unsafe static void c2tc_visit_field<T, R, C, _Bool Write>(const C2TCFieldRoot *_Borrow root,
+    struct FieldAccess<T, R, C, Write> *_Borrow frame) {
+    struct C2TCSliceRoot source = root->owner.source_root();
+    if constexpr (Write)
+        root->ops->write(source, c2tc_apply_field_access<T, R, C, true, true>, (void *_Borrow)frame);
+    else root->ops->read(source, c2tc_apply_field_access<T, R, C, false, true>, (void *_Borrow)frame);
+}
+
+// 普通字段投影支持单记录、数组和 Vec 根。
+_Safe ErasedRc PtrKind<T>::record_root(const This *_Borrow this, struct C2TCRecordLayout record) {
+    enum PtrTag tag = this->stored.tag();
+    _Unsafe {
+        switch (tag) {
+            case PtrStackSingle: case PtrHeapSingle:
+                return c2tc_root_new<T, T>(this->stored.typed_source_root(), record, 0, tag);
+            case PtrStackArray: case PtrHeapArray:
+                return c2tc_root_new<T, FixedArray<T>>(this->stored.typed_source_root(), record, 0, tag);
+            case PtrStackVec:
+                return c2tc_root_new<T, Vec<T>>(this->stored.typed_source_root(), record, this->stored.position_region(), tag);
+            case PtrNull:
+                c2tc_fail("Cannot access a field through a null pointer.");
+            default:
+                c2tc_fail("[C2TC-UNSUPPORTED] Cannot create a field view for this pointer kind.");
+        }
+    }
+}
+
+// 同一原函数的字段根分支；FieldSingle 可继续按源布局寻找内联的子字段。
+_Safe ErasedRc Ptr<T>::field_source(
+    const This *_Borrow this, struct C2TCRecordLayout record, size_t field_offset, size_t *_Borrow coordinate) {
+    if (record.type_token != c2tc_field_type_token<T>)
+        c2tc_fail("The record type does not match the requested field layout.");
+    if (this->kind.is_field_single()) {
+        *coordinate = this->field_byte_offset() + field_offset;
+        return this->kind.clone_field_root();
+    }
+    *coordinate = this->offset * record.byte_size + field_offset;
+    return this->kind.record_root(record);
+}
+
+// 元素内的字段经父 Ptr 定位。
+_Safe _Bool PtrKind<T>::needs_nested_field(const This *_Borrow this) {
+    return this->stored.tag() == PtrNested || (this->stored.tag() == PtrField && this->stored.shape() != FieldSingle);
+}
+_Safe _Bool Ptr<T>::needs_nested_field(const This *_Borrow this) { return this->kind.needs_nested_field(); }
+
+// One typed parent path per element. Field coordinates and the requested type
+// come from the calling pointer. The base Ptr keeps the path's metadata alive.
+_Owned struct C2TCNestedRecord<S> {
+_Public:
+    C2TCSliceParent header;
+    Ptr<S> base;
+    struct C2TCFieldIndexEntry index;
+    ~C2TCNestedRecord(C2TCNestedRecord<S> this) {
+        _Unsafe c2tc_unlink_field_index(&this.index);
+    }
+}
+_NOT_SEND _NOT_SYNC;
+
+_Unsafe struct C2TCFieldMatch<void, Write> c2tc_nested_record_match<S, _Bool Write>(
+    const C2TCMetadataHeader *_Borrow metadata, ProjectionBorrow<void, Write> value,
+    size_t field, enum FieldShape shape, C2TCFieldType type, C2TCFieldType native_type, size_t index) {
+    const C2TCNestedRecord<S> *_Borrow parent = c2tc_metadata_value<C2TCNestedRecord<S>>(metadata);
+    const Ptr<S> *_Borrow base = &_Const parent->base;
+    ProjectionBorrow<S, Write> record = c2tc_kind_locate_in_borrow<S, Write>(
+        base->access_storage()->projection_at(base->access_offset()), value);
+    if (shape == FieldSingle) {
+        if (type == nullptr) return (struct C2TCFieldMatch<void, Write>){ nullptr, 1 };
+        if (index != 0) c2tc_ptr_fail("Error: Index out of bound");
+    }
+    return c2tc_lookup_field_typed<S, Write>(record, field, type, native_type);
+}
+
+_Safe struct C2TCPointerRange c2tc_nested_record_source_range<S>(
+    const C2TCMetadataHeader *_Borrow metadata, size_t field, enum FieldShape shape, size_t width) {
+    if (shape == FieldVec) return c2tc_nested_region_range(metadata, field, shape, width);
+    return c2tc_metadata_value<C2TCNestedRecord<S>>(metadata)->base.source_range();
+}
+
+// 已知父类型和源布局时，恢复原 Ptr；其余请求沿父链查找。
+_Safe _Bool c2tc_recover_record_parent<S>(const Ptr<S> *_Borrow base,
+    struct C2TCRecordLayout layout, struct C2TCPointerPosition position,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    if (layout.byte_size != 0 && request->type == layout.type_token &&
+        (request->width == 0 || request->width == layout.byte_size) &&
+        c2tc_position_equal(position, request->position)) {
+        *result = base->storage();
+        result->source_size = layout.byte_size;
+        return true;
+    }
+    return base->recover_parent(request, result);
+}
+
+_Safe _Bool c2tc_nested_record_recover_parent<S>(const C2TCMetadataHeader *_Borrow metadata, enum FieldShape shape,
+    const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result) {
+    if (shape == FieldVec) return false;
+    const C2TCNestedRecord<S> *_Borrow parent = c2tc_metadata_value<C2TCNestedRecord<S>>(metadata);
+    return c2tc_recover_record_parent<S>(&_Const parent->base, parent->index.key.layout, parent->header.origin,
+        request, result);
+}
+
+// InValue uses the source record stride, which can differ from sizeof(S).
+_Safe static struct C2TCPointerPosition c2tc_record_position<S>(const Ptr<S> *_Borrow base, size_t stride) {
+    struct C2TCPointerPosition position = base->position();
+    if (!base->needs_nested_field() && !base->is_field_single())
+        position.offset += base->field_byte_offset() * stride - base->byte_offset();
+    return position;
+}
+
+_Unsafe static ErasedRc c2tc_nested_record_owner<S>(
+    const Ptr<S> *_Borrow base, struct C2TCRecordLayout layout, size_t field, enum FieldShape shape) {
+    const ErasedPtrKind *_Borrow parent = base->access_storage();
+    enum PtrTag parent_tag = parent->tag();
+    enum FieldShape parent_shape = parent->shape();
+    _Bool share = shape == FieldSingle && ((parent_tag == PtrField && parent_shape == FieldArray) ||
+        (parent_tag == PtrNested && (parent_shape == FieldArray || parent_shape == FieldVec)));
+    struct C2TCFieldIndexKey key = { .layout = layout };
+    if (share) {
+        key = (struct C2TCFieldIndexKey){ .source = parent->root_address(), .layout = layout,
+            .source_tag = PtrNested, .source_coordinate = base->get_offset(),
+            .detail = { .nested = { .parent_field = parent->coordinate(), .element_stride = base->element_size() } } };
+        ErasedRc existing = c2tc_lookup_field_index(key);
+        if (existing.identity() != nullptr) return existing;
+    }
+
+    struct C2TCSliceRoot root = base->source_root();
+    struct C2TCPointerPosition position = c2tc_record_position<S>(base, layout.byte_size);
+    if (shape == FieldVec) {
+        position.offset += field;
+        position = c2tc_nested_buffer_origin(position, 0, root);
+    }
+    C2TCNestedRecord<S> record = { .header = { .metadata = C2TCMetadataHeader::empty(),
+        .source_root = root, .origin = position, .ops = {
+            .match_in_borrow = c2tc_nested_record_match<S, false>, .match_mut_in_borrow = c2tc_nested_record_match<S, true>,
+            .source_range = c2tc_nested_record_source_range<S>, .recover_parent = c2tc_nested_record_recover_parent<S>,
+            .delete_at = nullptr } },
+        .base = base->clone(), .index = { .key = key, .control = nullptr, .previous = nullptr, .next = nullptr } };
+    ErasedRc candidate = c2tc_new_metadata<C2TCNestedRecord<S>>(record);
+    if (share) return c2tc_publish_field_metadata<C2TCNestedRecord<S>>(candidate);
+    return candidate;
+}
+
+// Inline fields reuse the original record root and source layout offset.
+static _Safe Ptr<T> c2tc_inline_record_field<S, T>(
+    const Ptr<S> *_Borrow base, struct C2TCRecordLayout record, size_t offset, enum FieldShape shape) {
+    size_t coordinate = 0;
+    ErasedRc root = base->field_source(record, offset, &_Mut coordinate);
+    Ptr<T> result = Ptr<T>::from_kind(PtrKind<T>::field_kind(root, coordinate, shape));
+    return result;
+}
+
+_Safe Ptr<T> c2tc_record_elements<S, T>(const Ptr<S> *_Borrow base,
+    struct C2TCRecordLayout record, size_t offset, enum FieldShape shape) {
+    if (record.type_token != c2tc_field_type_token<S> || record.byte_size == 0)
+        c2tc_fail("The record type or size does not match the requested field layout.");
+    if (base->is_null()) c2tc_fail("Cannot access a field through a null pointer.");
+    // 单记录根内可表示的序列字段复用原字段定位；柔性尾部仍由父投影定位。
+    if (shape == FieldArray && offset < record.byte_size &&
+        base->is_single() && base->field_byte_offset() == 0)
+        return c2tc_inline_record_field<S, T>(base, record, offset, shape);
+    _Unsafe {
+        ErasedRc owner = c2tc_nested_record_owner<S>(base, record, offset, shape);
+        PtrKind<T> kind = PtrKind<T>::from_stored(ErasedPtrKind::field_projection(owner, PtrNested, offset, shape, sizeof(T)));
+        return Ptr<T>::from_kind(kind);
+    }
+}
+
+// 字段和数组元素共用原字节投影。
+// offset 使用源记录布局，普通存储通过 Record 的定位方法访问。
+_Safe Ptr<T> c2tc_project_record_field<S, T, _Bool Elements>(
+    const Ptr<S> *_Borrow base, struct C2TCRecordLayout record, size_t offset,
+    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    if (base->is_reinterpreted()) {
+        if (repr == nullptr) return c2tc_reinterpret_bytes_at<S, T>(base, offset, nullptr, nullptr);
+        C2TCByteReprOps erased = c2tc_erase_byte_repr<T>(repr);
+        Ptr<T> result = c2tc_reinterpret_bytes_at<S, T>(base, offset, nullptr, &_Const erased);
+        return result;
+    }
+    if constexpr (!Elements && (is_same<T, FixedArray<char>>() ||
+        is_same<T, FixedArray<signed char>>() || is_same<T, FixedArray<unsigned char>>())) {
+        // 整体取址的字节数组保留真实分配容量，固定表示只描述源布局。
+        if (repr != nullptr && repr->layout_token != nullptr) {
+            Ptr<unsigned char> bytes = c2tc_record_elements<S, unsigned char>(base, record, offset, FieldArray);
+            return c2tc_reinterpret_cast_with_target<unsigned char, T>(&_Const bytes, repr);
+        }
+    }
+    if (Elements || base->needs_nested_field())
+        return c2tc_record_elements<S, T>(base, record, offset, Elements ? FieldArray : FieldSingle);
+    return c2tc_inline_record_field<S, T>(base, record, offset, FieldSingle);
+}
+
+_Safe Ptr<T> c2tc_field_ptr<S, T>(const Ptr<S> *_Borrow base,
+    struct C2TCRecordLayout record, size_t offset) {
+    return c2tc_project_record_field<S, T, false>(base, record, offset, nullptr);
+}
+// 先取得字段结果，再析构父指针。
+_Safe Ptr<T> c2tc_project_owned_record_field<S, T, _Bool Elements>(
+    Ptr<S> base, struct C2TCRecordLayout record, size_t offset,
+    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    Ptr<T> result = c2tc_project_record_field<S, T, Elements>(&_Const base, record, offset, repr);
+    return result;
+}
+
+// The Value already supplies the concrete record root and its weak lifetime.
+_Safe Ptr<T> c2tc_value_field<S, T, _Bool Elements>(const Value<S> *_Borrow base,
+    struct C2TCRecordLayout record, size_t offset) {
+    if constexpr (Elements) {
+        // Flexible tails lie outside the inline record's byte range.
+        if (offset >= record.byte_size) {
+            Ptr<S> pointer = Ptr<S>::from_stack_single(base);
+            return c2tc_record_elements<S, T>(&_Const pointer, record, offset, FieldArray);
+        }
+    }
+    struct C2TCSliceRoot source = { base->identity(), c2tc_typed_cell_ops<S>() };
+    _Unsafe ErasedRc root = c2tc_root_new<S, S>(source, record, 0, PtrStackSingle);
+    Ptr<T> result = Ptr<T>::from_kind(PtrKind<T>::field_kind(root, offset, Elements ? FieldArray : FieldSingle));
+    return result;
+}
+
+_Safe Ptr<T> c2tc_value_field_ptr<S, T>(const Value<S> *_Borrow base,
+    struct C2TCRecordLayout record, size_t offset) {
+    return c2tc_value_field<S, T, false>(base, record, offset);
+}
+
+_Safe Ptr<T> c2tc_array_field_ptr<S, T>(const Ptr<S> *_Borrow base,
+    struct C2TCRecordLayout record, size_t offset) {
+    return c2tc_project_record_field<S, T, true>(base, record, offset, nullptr);
+}
+
+// 对应 FieldPtr for Value<S>::array_field_ptr；栈上 Value 提供普通字段投影的根。
+_Safe Ptr<T> c2tc_value_array_field_ptr<S, T>(const Value<S> *_Borrow base,
+    struct C2TCRecordLayout record, size_t offset) {
+    return c2tc_value_field<S, T, true>(base, record, offset);
+}
+
+// Ptr/各 Place 共用 borrow/borrow_mut；具体泛型实例不伪称原生 _Impl。
+// getter 通过 _Borrow 把字段的借用期限绑定到父对象。
+typedef C2TCFieldGet<S, T> = _Safe const T *_Borrow (*)(const S *_Borrow);
+typedef C2TCFieldGetMut<S, T> = _Safe T *_Borrow (*)(S *_Borrow);
+
+// 根类型由 base 的真实 place_root 推导，静态组合不再擦除 StrongPtr。
+typedef C2TCPlaceRoot<P> = __typeof__(((const P *)nullptr)->place_root());
+
+// 对应 Place 的根与投影；根在调用域保活，借用只转交同一个原生 guard。
+_Safe StrongPtr<T> Ptr<T>::place_root(const This *_Borrow this) {
+    StrongPtr<T> root = this->upgrade(); return root;
+}
+_Safe BorrowRef<T> Ptr<T>::borrow(const This *_Borrow this, const StrongPtr<T> *_Borrow root) {
+    return root->borrow();
+}
+_Safe BorrowMut<T> Ptr<T>::borrow_mut(const This *_Borrow this, const StrongPtr<T> *_Borrow root) {
+    return root->borrow_mut();
+}
+// 对应各 Place::read/write/with/with_mut；共享值复制、替换析构和回调边界。
+_Safe T c2tc_place_read<P, T>(const P *_Borrow place) {
+    C2TCPlaceRoot<P> root = place->place_root();
+    BorrowRef<T> guard = place->borrow(&_Const root); T value = c2tc_clone<T>(guard.deref()); return value;
+}
+_Safe void c2tc_place_write<P, T>(const P *_Borrow place, T value) {
+    C2TCPlaceRoot<P> root = place->place_root();
+    BorrowMut<T> guard = place->borrow_mut(&_Const root); c2tc_store<T>(guard.deref(), &_Mut value);
+}
+// 与 Ptr::with 一致，void 回调不物化结果；返回借用仍由原生 _Borrow 检查。
+_Safe R c2tc_place_with<P, T, R, C>(const P *_Borrow place, PtrAccessCallback<T, R, C, false> callback, C *_Borrow context) {
+    C2TCPlaceRoot<P> root = place->place_root();
+    BorrowRef<T> guard = place->borrow(&_Const root);
+    if constexpr (is_same<R, void>()) { callback(guard.deref(), context); return; }
+    else { R result = callback(guard.deref(), context); return result; }
+}
+
+// 字段读取和判空共用父对象的访问边界；回调结果不借用父对象。
+_Safe R c2tc_field_with<S, B, R, C>(
+    const B *_Borrow base, PtrAccessCallback<S, R, C, false> callback, C *_Borrow context) {
+    if constexpr (is_same<B, Value<S>>()) {
+        RefImmut<S> guard = base->deref()->borrow_immut();
+        R result = callback(guard.deref(), context);
+        return result;
+    } else if constexpr (is_same<B, Ptr<S>>()) {
+        R result = c2tc_ptr_with<S, R, C>(base, callback, context);
+        return result;
+    } else {
+        R result = c2tc_place_with<B, S, R, C>(base, callback, context);
+        return result;
+    }
+}
+// getter 直接借用目标字段，供后续投影组合。
+// base 保存可跨函数返回的别名，原分配仍通过弱句柄引用。
+_Owned struct FieldPlace<B, S, T> {
+_Public:
+    B base;
+    C2TCFieldGet<S, T> get;
+    C2TCFieldGetMut<S, T> get_mut;
+    ~FieldPlace(FieldPlace<B, S, T> this) {}
+};
+_Safe FieldPlace<B, S, T> FieldPlace<B, S, T>::new(const B *_Borrow base,
+    C2TCFieldGet<S, T> get, C2TCFieldGetMut<S, T> get_mut) {
+    FieldPlace<B, S, T> place = { .base = base->clone(), .get = get, .get_mut = get_mut }; return place;
+}
+_Safe FieldPlace<B, S, T> FieldPlace<B, S, T>::clone(const This *_Borrow this) {
+    FieldPlace<B, S, T> place = FieldPlace<B, S, T>::new(&_Const this->base, this->get, this->get_mut); return place;
+}
+_Safe C2TCPlaceRoot<B> FieldPlace<B, S, T>::place_root(const This *_Borrow this) { return this->base.place_root(); }
+_Safe const T *_Borrow c2tc_get_field<B, S, T>(const S *_Borrow source,
+    const FieldPlace<B, S, T> *_Borrow place) {
+    return place->get(source);
+}
+_Safe T *_Borrow c2tc_get_field_mut<B, S, T>(S *_Borrow source,
+    const FieldPlace<B, S, T> *_Borrow place) {
+    return place->get_mut(source);
+}
+_Safe BorrowRef<T> FieldPlace<B, S, T>::borrow(const This *_Borrow this, const C2TCPlaceRoot<B> *_Borrow root) {
+    BorrowRef<S> guard = this->base.borrow(root);
+    return c2tc_map_read<S, T, const FieldPlace<B, S, T> *_Borrow>(guard, c2tc_get_field<B, S, T>, this);
+}
+_Safe BorrowMut<T> FieldPlace<B, S, T>::borrow_mut(const This *_Borrow this, const C2TCPlaceRoot<B> *_Borrow root) {
+    BorrowMut<S> guard = this->base.borrow_mut(root);
+    return c2tc_map_write<S, T, const FieldPlace<B, S, T> *_Borrow>(guard, c2tc_get_field_mut<B, S, T>, this);
+}
+_Safe T FieldPlace<B, S, T>::read(const This *_Borrow this) { T value = c2tc_place_read<FieldPlace<B, S, T>, T>(this); return value; }
+// 对应 FieldPlace::write 的闭包捕获；拥有型旧值仍在根借用结束后正常析构。
+_Owned struct C2TCFieldWriteContext<S, T> {
+_Public:
+    C2TCFieldGetMut<S, T> get;
+    T value;
+    ~C2TCFieldWriteContext(C2TCFieldWriteContext<S, T> this) {}
+};
+_Safe void c2tc_field_store<S, T>(S *_Borrow root, C2TCFieldWriteContext<S, T> *_Borrow context) {
+    c2tc_store<T>(context->get(root), &_Mut context->value);
+}
+// 对应借用已有 base 的 FieldPlace::write；两种入口共用同一 getter/替换规则。
+_Safe void c2tc_field_write<S, T>(const Ptr<S> *_Borrow base, C2TCFieldGetMut<S, T> get, T value) {
+    C2TCFieldWriteContext<S, T> context = { .get = get, .value = value };
+    c2tc_ptr_with_mut<S, void, C2TCFieldWriteContext<S, T>>(base, c2tc_field_store<S, T>, &_Mut context);
+}
+// A field write into a byte-backed record touches only the field's source bytes.
+_Safe void c2tc_field_write_at<S, T>(const Ptr<S> *_Borrow base, size_t field,
+    C2TCFieldGetMut<S, T> get, T value) {
+    if (base->is_reinterpreted()) {
+        size_t offset = 0;
+        OriginalAlloc allocation = base->original_alloc(nullptr, &_Mut offset);
+        if (allocation.can_overwrite_byte()) {
+            size_t width = c2tc_reinterpreted_access_width(allocation.byte_length(), offset, base->element_size());
+            c2tc_original_check_range(width, field, sizeof(T), "Write is out of bounds for this field.");
+            unsigned char storage[sizeof(T)];
+            c2tc_scalar_to_bytes<T>(&_Const value, (SliceMut<unsigned char>){ &_Mut storage[0], sizeof(T) });
+            allocation.write_bytes(offset + field, (Slice<unsigned char>){ &_Const storage[0], sizeof(T) });
+            return;
+        }
+    }
+    c2tc_field_write<S, T>(base, get, value);
+}
+
+_Safe void FieldPlace<B, S, T>::write(const This *_Borrow this, T value) {
+    if constexpr (is_same<B, Ptr<S>>()) {
+        c2tc_field_write<S, T>(&_Const this->base, this->get_mut, value);
+    } else c2tc_place_write<FieldPlace<B, S, T>, T>(this, value);
+}
+
+// 索引操作复用原 Ptr。
+_Owned struct ElemPlace<T> {
+_Public:
+    Ptr<T> base;
+    ptrdiff_t index;
+    ~ElemPlace(ElemPlace<T> this) {}
+};
+_Safe ElemPlace<T> ElemPlace<T>::new(const Ptr<T> *_Borrow base, ptrdiff_t index) {
+    ElemPlace<T> place = { .base = base->clone(), .index = index }; return place;
+}
+_Safe ElemPlace<T> ElemPlace<T>::clone(const This *_Borrow this) { ElemPlace<T> place = ElemPlace<T>::new(&_Const this->base, this->index); return place; }
+_Safe StrongPtr<T> ElemPlace<T>::place_root(const This *_Borrow this) { StrongPtr<T> root = this->upgrade(); return root; }
+_Safe BorrowRef<T> ElemPlace<T>::borrow(const This *_Borrow this, const StrongPtr<T> *_Borrow root) { return root->borrow(); }
+_Safe BorrowMut<T> ElemPlace<T>::borrow_mut(const This *_Borrow this, const StrongPtr<T> *_Borrow root) { return root->borrow_mut(); }
+_Safe T ElemPlace<T>::read(const This *_Borrow this) { T value = this->base.read_at(this->index); return value; }
+_Safe void ElemPlace<T>::write(const This *_Borrow this, T value) { this->base.write_at(this->index, value); }
+_Safe StrongPtr<T> ElemPlace<T>::upgrade(const This *_Borrow this) { StrongPtr<T> strong = this->base.upgrade_at(this->index); return strong; }
+
+// 对应 elem! 的临时 base：接管其别名，避免借用尚未具名的拥有型临时。
+_Safe ElemPlace<T> c2tc_elem_place<T>(Ptr<T> base, ptrdiff_t index) {
+    ElemPlace<T> place = { .base = base, .index = index }; return place;
+}
+
+// 在父容器的原生借用内复制下标处的值。
+_Safe T c2tc_index_read<C, T>(const C *_Borrow container, size_t *_Borrow index) {
+    T value = c2tc_clone<T>(container->get(*index)); return value;
+}
+_Safe T c2tc_ptr_index_read<C, T>(const Ptr<C> *_Borrow pointer,
+    ptrdiff_t row, size_t index) {
+    T value = c2tc_ptr_with_at<C, T, size_t>(pointer, row, c2tc_index_read<C, T>, &_Mut index);
+    return value;
+}
+// 对应 place.read() 的按值临时：读取完成后由参数析构位置别名。
+_Safe T c2tc_place_read_value<P, T>(P place) {
+    T value = place.read(); return value;
+}
+// 与原 place.read 的同一借用和边界；原生指针通过结果位置交接，函数内结束 guard。
+_Safe void c2tc_place_read_pointer<P, T>(P place, T *_Borrow result) {
+    if constexpr (is_same<P, Value<T>>()) {
+        RefImmut<T> guard = place.deref()->borrow_immut();
+        c2tc_pointer_copy_into<T>(guard.deref(), result);
+    } else if constexpr (is_same<P, Ptr<T>>())
+        c2tc_ptr_with<T, void, T>(&_Const place, c2tc_pointer_copy_into<T>, result);
+    else if constexpr (is_same<P, ElemPlace<T>>())
+        c2tc_ptr_with_at<T, void, T>(&_Const place.base, place.index, c2tc_pointer_copy_into<T>, result);
+    else c2tc_place_with<P, T, void, T>(&_Const place, c2tc_pointer_copy_into<T>, result);
+}
+#endif

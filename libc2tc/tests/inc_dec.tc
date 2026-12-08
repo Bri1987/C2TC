@@ -1,0 +1,76 @@
+#include "libc2tc.th"
+#include <stdint.h>
+#include <limits.h>
+
+_Safe int check_integer(void) {
+    int8_t signed_value = INT8_MAX;
+    if (c2tc_postfix_inc<int8_t>(&_Mut signed_value) != INT8_MAX) return 1;
+    if (signed_value != INT8_MIN) return 2;
+    if (c2tc_prefix_dec<int8_t>(&_Mut signed_value) != INT8_MAX) return 3;
+    if (c2tc_postfix_dec<int8_t>(&_Mut signed_value) != INT8_MAX) return 4;
+    if (signed_value != INT8_MAX - 1) return 5;
+
+    uint64_t unsigned_value = UINT64_MAX;
+    if (c2tc_prefix_inc<uint64_t>(&_Mut unsigned_value) != 0) return 6;
+    if (c2tc_postfix_dec<uint64_t>(&_Mut unsigned_value) != 0) return 7;
+    if (unsigned_value != UINT64_MAX) return 8;
+    return 0;
+}
+
+// 无符号按原生规则回绕；有符号只在范围内操作，不要求额外的 Rust 回绕策略。
+_Safe int check_limits<T>(T maximum, T minimum) {
+    if constexpr (is_signed<T>()) {
+        T value = (T)(maximum - 1);
+        if (c2tc_prefix_inc<T>(&_Mut value) != maximum) return 30;
+        if (c2tc_postfix_dec<T>(&_Mut value) != maximum || value != maximum - 1) return 31;
+        value = (T)(minimum + 1);
+        if (c2tc_prefix_dec<T>(&_Mut value) != minimum) return 32;
+        if (c2tc_postfix_inc<T>(&_Mut value) != minimum || value != minimum + 1) return 33;
+        return 0;
+    }
+    T value = maximum;
+    if (c2tc_prefix_inc<T>(&_Mut value) != minimum) return 30;
+    if (c2tc_postfix_dec<T>(&_Mut value) != minimum || value != maximum) return 31;
+    value = minimum;
+    if (c2tc_prefix_dec<T>(&_Mut value) != maximum) return 32;
+    if (c2tc_postfix_inc<T>(&_Mut value) != maximum || value != minimum) return 33;
+    return 0;
+}
+_Safe int check_widths(void) {
+    if (check_limits<int8_t>(INT8_MAX, INT8_MIN) || check_limits<uint8_t>(UINT8_MAX, 0)) return 34;
+    if (check_limits<int16_t>(INT16_MAX, INT16_MIN) || check_limits<uint16_t>(UINT16_MAX, 0)) return 35;
+    if (check_limits<int32_t>(INT32_MAX, INT32_MIN) || check_limits<uint32_t>(UINT32_MAX, 0)) return 36;
+    if (check_limits<int64_t>(INT64_MAX, INT64_MIN) || check_limits<uint64_t>(UINT64_MAX, 0)) return 37;
+    if (check_limits<intptr_t>(INTPTR_MAX, INTPTR_MIN) || check_limits<size_t>(SIZE_MAX, 0)) return 38;
+    unsigned __int128 umax = ~(unsigned __int128)0;
+    __int128 maximum = (__int128)(umax >> 1); __int128 minimum = -maximum - 1;
+    if (check_limits<__int128>(maximum, minimum) || check_limits<unsigned __int128>(umax, 0)) return 39;
+    return 0;
+}
+
+_Safe int check_float(void) {
+    double value = 3.5;
+    if (c2tc_postfix_inc<double>(&_Mut value) != 3.5) return 9;
+    if (c2tc_prefix_dec<double>(&_Mut value) != 3.5) return 10;
+    if (c2tc_postfix_dec<double>(&_Mut value) != 3.5) return 11;
+    if (value != 2.5) return 12;
+    return 0;
+}
+
+_Safe int main(void) {
+    int status = check_integer();
+    if (status != 0) return status;
+    status = check_float();
+    if (status != 0) return status;
+    status = check_widths(); if (status) return status;
+    float value = 1.5f; if (c2tc_prefix_inc<float>(&_Mut value) != 2.5f || c2tc_postfix_dec<float>(&_Mut value) != 2.5f || value != 1.5f) return 40;
+    Ptr<int> pointer = Ptr<int>::alloc(41);
+    {
+        StrongPtr<int> guard_root = pointer.upgrade();
+        BorrowMut<int> guard = guard_root.borrow_mut();
+        if (c2tc_postfix_inc<int>(guard.deref()) != 41) return 41;
+    }
+    status = pointer.read() == 42 ? 0 : 42;
+    pointer.delete();
+    return status;
+}

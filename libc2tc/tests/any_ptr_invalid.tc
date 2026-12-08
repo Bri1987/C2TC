@@ -1,0 +1,14 @@
+#include "libc2tc.th"
+
+_Safe int main(void) {
+    AnyPtr any = AnyPtr::default_ptr();
+    {
+        Value<int> owner = Value<int>::new(RefCell<int>::new(17));
+        Ptr<int> ptr = Ptr<int>::from_stack_single(&_Const owner);
+        AnyPtr value = ptr.to_any();
+        any = value;
+    }
+    Ptr<int> dangling = c2tc_ptr_from_any_default<int>(&_Const any);
+    int value = dangling.read();
+    return value;
+}

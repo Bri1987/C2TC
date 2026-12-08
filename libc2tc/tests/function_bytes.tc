@@ -1,0 +1,123 @@
+#include "libc2tc.th"
+
+typedef _Safe int (*Fn)(int);
+typedef _Safe double (*OtherFn)(double);
+typedef _Unsafe int (*UnsafeFn)(int);
+typedef _Safe AnyPtr (*Allocator)(size_t);
+typedef _Safe void (*Deallocator)(AnyPtr);
+struct RawCallbackTag { unsigned char marker; };
+
+_Safe AnyPtr function_bytes_erase(const Ptr<Fn> *_Borrow pointer);
+_Safe void function_bytes_encode(const Fn *_Borrow value, C2TCObjectSliceMut bytes);
+
+_Safe int increment(int x) { return x + 1; }
+_Safe int twice(int x) { return x * 2; }
+_Unsafe int raw_increment(int x) { return x + 1; }
+_Safe AnyPtr allocate(size_t size) { AnyPtr result = refcount_malloc(size); return result; }
+_Safe void deallocate(AnyPtr pointer) { refcount_free(pointer); }
+_Safe void decode_null(C2TCObjectSlice bytes, Fn *_Borrow target) {
+    c2tc_function_from_object_into<Fn>(bytes, target);
+    *target = nullptr;
+}
+
+_Safe Fn read_function(const Ptr<Fn> *_Borrow pointer) {
+    StrongPtr<Fn> owner = pointer->upgrade();
+    BorrowRef<Fn> guard = owner.borrow();
+    Fn function = nullptr;
+    c2tc_pointer_copy_into<Fn>(guard.deref(), &_Mut function);
+    return function;
+}
+
+_Safe int check(void) {
+    Fn source = increment;
+    C2TCByteRepr<Fn> repr = c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<Fn>>();
+    C2TCObjectBytes encoded = C2TCObjectBytes::zeroed(sizeof(Fn));
+    function_bytes_encode(&_Const source, encoded.view_mut());
+    C2TCObjectBytes copied = C2TCObjectBytes::zeroed(sizeof(Fn));
+    for (size_t i = sizeof(Fn); i > 0; --i)
+        copied.view_mut().sub_mut(i - 1, i).copy_from(encoded.view().sub(i - 1, i));
+    Fn result = repr.from_object(copied.view());
+    if (result != source || result(6) != 7) return 1;
+    C2TCObjectBytes zero = C2TCObjectBytes::zeroed(sizeof(Fn));
+    copied.view_mut().copy_from(zero.view());
+    Fn null = repr.from_object(copied.view());
+    if (null != nullptr) return 2;
+    C2TCByteRepr<Fn> custom = repr;
+    custom.from_object_into = decode_null;
+    c2tc_byte_repr_decode_into<Fn>(&_Const custom, encoded.view(), &_Mut result);
+    if (result != nullptr) return 3;
+
+    Allocator alloc = allocate;
+    Deallocator release = deallocate;
+    C2TCByteRepr<Allocator> alloc_repr = c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<Allocator>>();
+    C2TCByteRepr<Deallocator> free_repr = c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<Deallocator>>();
+    C2TCObjectBytes alloc_bytes = C2TCObjectBytes::zeroed(sizeof(Allocator));
+    C2TCObjectBytes free_bytes = C2TCObjectBytes::zeroed(sizeof(Deallocator));
+    alloc_repr.to_object(&_Const alloc, alloc_bytes.view_mut());
+    free_repr.to_object(&_Const release, free_bytes.view_mut());
+    Allocator restored_alloc = alloc_repr.from_object(alloc_bytes.view());
+    Deallocator restored_free = nullptr;
+    c2tc_byte_repr_decode_into<Deallocator>(&_Const free_repr, free_bytes.view(), &_Mut restored_free);
+    AnyPtr memory = restored_alloc(8);
+    restored_free(memory);
+    FixedArray<Deallocator> releases = c2tc_array_from_bytes<Deallocator,
+        C2TCFunctionPointerByteRepr<Deallocator>>(free_bytes.view());
+    c2tc_pointer_copy_into<Deallocator>(releases.get(0), &_Mut restored_free);
+    restored_free(restored_alloc(16));
+    Ptr<Fn> pointer = Ptr<Fn>::alloc(source);
+    AnyPtr erased = function_bytes_erase(&_Const pointer);
+    Ptr<Fn> recovered = c2tc_ptr_from_any_default<Fn>(&_Const erased);
+    Fn same = read_function(&_Const recovered);
+    pointer.delete();
+    if (same != source || same(6) != 7) return 4;
+    return 0;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) { int result = check(); return result; }
+    Fn source = increment;
+    C2TCByteRepr<Fn> repr = c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<Fn>>();
+    C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(sizeof(Fn));
+    repr.to_object(&_Const source, bytes.view_mut());
+    if (argc == 2) {
+        C2TCByteRepr<OtherFn> wrong = c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<OtherFn>>();
+        OtherFn illegal = wrong.from_object(bytes.view());
+    } else if (argc == 3) {
+        Ptr<int> pointer = Ptr<int>::alloc(3);
+        bytes.view_mut().pointer(pointer.to_any());
+        pointer.delete();
+    } else if (argc == 4) {
+        AnyPtr illegal = bytes.view().pointer();
+    } else if (argc == 5) {
+        Fn illegal = repr.from_bytes(bytes.view().data);
+    } else if (argc == 6) {
+        bytes.view_mut().sub_mut(0, 1).clear();
+    } else if (argc == 7) {
+        UnsafeFn unsafe_source = raw_increment;
+        // The upstream compiler cannot use the safety qualifier in a template
+        // symbol. An explicitly tagged native value still has distinct provenance.
+        _Unsafe {
+            C2TCByteValue raw = C2TCByteValue::function(
+                (const void *)&unsafe_source, sizeof(UnsafeFn),
+                c2tc_byte_repr_type_token<struct RawCallbackTag>);
+            bytes.view_mut().pointer_value(raw);
+        }
+    } else if (argc == 8) {
+        Fn other = twice;
+        C2TCObjectBytes other_bytes = C2TCObjectBytes::zeroed(sizeof(Fn));
+        repr.to_object(&_Const other, other_bytes.view_mut());
+        bytes.view_mut().sub_mut(0, sizeof(Fn) / 2).copy_from(other_bytes.view().sub(0, sizeof(Fn) / 2));
+#if defined(C2TC_TEST_MIXED_FUNCTION_POINTERS)
+    } else if (argc == 9) {
+        UnsafeFn unsafe_source = raw_increment;
+        Ptr<UnsafeFn> pointer = Ptr<UnsafeFn>::alloc(unsafe_source);
+        AnyPtr erased = pointer.to_any();
+        Ptr<Fn> recovered = c2tc_ptr_from_any_default<Fn>(&_Const erased);
+        Fn invalid = read_function(&_Const recovered);
+        pointer.delete();
+        return invalid(1);
+#endif
+    }
+    Fn restored = repr.from_object(bytes.view());
+    return restored(1);
+}

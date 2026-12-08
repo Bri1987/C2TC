@@ -1,0 +1,45 @@
+#ifndef C2TC_STDIO_SHIM_H
+#define C2TC_STDIO_SHIM_H
+
+#include "cstr.th"
+#include "compat.th"
+#include <stdarg.h>
+#include <stdio.h>
+
+// CFile 封装原生 FILE*，流状态由 libc 管理。
+// 调用者通过 fclose 显式关闭流。
+typedef struct CFile {
+    FILE *raw; // nullptr 表示流已关闭或重开失败。
+} CFile;
+// fprintf 函数值：原生变参 Safe 转发。
+__attribute__((format(printf, 2, 3)))
+_Safe int c2tc_native_fprintf(Ptr<CFile> stream, const char *_Borrow fmt, ...);
+
+// 调用方持有文件借用，直到所有原生操作结束。
+static inline _Safe FILE *c2tc_stdio_live_file(const CFile *_Borrow file) {
+    CFile value = *file;
+    FILE *raw = value.raw;
+    if (raw == nullptr) c2tc_fail("ub: closed stdio stream");
+    return raw;
+}
+
+// 兼容入口只复制 FILE*。返回时借用已结束，原生操作由调用方保活。
+_Safe FILE *c2tc_stdio_file(Ptr<CFile> stream);
+// fprintf 的原生转发：FILE* 与 vfprintf 都留在库内，调用者只见受检流对象。
+extern int vfprintf(FILE *stream, const char *fmt, va_list ap);
+__attribute__((format(printf, 2, 3), unused))
+static _Safe int c2tc_native_fprintf_direct(Ptr<CFile> stream, const char *_Borrow fmt, ...) {
+    StrongPtr<CFile> stream_root = stream.upgrade();
+    BorrowRef<CFile> stream_guard = stream_root.borrow();
+    FILE *raw = c2tc_stdio_live_file(stream_guard.deref());
+    _Unsafe {
+        va_list ap;
+        va_start(ap, fmt);
+        int n = vfprintf(raw, (const char *)fmt, ap);
+        va_end(ap);
+        return n;
+    }
+}
+// 不提供虚构的 FILE 对象字节编码。
+
+#endif

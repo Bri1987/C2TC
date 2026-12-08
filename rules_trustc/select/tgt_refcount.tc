@@ -1,0 +1,50 @@
+#include "select.th"
+#include "common/native.th"
+
+// fd_set/Timeval 是原生值；调用只访问本地完整对象，不返回已经结束借用的地址。
+// nfds 决定 native 访问跨度；nfds<=0不访问集合，正跨度的实际容量只有FD_SETSIZE位。
+_Safe int refcount_select(int nfds, Ptr<fd_set> readers, Ptr<fd_set> writers, Ptr<fd_set> exceptions, Ptr<Timeval> timeout) {
+    _Bool has_r = nfds > 0 && !readers.is_null(), has_w = nfds > 0 && !writers.is_null(), has_e = nfds > 0 && !exceptions.is_null();
+    _Bool has_t = !timeout.is_null();
+    if ((has_r || has_w || has_e) && nfds > FD_SETSIZE) c2tc_fail("ub: select fd_set capacity exceeded");
+    fd_set r = {0}, w = {0}, e = {0};
+    Timeval t = {0};
+    if (has_r) r = readers.read();
+    if (has_w) w = writers.read();
+    if (has_e) e = exceptions.read();
+    if (has_t) t = timeout.read();
+    int result;
+    _Unsafe {
+        result = select(nfds, has_r ? &r : NULL, has_w ? &w : NULL,
+                        has_e ? &e : NULL, has_t ? &t : NULL);
+        if (result < 0) c2tc_rule_capture_errno();
+    }
+    // 系统调用返回后写回描述符集，包括错误和中断的情况。
+    if (has_r) readers.write(r);
+    if (has_w) writers.write(w);
+    if (has_e) exceptions.write(e);
+    if (has_t) timeout.write(t);
+    return result;
+}
+// 原生 FD_* 宏没有插入 TrustC 数组边界检查；验证真实位图容量后执行原宏。
+_Safe void refcount_FD_SET(int a0, Ptr<fd_set> a1) {
+    if ((unsigned int)a0 >= FD_SETSIZE) c2tc_fail("ub: fd_set bit index out of bounds");
+    StrongPtr<fd_set> guard_root = a1.upgrade();
+    BorrowMut<fd_set> guard = guard_root.borrow_mut(); FD_SET(a0, guard.deref());
+}
+_Safe void refcount_FD_CLR(int a0, Ptr<fd_set> a1) {
+    if ((unsigned int)a0 >= FD_SETSIZE) c2tc_fail("ub: fd_set bit index out of bounds");
+    StrongPtr<fd_set> guard_root = a1.upgrade();
+    BorrowMut<fd_set> guard = guard_root.borrow_mut(); FD_CLR(a0, guard.deref());
+}
+_Safe int refcount_FD_ISSET(int a0, Ptr<fd_set> a1) {
+    if ((unsigned int)a0 >= FD_SETSIZE) c2tc_fail("ub: fd_set bit index out of bounds");
+    StrongPtr<fd_set> guard_root = a1.upgrade();
+    BorrowRef<fd_set> guard = guard_root.borrow();
+    int result = FD_ISSET(a0, guard.deref());
+    return result;
+}
+_Safe void refcount_FD_ZERO(Ptr<fd_set> a0) {
+    StrongPtr<fd_set> guard_root = a0.upgrade();
+    BorrowMut<fd_set> guard = guard_root.borrow_mut(); *guard.deref() = (fd_set){0};
+}

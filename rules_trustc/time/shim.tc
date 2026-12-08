@@ -1,0 +1,44 @@
+#include "time/shim.th"
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_TM_FIELDS(F, C) \
+    F(C, Value, (int), tm_sec, offsetof(struct tm, tm_sec), 0) \
+    F(C, Value, (int), tm_min, offsetof(struct tm, tm_min), 0) \
+    F(C, Value, (int), tm_hour, offsetof(struct tm, tm_hour), 0) \
+    F(C, Value, (int), tm_mday, offsetof(struct tm, tm_mday), 0) \
+    F(C, Value, (int), tm_mon, offsetof(struct tm, tm_mon), 0) \
+    F(C, Value, (int), tm_year, offsetof(struct tm, tm_year), 0) \
+    F(C, Value, (int), tm_wday, offsetof(struct tm, tm_wday), 0) \
+    F(C, Value, (int), tm_yday, offsetof(struct tm, tm_yday), 0) \
+    F(C, Value, (int), tm_isdst, offsetof(struct tm, tm_isdst), 0) \
+    F(C, Value, (long), tm_gmtoff, offsetof(struct tm, tm_gmtoff), 0) \
+    F(C, Pointer, (char), tm_zone, offsetof(struct tm, tm_zone), 0)
+
+#define C2TC_TIMEVAL_FIELDS(F, C) \
+    F(C, Value, (__typeof__(((Timeval){0}).tv_sec)), tv_sec, offsetof(struct timeval, tv_sec), 0) \
+    F(C, Value, (__typeof__(((Timeval){0}).tv_usec)), tv_usec, offsetof(struct timeval, tv_usec), 0)
+
+#define C2TC_TIMESPEC_FIELDS(F, C) \
+    F(C, Value, (__typeof__(((Timespec){0}).tv_sec)), tv_sec, offsetof(struct timespec, tv_sec), 0) \
+    F(C, Value, (__typeof__(((Timespec){0}).tv_nsec)), tv_nsec, offsetof(struct timespec, tv_nsec), 0)
+
+// 对应 Tm 的 Clone 派生；Ptr 显式 clone，其余内联字段复制值。
+C2TC_DEFINE_NATIVE_CLONE(Tm, C2TC_TM_FIELDS)
+
+// 对应 Record 派生；使用源字段偏移，原生 _Impl 在本模块只定义一次。
+C2TC_DEFINE_NATIVE_RECORD(Tm, sizeof(struct tm), C2TC_TM_FIELDS)
+
+// 对应 ByteRepr 派生；tm_zone 沿用 Ptr 的默认未实现边界。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Tm, sizeof(struct tm), c2tc_tm, C2TC_TM_FIELDS)
+
+// 对应 Record 派生；使用源字段偏移，原生 _Impl 在本模块只定义一次。
+C2TC_DEFINE_NATIVE_RECORD(Timeval, sizeof(struct timeval), C2TC_TIMEVAL_FIELDS)
+
+// 对应 ByteRepr 派生；只写源字段，保留 padding 和未声明的源字段字节。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Timeval, sizeof(struct timeval), c2tc_timeval, C2TC_TIMEVAL_FIELDS)
+
+// 对应 Record 派生；使用源字段偏移，原生 _Impl 在本模块只定义一次。
+C2TC_DEFINE_NATIVE_RECORD(Timespec, sizeof(struct timespec), C2TC_TIMESPEC_FIELDS)
+
+// 对应 ByteRepr 派生；只写源字段，保留 padding 和未声明的源字段字节。
+C2TC_DEFINE_NATIVE_BYTE_REPR(Timespec, sizeof(struct timespec), c2tc_timespec, C2TC_TIMESPEC_FIELDS)

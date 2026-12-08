@@ -1,0 +1,54 @@
+#include "ifaddrs_basic.th"
+#include "netdb_basic.th"
+#include "cstr.th"
+_Safe int ifaddrs_basic(void);
+_Safe int netdb_basic(void);
+_Safe int check_net_record_fields(void) {
+    _Unsafe {
+
+    // Ifaddrs 与 Addrinfo 的布局大小仍可取得，字节编解码的指针边界另列。
+    C2TCByteRepr<Addrinfo> ai_repr = c2tc_netdb_byte_repr();
+    C2TCByteRepr<Ifaddrs> ifa_repr = c2tc_ifaddrs_byte_repr();
+    if (ifa_repr.byte_size != sizeof(struct ifaddrs) || ai_repr.byte_size != sizeof(struct addrinfo)) return 20;
+    unsigned char name_bytes[3] = {'i','f','0'};
+    Slice<unsigned char> name = Slice<unsigned char>::new(&_Const name_bytes[0], 3);
+    Ptr<char> retained = Ptr<char>::null();
+    {
+        Ptr<char> name_ptr = Ptr<char>::alloc_c_str(name);
+        Ifaddrs node = {.ifa_next = Ptr<Ifaddrs>::null(), .ifa_name = name_ptr, .ifa_flags = 0x42,
+            .ifa_addr = Ptr<Sockaddr>::null(), .ifa_netmask = Ptr<Sockaddr>::null()};
+        Value<Ifaddrs> owner = Value<Ifaddrs>::new(RefCell<Ifaddrs>::new(node));
+        Ptr<Ifaddrs> root = Ptr<Ifaddrs>::from_stack_single(&_Const owner);
+        size_t name_offset = offsetof(struct ifaddrs, ifa_name), flags_offset = offsetof(struct ifaddrs, ifa_flags);
+        Ptr<Ptr<char>> name_field = c2tc_field_ptr<Ifaddrs, Ptr<char>>(&_Const root, Ifaddrs::record(), name_offset);
+        Ptr<uint32_t> flags = c2tc_field_ptr<Ifaddrs, uint32_t>(&_Const root, Ifaddrs::record(), flags_offset);
+        Ptr<char> copied = name_field.read(); safe_swap<Ptr<char>>(&_Mut retained, &_Mut copied);
+        flags.write(0x80); Ifaddrs clone = root.read();
+        if (clone.ifa_flags != 0x80 || !clone.ifa_name.eq(&_Const retained)) return 21;
+    }
+    // 节点只保存弱指针；节点析构并不替调用者释放 name。
+    if (retained.read() != 'i' || retained.read_at(3) != 0) return 22;
+    retained.delete();
+    Addrinfo child = {.ai_flags = 0, .ai_family = 0, .ai_socktype = 0, .ai_protocol = 0, .ai_addrlen = 0,
+        .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(), .ai_next = Ptr<Addrinfo>::null()}; child.ai_family = 23;
+    Value<Addrinfo> child_owner = Value<Addrinfo>::new(RefCell<Addrinfo>::new(child));
+    Ptr<Addrinfo> child_ptr = Ptr<Addrinfo>::from_stack_single(&_Const child_owner);
+    Addrinfo parent = {.ai_flags = 0, .ai_family = 0, .ai_socktype = 0, .ai_protocol = 0, .ai_addrlen = 0,
+        .ai_addr = Ptr<Sockaddr>::null(), .ai_canonname = Ptr<char>::null(), .ai_next = Ptr<Addrinfo>::null()};
+    Value<Addrinfo> owner = Value<Addrinfo>::new(RefCell<Addrinfo>::new(parent));
+    Ptr<Addrinfo> root = Ptr<Addrinfo>::from_stack_single(&_Const owner);
+    size_t next_offset = offsetof(struct addrinfo, ai_next), flags_offset = offsetof(struct addrinfo, ai_flags);
+    Ptr<Ptr<Addrinfo>> next = c2tc_field_ptr<Addrinfo, Ptr<Addrinfo>>(&_Const root, Addrinfo::record(), next_offset);
+    next.write(child_ptr.clone());
+    Ptr<int> flags = c2tc_field_ptr<Addrinfo, int>(&_Const root, Addrinfo::record(), flags_offset);
+    flags.write(17); Addrinfo clone = root.read();
+    if (clone.ai_flags != 17 || !clone.ai_next.eq(&_Const child_ptr)) return 23;
+    return 0;
+
+    }
+}
+_Safe int main(void) {
+    int result = ifaddrs_basic(); if (result) return result;
+    result = netdb_basic(); if (result) return result;
+    result = check_net_record_fields(); return result;
+}

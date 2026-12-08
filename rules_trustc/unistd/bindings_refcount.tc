@@ -1,0 +1,16 @@
+#include "common/bindings.th"
+#include "unistd/unistd.th"
+
+C2TC_RULE(f1, refcount_close)
+C2TC_RULE(f2, refcount_lseek)
+C2TC_RULE(f3, refcount_read)
+C2TC_RULE(f4, refcount_unlink)
+C2TC_RULE(f5, refcount_pipe)
+C2TC_RULE(f6, refcount_ftruncate)
+C2TC_RULE(f7, refcount_isatty)
+// 对应 f8 geteuid；普通标量只需要原生 Safe 调用边界。
+C2TC_EXPR_RULE(f8, (uid_t), (void),
+    return ({ _Unsafe uid_t __c2tc_native_result = geteuid(); __c2tc_native_result; }))
+C2TC_RULE(f9, refcount_gethostname)
+C2TC_RULE(f10, refcount_write)
+C2TC_RULE(f11, refcount_rmdir)

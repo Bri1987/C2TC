@@ -1,0 +1,142 @@
+#include "libc2tc.th"
+
+_Safe Ptr<Ptr<T>> pointer_view<S, T>(const Ptr<Ptr<S>> *_Borrow source) {
+    return c2tc_value_view_cast<Ptr<S>, Ptr<T>>(source,
+        c2tc_reinterpret_cast_owned<S, T>, c2tc_reinterpret_cast_owned<T, S>);
+}
+
+_Safe static StrongPtr<Ptr<char>> escape_view_root(const Value<unsigned char> *_Borrow target) {
+    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(
+        Ptr<unsigned char>::from_stack_single(target));
+    Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot);
+    Ptr<Ptr<char>> view = pointer_view<unsigned char, char>(&_Const source);
+    StrongPtr<Ptr<char>> root = view.upgrade();
+    return root;
+}
+
+_Safe static int check_view_lifetime(void) {
+    Value<unsigned char> target = c2tc_value_new<unsigned char>(65);
+    {
+        StrongPtr<Ptr<char>> root = escape_view_root(&_Const target);
+        BorrowRef<Ptr<char>> guard = root.borrow();
+        if (guard.deref()->read() != 65) return 15;
+    }
+    unsigned weak_count = target.weak_ref_count();
+    return weak_count == 0 ? 0 : 16;
+}
+
+_Safe int check_views(void) {
+    Value<unsigned char> a = c2tc_value_new<unsigned char>(65);
+    Value<unsigned char> b = c2tc_value_new<unsigned char>(66);
+    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(
+        Ptr<unsigned char>::from_stack_single(&_Const a));
+    Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot);
+    {
+        Ptr<Ptr<char>> view = pointer_view<unsigned char, char>(&_Const source);
+        Ptr<Ptr<char>> alias = view.clone();
+        Ptr<char> first = alias.read();
+        if (first.read() != 65) return 1;
+        source.write(Ptr<unsigned char>::from_stack_single(&_Const b));
+        Ptr<char> latest = view.read();
+        if (latest.read() != 66) return 2;
+        if (c2tc_pointer_slot_address(&_Const source) != c2tc_pointer_slot_address(&_Const view)) return 3;
+        StrongPtr<Ptr<char>> root = view.upgrade();
+        {
+            BorrowRef<Ptr<char>> first_guard = root.borrow();
+            BorrowRef<Ptr<char>> second_guard = root.borrow();
+            if (first_guard.deref()->read() != 66 || second_guard.deref()->read() != 66) return 4;
+        }
+        {
+            BorrowMut<Ptr<char>> guard = root.borrow_mut();
+            Ptr<char> next = Ptr<char>::null();
+            safe_swap<Ptr<char>>(guard.deref(), &_Mut next);
+        }
+        Ptr<unsigned char> result = source.read();
+        if (!result.is_null()) return 5;
+        AnyPtr erased = view.to_any();
+        AnyPtr original_any = source.to_any();
+        if (!erased.eq(&_Const original_any)) return 13;
+        Ptr<Ptr<char>> restored = c2tc_ptr_from_any_default_owned<Ptr<char>>(erased);
+        if (!restored.eq(&_Const view)) return 6;
+    }
+    if (slot.weak_ref_count() != 1) return 7;
+
+    Vec<Ptr<unsigned char>> values = Vec<Ptr<unsigned char>>::new();
+    values.push(Ptr<unsigned char>::from_stack_single(&_Const a));
+    values.push(Ptr<unsigned char>::from_stack_single(&_Const b));
+    Ptr<Ptr<unsigned char>> array = Ptr<Ptr<unsigned char>>::alloc_array(FixedArray<Ptr<unsigned char>>::from_vec(values));
+    Ptr<Ptr<char>> view = pointer_view<unsigned char, char>(&_Const array);
+    Ptr<Ptr<char>> second = view.offset_by(1);
+    Ptr<Ptr<unsigned char>> original_second = array.offset_by(1);
+    Ptr<Ptr<char>> cast_second = pointer_view<unsigned char, char>(&_Const original_second);
+    if (!second.eq(&_Const cast_second) || second.difference(&_Const view) != 1 || view.length() != 2) return 8;
+    Ptr<Ptr<unsigned char>> back = pointer_view<char, unsigned char>(&_Const second);
+    if (!back.eq(&_Const original_second)) return 9;
+    back.write(Ptr<unsigned char>::null());
+    Ptr<char> cleared = second.read();
+    if (!cleared.is_null()) return 10;
+    // Deletion through a converted pointer must reclaim the original allocation.
+    refcount_free(view.to_any());
+    Ptr<Ptr<char>> dead_clone = view.clone();
+    if (!dead_clone.eq(&_Const view)) return 11;
+    Ptr<Ptr<unsigned char>> empty = Ptr<Ptr<unsigned char>>::null();
+    Ptr<Ptr<char>> null_view = pointer_view<unsigned char, char>(&_Const empty);
+    if (!null_view.is_null()) return 12;
+    {
+        Value<unsigned char> local = c2tc_value_new<unsigned char>(1);
+        source.write(Ptr<unsigned char>::from_stack_single(&_Const local));
+    }
+    // Copying a dangling pointer value must not dereference its former target.
+    Ptr<Ptr<char>> dangling_value = pointer_view<unsigned char, char>(&_Const source);
+    Ptr<char> copied = dangling_value.read();
+    Ptr<unsigned char> original = source.read();
+    if (copied.is_null() || copied.address() != original.address()) return 14;
+    return 0;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) {
+        int result = check_views();
+        return result == 0 ? check_view_lifetime() : result;
+    }
+    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(Ptr<unsigned char>::null());
+    Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot);
+    Ptr<Ptr<char>> view = pointer_view<unsigned char, char>(&_Const source);
+    if (argc == 2) {
+        StrongPtr<Ptr<char>> root = view.upgrade();
+        BorrowRef<Ptr<char>> first = root.borrow();
+        BorrowRef<Ptr<char>> second = root.borrow();
+        c2tc_discard<BorrowRef<Ptr<char>>>(first);
+        source.write(Ptr<unsigned char>::null());
+    } else if (argc == 3) {
+        StrongPtr<Ptr<char>> root = view.upgrade();
+        BorrowMut<Ptr<char>> guard = root.borrow_mut();
+        Ptr<unsigned char> illegal = source.read();
+    } else if (argc == 4) {
+        Ptr<Ptr<char>> outside = view.offset_by(1);
+        Ptr<char> illegal = outside.read();
+    } else if (argc == 5) {
+        Ptr<Ptr<char>> dead = Ptr<Ptr<char>>::null();
+        {
+            Value<Ptr<unsigned char>> local = c2tc_value_new<Ptr<unsigned char>>(Ptr<unsigned char>::null());
+            Ptr<Ptr<unsigned char>> local_ptr = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const local);
+            Ptr<Ptr<char>> next = pointer_view<unsigned char, char>(&_Const local_ptr);
+            safe_swap<Ptr<Ptr<char>>>(&_Mut dead, &_Mut next);
+        }
+        Ptr<char> illegal = dead.read();
+    } else if (argc == 6) {
+        view.delete();
+    } else if (argc == 7) {
+        Ptr<Ptr<unsigned char>> heap = Ptr<Ptr<unsigned char>>::alloc(Ptr<unsigned char>::null());
+        Ptr<Ptr<char>> alias = pointer_view<unsigned char, char>(&_Const heap);
+        alias.delete();
+        Ptr<char> illegal = alias.read();
+    } else if (argc == 8) {
+        Ptr<Ptr<unsigned char>> heap = Ptr<Ptr<unsigned char>>::alloc(Ptr<unsigned char>::null());
+        Ptr<Ptr<char>> alias = pointer_view<unsigned char, char>(&_Const heap);
+        StrongPtr<Ptr<char>> root = alias.upgrade();
+        BorrowRef<Ptr<char>> guard = root.borrow();
+        alias.delete();
+    }
+    return 99;
+}

@@ -1,0 +1,155 @@
+#include "cstdlib/cstdlib.th"
+#include "builtin/builtin.th"
+#include "compat.th"
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+// 测试常量构造；目标实现仍只使用现有 Ptr / Vec 操作。
+_Unsafe Ptr<char> text(const char *value) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)value[i]); if (value[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Unsafe _Bool same_text(const Ptr<char> *_Borrow value, const char *expected) {
+    Vec<char> bytes = value->to_c_bytes();
+    size_t length = 0; while (expected[length] != 0) ++length;
+    if (bytes.length() != length) return 0;
+    for (size_t i = 0; i < length; ++i) if ((unsigned char)*bytes.get(i) != (unsigned char)expected[i]) return 0;
+    return 1;
+}
+
+_Safe int check_alloc(void) {
+    AnyPtr first = refcount_malloc(8);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const first);
+    bytes.write(41);
+    AnyPtr resized = refcount_realloc(first, 16);
+    Ptr<unsigned char> grown = c2tc_ptr_from_any_default<unsigned char>(&_Const resized);
+    if (grown.read() != 41 || grown.read_at(15) != 0) return 1;
+    refcount_free(resized);
+    AnyPtr zeroed = refcount_calloc(2, 4);
+    Ptr<unsigned char> zeros = c2tc_ptr_from_any_default<unsigned char>(&_Const zeroed);
+    if (zeros.read_at(7) != 0) return 2;
+    refcount_free(zeroed);
+    AnyPtr empty = c2tc_any_null(); refcount_free(empty);
+    _Unsafe {
+        void *raw = malloc(8); if (raw == NULL) return 3;
+        ((unsigned char *)raw)[0] = 23;
+        raw = realloc(raw, 16); if (raw == NULL) return 4;
+        if (((unsigned char *)raw)[0] != 23) return 5;
+        free(raw);
+        raw = calloc(2, 4); if (raw == NULL) return 6;
+        if (((unsigned char *)raw)[7] != 0) return 7;
+        free(raw);
+    }
+    return 0;
+}
+
+_Safe int check_environment(void) {
+    _Unsafe {
+        const char *name_text = "CPP2TRUSTC_CSTDLIB_ENV_6F2A";
+        Ptr<char> name = text(name_text);
+        Ptr<char> first_input = text("first");
+        int status = refcount_setenv(name.clone(), first_input.clone(), 1);
+        if (status != 0 || !same_text(&_Const first_input, "first")) return 20;
+        first_input.delete();
+        Ptr<char> first = refcount_getenv(name.clone());
+        if (!same_text(&_Const first, "first")) return 21;
+        Ptr<char> second_input = text("second");
+        status = refcount_setenv(name.clone(), second_input.clone(), 0);
+        if (status != 0) return 22;
+        char *unchanged = getenv(name_text);
+        if (unchanged == NULL || strcmp(unchanged, "first") != 0) return 22;
+        status = refcount_setenv(name.clone(), second_input.clone(), 1);
+        second_input.delete();
+        if (status != 0) return 22;
+        if (!same_text(&_Const first, "first")) return 23;
+        char *raw = getenv(name_text);
+        if (raw == NULL || raw[0] != 's') return 24;
+        first.delete();
+        Ptr<char> byte_input = text("\xff");
+        status = refcount_setenv(name.clone(), byte_input.clone(), 1);
+        byte_input.delete();
+        if (status != 0) return 25;
+        Ptr<char> byte_value = refcount_getenv(name.clone());
+        if (byte_value.is_null() || !same_text(&_Const byte_value, "\xff")) return 26;
+        if (setenv(name_text, "", 1) != 0) return 26;
+        Ptr<char> empty = refcount_getenv(name.clone());
+        if (empty.is_null() || !same_text(&_Const empty, "") || !same_text(&_Const byte_value, "\xff")) return 26;
+        empty.delete(); byte_value.delete();
+        unsetenv(name_text);
+        Ptr<char> absent = refcount_getenv(name.clone());
+        if (!absent.is_null()) return 27;
+        // 原始字节名称与 UTF-8 替换字符名称是不同的环境变量。
+        if (setenv("\xff", "raw-name", 1) != 0 || setenv("\xef\xbf\xbd", "replacement", 1) != 0) return 28;
+        Ptr<char> byte_name = text("\xff");
+        Ptr<char> value = refcount_getenv(byte_name.clone());
+        if (!same_text(&_Const value, "raw-name")) return 29;
+        Ptr<char> replacement_input = text("wrapped-raw");
+        status = refcount_setenv(byte_name.clone(), replacement_input.clone(), 1);
+        replacement_input.delete();
+        if (status != 0 || strcmp(getenv("\xff"), "wrapped-raw") != 0) return 29;
+        Ptr<char> invalid_name = text("bad=name");
+        Ptr<char> unused_value = text("unused");
+        Ptr<int> error = cpp2rust_errno(); error.write(0);
+        status = refcount_setenv(invalid_name.clone(), unused_value.clone(), 1);
+        if (status != -1 || error.read() != EINVAL) return 29;
+        invalid_name.delete(); unused_value.delete();
+        value.delete(); byte_name.delete(); name.delete(); unsetenv("\xff"); unsetenv("\xef\xbf\xbd");
+    }
+    return 0;
+}
+
+_Safe int check_realpath(void) {
+    _Unsafe {
+        Ptr<char> path = text(".");
+        Ptr<char> null = Ptr<char>::null();
+        Ptr<char> resolved = refcount_realpath(path.clone(), null.clone());
+        if (resolved.is_null() || resolved.read() != '/') return 30;
+        Vec<char> storage = Vec<char>::new();
+        for (int i = 0; i < 4096; ++i) storage.push(0);
+        FixedArray<char> array = FixedArray<char>::from_vec(storage);
+        Value<FixedArray<char>> owner = c2tc_value_new<FixedArray<char>>(array);
+        Ptr<char> buffer = Ptr<char>::from_stack_array(&_Const owner);
+        Ptr<char> provided = refcount_realpath(path.clone(), buffer.clone());
+        if (!provided.eq(&_Const buffer) || provided.c_str_len() != resolved.c_str_len()) return 31;
+        Vec<char> expected = resolved.to_c_bytes();
+        Vec<char> actual = provided.to_c_bytes();
+        for (size_t i = 0; i < expected.length(); ++i) if (*expected.get(i) != *actual.get(i)) return 32;
+        Ptr<char> bad = text("/cpp2trustc-missing-path-6f2a/no-file");
+        Ptr<int> error = cpp2rust_errno(); error.write(0);
+        Ptr<char> missing = refcount_realpath(bad.clone(), buffer.clone());
+        if (!missing.is_null() || error.read() != ENOENT) return 33;
+        AnyPtr allocation = resolved.to_any(); refcount_free(allocation);
+        char *raw = realpath(".", NULL); if (raw == NULL) return 34;
+        free(raw);
+        path.delete(); bad.delete();
+    }
+    return 0;
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 2) { AnyPtr leaked = refcount_malloc(8); return 0; }
+    if (argc == 3) {
+        AnyPtr allocation = refcount_malloc(8);
+        Ptr<unsigned char> stale = c2tc_ptr_from_any_default<unsigned char>(&_Const allocation);
+        refcount_free(allocation);
+        int value = stale.read(); return value;
+    }
+    if (argc == 4) {
+        AnyPtr allocation = refcount_malloc(8);
+        refcount_free(allocation.clone()); refcount_free(allocation); return 0;
+    }
+    if (argc == 5) {
+        _Unsafe {
+            Ptr<char> path = text("."); Ptr<char> null = Ptr<char>::null();
+            Ptr<char> leaked = refcount_realpath(path.clone(), null);
+            path.delete(); return 0;
+        }
+    }
+    if (argc == 6) { _Unsafe abort(); return 0; }
+    int status = check_alloc(); if (status) return status;
+    status = check_environment(); if (status) return status;
+    status = check_realpath(); return status;
+}

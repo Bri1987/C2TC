@@ -1,0 +1,7 @@
+#ifndef C2TC_RULE_ARPA_INET_H
+#define C2TC_RULE_ARPA_INET_H
+#include "void.th"
+#include <arpa/inet.h>
+_Safe int refcount_inet_pton(int a0, Ptr<char> a1, AnyPtr a2);
+_Safe Ptr<char> refcount_inet_ntop(int a0, AnyPtr a1, Ptr<char> a2, socklen_t a3);
+#endif

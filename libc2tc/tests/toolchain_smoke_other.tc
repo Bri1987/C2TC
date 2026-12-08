@@ -1,0 +1,6 @@
+#include "libc2tc.th"
+
+_Safe Value<char> c2tc_stage0_clone(
+    const Value<char> *_Borrow owner) {
+    return owner->clone();
+}

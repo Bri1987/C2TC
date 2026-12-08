@@ -1,0 +1,29 @@
+#include "libc2tc.th"
+
+_Safe Value<char> c2tc_stage0_clone(
+    const Value<char> *_Borrow owner);
+
+// Adapted from cpp2trustc-rewrite/libc2tc/tests/value_core.tc, first block.
+// Use the native type until Value is ported; clone crosses a translation unit.
+_Safe int main(void) {
+    Value<char> letter =
+        Value<char>::new(RefCell<char>::new('A'));
+    {
+        Value<char> alias = c2tc_stage0_clone(&_Const letter);
+        if (letter.strong_ref_count() != 2) {
+            return 1;
+        }
+        {
+            RefMut<char> guard = alias.deref()->borrow_mut();
+            *guard.deref() = 'B';
+        }
+        {
+            RefImmut<char> guard = letter.deref()->borrow_immut();
+            if (*guard.deref() != 'B') {
+                return 2;
+            }
+        }
+    }
+    unsigned count = letter.strong_ref_count();
+    return count == 1 ? 0 : 3;
+}

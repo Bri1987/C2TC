@@ -1,0 +1,5 @@
+#include "common/bindings.th"
+#include "poll/poll.th"
+
+C2TC_TYPE_RULE(t1, (Pollfd), (Pollfd){0})
+C2TC_RULE(f1, refcount_poll)

@@ -1,0 +1,87 @@
+#include "field.th"
+
+// 对应 Ptr/Place::with、with_mut、带下标的回调；R=() 对应 Native void。
+struct CallbackRecord { int number; };
+_Safe const int *_Borrow callback_number(const struct CallbackRecord *_Borrow value) { return &_Const value->number; }
+_Safe int *_Borrow callback_number_mut(struct CallbackRecord *_Borrow value) { return &_Mut value->number; }
+_Safe void callback_read(const int *_Borrow value, int *_Borrow sum) { *sum += *value; }
+_Safe void callback_update(int *_Borrow value, int *_Borrow step) { *value += *step; }
+_Safe int callback_update_result(int *_Borrow value, int *_Borrow step) { *value += *step; return *value; }
+_Safe Ptr<int> callback_clone(const Ptr<int> *_Borrow value, int *_Borrow context) {
+    Ptr<int> result = value->clone(); return result;
+}
+static int field_drops = 0;
+_Owned struct CallbackOwned {
+_Public:
+    int number;
+    ~CallbackOwned(CallbackOwned this) { _Unsafe ++field_drops; }
+};
+_Owned struct CallbackOwnedRecord {
+_Public:
+    CallbackOwned field;
+    ~CallbackOwnedRecord(CallbackOwnedRecord this) {}
+};
+_Safe const CallbackOwned *_Borrow callback_owned(const CallbackOwnedRecord *_Borrow value) { return &_Const value->field; }
+_Safe CallbackOwned *_Borrow callback_owned_mut(CallbackOwnedRecord *_Borrow value) { return &_Mut value->field; }
+_Safe int main(int argc, char **argv) {
+    Value<int> owner = Value<int>::new(RefCell<int>::new(3));
+    Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
+    int step = 2, sum = 0;
+    if (argc == 2) {
+        StrongPtr<int> guard_root = pointer.upgrade();
+        BorrowRef<int> guard = guard_root.borrow();
+        c2tc_ptr_with_mut<int, void, int>(&_Const pointer, callback_update, &_Mut step);
+        return 99;
+    }
+    if (argc == 3) {
+        StrongPtr<int> guard_root = pointer.upgrade();
+        BorrowMut<int> guard = guard_root.borrow_mut();
+        c2tc_ptr_with<int, void, int>(&_Const pointer, callback_read, &_Mut sum);
+        return 99;
+    }
+    c2tc_ptr_with_mut<int, void, int>(&_Const pointer, callback_update, &_Mut step);
+    c2tc_ptr_with<int, void, int>(&_Const pointer, callback_read, &_Mut sum);
+    c2tc_ptr_with_mut_at<int, void, int>(&_Const pointer, 0, callback_update, &_Mut step);
+    c2tc_ptr_with_at<int, void, int>(&_Const pointer, 0, callback_read, &_Mut sum);
+    if (sum != 12) return 1;
+    {
+        struct CallbackRecord initial = { .number = 10 };
+        Value<struct CallbackRecord> record = Value<struct CallbackRecord>::new(RefCell<struct CallbackRecord>::new(initial));
+        Ptr<struct CallbackRecord> base = Ptr<struct CallbackRecord>::from_stack_single(&_Const record);
+        FieldPlace<Ptr<struct CallbackRecord>, struct CallbackRecord, int> field =
+            FieldPlace<Ptr<struct CallbackRecord>, struct CallbackRecord, int>::new(&_Const base, callback_number, callback_number_mut);
+        {
+            StrongPtr<struct CallbackRecord> root = field.place_root();
+            BorrowMut<int> guard = field.borrow_mut(&_Const root);
+            callback_update(guard.deref(), &_Mut step);
+        }
+        c2tc_place_with<__typeof__(field), int, void, int>(&_Const field, callback_read, &_Mut sum);
+        if (sum != 24) return 2;
+        _Unsafe if (record.strong_ref_count() != 1 || record.deref()->borrow_count.get() != 0) return 3;
+    }
+    Value<Ptr<int>> slot = Value<Ptr<int>>::new(RefCell<Ptr<int>>::new(pointer.clone()));
+    Ptr<Ptr<int>> outer = Ptr<Ptr<int>>::from_stack_single(&_Const slot);
+    Ptr<int> cloned = c2tc_ptr_with<Ptr<int>, Ptr<int>, int>(&_Const outer, callback_clone, &_Mut sum);
+    int value = cloned.read();
+    if (value != 7) return 6;
+    _Unsafe if (slot.strong_ref_count() != 1 || slot.deref()->borrow_count.get() != 0 ||
+        owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 7;
+    {
+        CallbackOwned initial = { .number = 13 };
+        CallbackOwnedRecord value = { .field = initial };
+        Value<CallbackOwnedRecord> record = Value<CallbackOwnedRecord>::new(RefCell<CallbackOwnedRecord>::new(value));
+        Ptr<CallbackOwnedRecord> base = Ptr<CallbackOwnedRecord>::from_stack_single(&_Const record);
+        FieldPlace<Ptr<CallbackOwnedRecord>, CallbackOwnedRecord, CallbackOwned> field =
+            FieldPlace<Ptr<CallbackOwnedRecord>, CallbackOwnedRecord, CallbackOwned>::new(
+                &_Const base, callback_owned, callback_owned_mut);
+        CallbackOwned next = { .number = 17 }; field.write(next);
+        _Unsafe if (field_drops != 1 || record.strong_ref_count() != 1 || record.deref()->borrow_count.get() != 0) return 8;
+        RefImmut<CallbackOwnedRecord> check = record.deref()->borrow_immut();
+        if (check.deref()->field.number != 17) return 9;
+    }
+    _Unsafe if (field_drops != 2) return 10;
+    c2tc_ptr_with_mut<int, void, int>(&_Const pointer, callback_update, &_Mut step);
+    if (c2tc_ptr_with_mut_at<int, int, int>(&_Const pointer, 0, callback_update_result, &_Mut step) != 11) return 11;
+    _Unsafe if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 12;
+    return 0;
+}

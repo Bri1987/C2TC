@@ -1,0 +1,77 @@
+#include "libc2tc.th"
+#include "libc2tc_macros.th"
+
+// 对应 ByteRepr 的泛型输入及显式字段宽度；源 padding 不编码成目标包装字节。
+_Owned struct Padded<A, B> {
+_Public:
+    A first;
+    B second;
+    ~Padded(Padded<A, B> this) {}
+};
+#define PADDED_FIELDS(F) \
+    F((A), first, 0, sizeof(A), (0), (this->first), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<A>>())) \
+    F((B), second, 8, sizeof(B), (0), (this->second), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<B>>()))
+C2TC_DEFINE_BYTE_REPR((Padded<A, B>), 16, PADDED_FIELDS)
+_Owned struct Unit { _Public: ~Unit(Unit this) {} };
+C2TC_DEFINE_BYTE_REPR((Unit), 0, C2TC_NO_FIELDS)
+_Owned struct PaddedUnit { _Public: ~PaddedUnit(PaddedUnit this) {} };
+C2TC_DEFINE_BYTE_REPR((PaddedUnit), 8, C2TC_NO_FIELDS)
+_Safe FixedArray<unsigned char> empty_bytes(void) {
+    Vec<unsigned char> items = Vec<unsigned char>::new();
+    FixedArray<unsigned char> result = FixedArray<unsigned char>::from_vec(items);
+    return result;
+}
+#define EMPTY_TAIL_FIELDS(F) \
+    F((int), first, 0, 4, (0), (this->first), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>())) \
+    F((FixedArray<unsigned char>), tail, 12, 0, (empty_bytes()), (this->tail.clone()), EmptyArray, (0))
+_Owned struct EmptyTail {
+_Public:
+    int first;
+    FixedArray<unsigned char> tail;
+    ~EmptyTail(EmptyTail this) {}
+};
+C2TC_DEFINE_BYTE_REPR((EmptyTail), 16, EMPTY_TAIL_FIELDS)
+
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        unsigned char bytes[16];
+        memset(bytes, 0x5a, sizeof(bytes));
+        SliceMut<unsigned char> output = SliceMut<unsigned char>::new(&_Mut bytes[0], sizeof(bytes));
+        Padded<int, unsigned short> value = { .first = 17, .second = 29 };
+        C2TCByteRepr<Padded<int, unsigned short>> codec = Padded<int, unsigned short>::byte_repr();
+        if (argc == 3) output = output.sub_mut(0, 9);
+        c2tc_byte_repr_to<Padded<int, unsigned short>>(&_Const codec, &_Const value, output);
+        // 只覆盖末字段终点即可，源大小中的尾部 padding 无需提供。
+        SliceMut<unsigned char> prefix_out = output.sub_mut(0, 10);
+        c2tc_byte_repr_to<Padded<int, unsigned short>>(&_Const codec, &_Const value, prefix_out);
+        Slice<unsigned char> input = Slice<unsigned char>::new(&_Const bytes[0], sizeof(bytes));
+        if (argc == 2) input = input.sub(0, 9);
+        Padded<int, unsigned short> restored = c2tc_byte_repr_from<Padded<int, unsigned short>>(&_Const codec, input);
+        if (restored.first != 17 || restored.second != 29) return 1;
+        for (size_t i = 4; i != 8; ++i) if (bytes[i] != 0x5a) return 2;
+        for (size_t i = 10; i != 16; ++i) if (bytes[i] != 0x5a) return 3;
+        Padded<int, unsigned short> prefix = c2tc_byte_repr_from<Padded<int, unsigned short>>(&_Const codec, input.sub(0, 10));
+        if (prefix.first != 17 || prefix.second != 29 || codec.byte_size != 16) return 4;
+        Unit unit = {};
+        C2TCByteRepr<Unit> empty = Unit::byte_repr();
+        SliceMut<unsigned char> zero_out = SliceMut<unsigned char>::new(&_Mut bytes[0], 0);
+        c2tc_byte_repr_to<Unit>(&_Const empty, &_Const unit, zero_out);
+        PaddedUnit padded_unit = {};
+        C2TCByteRepr<PaddedUnit> padded_empty = PaddedUnit::byte_repr();
+        c2tc_byte_repr_to<PaddedUnit>(&_Const padded_empty, &_Const padded_unit, zero_out);
+        Slice<unsigned char> zero_in = Slice<unsigned char>::new(&_Const bytes[0], 0);
+        Unit decoded = c2tc_byte_repr_from<Unit>(&_Const empty, zero_in);
+        PaddedUnit padded_decoded = c2tc_byte_repr_from<PaddedUnit>(&_Const padded_empty, zero_in);
+        if (padded_empty.byte_size != 8) return 5;
+        // 零宽字段位于偏移 12，输入仍须覆盖到该位置。
+        unsigned char tail_bytes[16];
+        EmptyTail tail = { .first = 41, .tail = empty_bytes() };
+        C2TCByteRepr<EmptyTail> tail_codec = EmptyTail::byte_repr();
+        SliceMut<unsigned char> tail_out = SliceMut<unsigned char>::new(&_Mut tail_bytes[0], argc == 5 ? 11 : 12);
+        c2tc_byte_repr_to<EmptyTail>(&_Const tail_codec, &_Const tail, tail_out);
+        Slice<unsigned char> tail_in = Slice<unsigned char>::new(&_Const tail_bytes[0], argc == 4 ? 11 : 12);
+        EmptyTail tail_back = c2tc_byte_repr_from<EmptyTail>(&_Const tail_codec, tail_in);
+        if (tail_back.first != 41 || tail_back.tail.length() != 0) return 6;
+    }
+    return 0;
+}

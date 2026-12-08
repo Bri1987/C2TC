@@ -1,0 +1,6 @@
+#ifndef C2TC_RULE_NET_IF_H
+#define C2TC_RULE_NET_IF_H
+#include "rc.th"
+#include <net/if.h>
+_Safe unsigned int refcount_if_nametoindex(Ptr<char> a0);
+#endif

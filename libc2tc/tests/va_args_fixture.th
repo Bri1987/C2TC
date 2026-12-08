@@ -1,0 +1,12 @@
+#ifndef C2TC_TEST_VA_ARGS_FIXTURE_H
+#define C2TC_TEST_VA_ARGS_FIXTURE_H
+#include "libc2tc.th"
+#include "libc2tc_macros.th"
+typedef F = _Unsafe int (*)(int);
+typedef struct VaPod { int value; } VaPod;
+C2TC_DECLARE_VA_ARG(VaPod)
+_Safe int va_args_read_next(Ptr<VaArg> *_Borrow cursor);
+_Safe VaPod va_args_read_record(const VaArg *_Borrow value);
+_Safe VaArg va_args_make_record(int value);
+_Safe void va_args_drop_record(VaArg value);
+#endif

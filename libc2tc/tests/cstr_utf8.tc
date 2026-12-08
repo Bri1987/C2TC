@@ -1,0 +1,30 @@
+#include "libc2tc.th"
+
+_Owned struct WriteContext {
+_Public:
+    Ptr<signed char> target;
+    ~WriteContext(WriteContext this) {}
+};
+_Safe int try_write(Slice<signed char> bytes, WriteContext *_Borrow context) {
+    (void)bytes; context->target.write('x'); return 0;
+}
+_Safe int try_read(Slice<signed char> bytes, WriteContext *_Borrow context) {
+    (void)bytes; (void)context->target.read(); return 0;
+}
+_Unsafe int main(int argc, const char *argv[]) {
+    if (argc == 2) {
+        Value<signed char> root = Value<signed char>::new(RefCell<signed char>::new(0));
+        Ptr<signed char> pointer = Ptr<signed char>::from_stack_single(&_Const root);
+        WriteContext context = {pointer.clone()};
+        int result = c2tc_ptr_with_c_str<signed char, int, WriteContext>(&_Const pointer, try_write, &_Mut context); return result;
+    }
+    if (argc == 3) {
+        Value<signed char> root = Value<signed char>::new(RefCell<signed char>::new(0));
+        Ptr<signed char> pointer = Ptr<signed char>::from_stack_single(&_Const root);
+        WriteContext context = {pointer.clone()};
+        RefMut<signed char> held = root.deref()->borrow_mut();
+        int result = c2tc_ptr_with_c_str<signed char, int, WriteContext>(&_Const pointer, try_read, &_Mut context);
+        (void)held; return result;
+    }
+    return 0;
+}

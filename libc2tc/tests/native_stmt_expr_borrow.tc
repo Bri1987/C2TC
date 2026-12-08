@@ -1,0 +1,14 @@
+// Pure libtc reproduction: a native RefImmut must drop at the end of its scope.
+// The current compiler omits that cleanup inside the GNU statement expression.
+#include "cell/cell.th"
+
+_Safe int main(void) {
+    RefCell<int> cell = RefCell<int>::new(7);
+#ifdef C2TC_TEST_STATEMENT_EXPR
+    ({ int observed; { RefImmut<int> guard = cell.borrow_immut(); observed = *guard.deref(); } observed; });
+#else
+    { int observed; { RefImmut<int> guard = cell.borrow_immut(); observed = *guard.deref(); } }
+#endif
+    int remaining = cell.borrow_count.get();
+    return remaining;
+}

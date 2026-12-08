@@ -1,0 +1,86 @@
+#include "unistd/unistd.th"
+#include "poll/poll.th"
+#include "select/select.th"
+#include "stdio/stdio.th"
+#include "common/native_buffer.th"
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+
+// 与 socket 的 send/recv 使用同一四参数生成宏，不依赖其余 socket 规则。
+C2TC_RAW_BYTES4(zero_recv, recv, OUT)
+C2TC_RAW_BYTES4(zero_send, send, IN)
+
+_Unsafe static int check_zero_buffers(void) {
+    Ptr<int> error = cpp2rust_errno();
+    int fd = open("/dev/null", O_RDWR);
+    if (fd < 0) return 20;
+    error.write(73);
+    errno = 73;
+    ssize_t expected = read(fd, NULL, 0);
+    if (refcount_read(fd, c2tc_any_null(), 0) != expected || error.read() != 73) return 21;
+    expected = write(fd, NULL, 0);
+    if (refcount_write(fd, c2tc_any_null(), 0) != expected || error.read() != 73) return 22;
+    // 没有访问字节时，也不应为了借用一个已失效的对象而报错。
+    Ptr<char> stale = Ptr<char>::alloc('x');
+    stale.delete();
+    if (refcount_write(fd, stale.to_any(), 0) != expected) return 23;
+    close(fd);
+    expected = read(-1, NULL, 0);
+    int saved = errno;
+    if (refcount_read(-1, c2tc_any_null(), 0) != expected || error.read() != saved) return 24;
+
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) != 0) return 25;
+    error.write(73);
+    if (send(pair[0], NULL, 0, 0) != 0 || zero_recv(pair[1], c2tc_any_null(), 0, 0) != 0) return 26;
+    if (zero_send(pair[1], c2tc_any_null(), 0, 0) != 0 || recv(pair[0], NULL, 0, 0) != 0) return 27;
+    if (error.read() != 73) return 28;
+    close(pair[0]); close(pair[1]);
+    return 0;
+}
+
+// 直接用源 C 创建的描述符；没有登记前提，缓冲/集合仍使用受检表示。
+_Unsafe int main(void) {
+    int zero_result = check_zero_buffers();
+    if (zero_result != 0) return zero_result;
+    int pair[2];
+    if (pipe(pair) != 0) return 1;
+    Ptr<unsigned char> input = Ptr<unsigned char>::alloc('K');
+    Ptr<unsigned char> output = Ptr<unsigned char>::alloc(0);
+    if (refcount_write(pair[1], input.to_any(), 1) != 1) return 2;
+
+    Pollfd item = {.fd = pair[0], .events = POLLIN, .revents = -1};
+    Ptr<Pollfd> entry = Ptr<Pollfd>::alloc(item);
+    if (refcount_poll(entry.clone(), 1, 0) != 1) return 3;
+    { StrongPtr<Pollfd> root = entry.upgrade(); BorrowRef<Pollfd> guard = root.borrow();
+      if (!(guard.deref()->revents & POLLIN)) return 4; }
+
+    fd_set initial = (fd_set){0};
+    Ptr<fd_set> set = Ptr<fd_set>::alloc(initial);
+    refcount_FD_SET(pair[0], set.clone());
+    if (refcount_select(pair[0] + 1, set.clone(), Ptr<fd_set>::null(),
+                         Ptr<fd_set>::null(), Ptr<Timeval>::null()) != 1 ||
+        !refcount_FD_ISSET(pair[0], set.clone())) return 5;
+    if (refcount_read(pair[0], output.to_any(), 1) != 1 || output.read() != 'K') return 6;
+
+    _Unsafe FILE *pipe_stream = fdopen(pair[1], "w");
+    CFile value = { .raw = pipe_stream };
+    Ptr<CFile> stream = Ptr<CFile>::alloc(value);
+    input.write('Q');
+    if (refcount_fwrite(input.to_any(), 1, 1, stream.clone()) != 1 || refcount_fclose(stream) != 0) return 7;
+    if (refcount_read(pair[0], output.to_any(), 1) != 1 || output.read() != 'Q') return 8;
+    if (refcount_close(pair[0]) != 0) return 9;
+
+    Ptr<int> error = cpp2rust_errno();
+    if (refcount_close(pair[0]) != -1 || error.read() != EBADF) return 10;
+    if (refcount_read(pair[0], output.to_any(), 1) != -1 || error.read() != EBADF) return 11;
+    if (refcount_poll(entry.clone(), 1, 0) != 1) return 12;
+    { StrongPtr<Pollfd> root = entry.upgrade(); BorrowRef<Pollfd> guard = root.borrow();
+      if (!(guard.deref()->revents & POLLNVAL)) return 13; }
+    if (refcount_select(pair[0] + 1, set.clone(), Ptr<fd_set>::null(),
+                         Ptr<fd_set>::null(), Ptr<Timeval>::null()) != -1 || error.read() != EBADF) return 14;
+    if (refcount_close(-1) != -1 || error.read() != EBADF) return 15;
+    entry.delete(); set.delete(); input.delete(); output.delete();
+    return 0;
+}

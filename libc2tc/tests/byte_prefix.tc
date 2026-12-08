@@ -1,0 +1,86 @@
+#include "reinterpret.th"
+
+_Safe int scalar_roundtrip<T>(T value) {
+    C2TCByteRepr<T> repr = c2tc_byte_repr_ops<C2TCScalarByteRepr<T>>();
+    unsigned char storage[2 * sizeof(T)] = {0};
+    for (size_t i = 0; i < sizeof(storage); ++i) storage[i] = 0x7e;
+    {
+        _Unsafe SliceMut<unsigned char> bytes = SliceMut<unsigned char>::new(&_Mut storage[0], sizeof(storage));
+        c2tc_byte_repr_to<T>(&_Const repr, &_Const value, bytes);
+    }
+    _Unsafe Slice<unsigned char> bytes = Slice<unsigned char>::new(&_Const storage[0], sizeof(storage));
+    T copy = c2tc_byte_repr_from<T>(&_Const repr, bytes);
+    if (copy != value) return 1;
+    // 原生 memcpy 作独立表示对照；long double 的填充字节不参与比较。
+    if constexpr (!is_same<T, long double>()) {
+        unsigned char expected[sizeof(T)] = {0};
+        _Unsafe memcpy(expected, &value, sizeof(T));
+        for (size_t i = 0; i < sizeof(T); ++i)
+            if (*bytes.get(i) != expected[i]) return 2;
+    }
+    for (size_t i = sizeof(T); i < bytes.length(); ++i)
+        if (*bytes.get(i) != 0x7e) return 3;
+    return 0;
+}
+
+typedef struct Empty {} Empty;
+_Safe Empty empty_decode(Slice<unsigned char> bytes) { Empty value = {}; return value; }
+_Safe void empty_encode(const Empty *_Borrow value, SliceMut<unsigned char> bytes) {}
+_Safe int zero_layout(void) {
+    C2TCByteRepr<Empty> repr = { .byte_size = 0, .to_bytes = empty_encode,
+        .from_bytes = empty_decode, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+    C2TCByteReprOps erased = c2tc_erase_byte_repr<Empty>(&_Const repr);
+    C2TCByteRepr<Empty> restored = c2tc_restore_byte_repr<Empty>(&_Const erased);
+    unsigned char empty = 0;
+    Empty value = {};
+    { _Unsafe Slice<unsigned char> input = Slice<unsigned char>::new(&_Const empty, 0);
+      value = c2tc_byte_repr_from<Empty>(&_Const restored, input); }
+    { _Unsafe SliceMut<unsigned char> output = SliceMut<unsigned char>::new(&_Mut empty, 0);
+      c2tc_byte_repr_to<Empty>(&_Const restored, &_Const value, output); }
+    return restored.byte_size != 0 || restored.to_bytes != empty_encode || restored.from_bytes != empty_decode;
+}
+
+_Safe static int custom_int_decode(Slice<unsigned char> bytes) {
+    return c2tc_scalar_from_bytes<int>(bytes);
+}
+_Safe static int erased_metadata(void) {
+    C2TCByteRepr<int> scalar = c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>();
+    C2TCByteReprOps native = c2tc_erase_byte_repr<int>(&_Const scalar);
+    if (c2tc_erased_byte_repr_size<int>(&_Const native) != sizeof(int) ||
+        !c2tc_native_byte_storage<int>(&_Const native) || !c2tc_native_byte_storage<int>(nullptr))
+        return 1;
+    scalar.from_bytes = custom_int_decode;
+    C2TCByteReprOps custom = c2tc_erase_byte_repr<int>(&_Const scalar);
+    return c2tc_native_byte_storage<int>(&_Const custom);
+}
+
+_Safe int main(int argc, char **argv) {
+    if (argc != 1) {
+        unsigned char storage[sizeof(int)] = {0};
+        if (argc == 2) { _Unsafe Slice<unsigned char> bytes = Slice<unsigned char>::new(&_Const storage[0], sizeof(int) - 1);
+            return c2tc_scalar_from_bytes<int>(bytes); }
+        if (argc == 3) { _Unsafe SliceMut<unsigned char> bytes = SliceMut<unsigned char>::new(&_Mut storage[0], sizeof(int) - 1);
+            int value = 7; c2tc_scalar_to_bytes<int>(&_Const value, bytes); }
+        if (argc == 4) { _Unsafe Slice<unsigned char> bytes = Slice<unsigned char>::new(&_Const storage[0], 0);
+            return c2tc_scalar_from_bytes<_Bool>(bytes); }
+        if (argc == 5) { _Unsafe SliceMut<unsigned char> bytes = SliceMut<unsigned char>::new(&_Mut storage[0], 0);
+            _Bool value = true; c2tc_scalar_to_bytes<_Bool>(&_Const value, bytes); }
+        if (argc == 6) {
+            C2TCByteRepr<int> scalar = c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>();
+            C2TCByteReprOps native = c2tc_erase_byte_repr<int>(&_Const scalar);
+            return (int)c2tc_erased_byte_repr_size<float>(&_Const native);
+        }
+        return 99;
+    }
+    if (scalar_roundtrip<char>('a') || scalar_roundtrip<signed char>(-7) ||
+        scalar_roundtrip<unsigned char>(255) || scalar_roundtrip<short>(-1234) ||
+        scalar_roundtrip<unsigned short>(65535) || scalar_roundtrip<int>(-1234567) ||
+        scalar_roundtrip<unsigned int>(0xffffffffu) || scalar_roundtrip<long>(-1234567L) ||
+        scalar_roundtrip<unsigned long>(0x12345678UL) || scalar_roundtrip<long long>(-123456789123LL) ||
+        scalar_roundtrip<unsigned long long>(0xffffffffffffffffULL) ||
+        scalar_roundtrip<__int128>(((__int128)1 << 100) + 7) ||
+        scalar_roundtrip<unsigned __int128>(((unsigned __int128)1 << 127) + 9) ||
+        scalar_roundtrip<float>(-0.0f) || scalar_roundtrip<double>(3.5) ||
+        scalar_roundtrip<long double>(2.5L) || scalar_roundtrip<_Bool>(true)) return 1;
+    return zero_layout() || erased_metadata();
+}

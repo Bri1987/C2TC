@@ -1,0 +1,87 @@
+#include "compat_fixture.th"
+#include "rc_test_counts.th"
+#include <errno.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <stdint.h>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#else
+#include <malloc.h>
+#endif
+
+_Safe int check_tls(void) {
+    Ptr<int> slot = cpp2rust_errno();
+    if (slot.read() != 0) return 1;
+    slot.write(11);
+    Ptr<int> again = compat_from_other();
+    if (again.read() != 11 || !again.eq(&_Const slot)) return 2;
+    for (int i = 0; i < 16; ++i) { Ptr<int> temporary = compat_from_other(); if (!slot.eq(&_Const temporary)) return 20; }
+    _Unsafe {
+        void *control = slot.storage().control;
+        if (c2tc_rc_strong_count<RefCell<int>>(control) != 1 || c2tc_test_weak_count<RefCell<int>>(control) != 2) return 21;
+    }
+    _Unsafe {
+        *(&errno) = 47;
+        Ptr<int> expired = compat_expired_worker();
+        if (c2tc_rc_strong_count<RefCell<int>>(expired.storage().control) != 0) return 3;
+        if (*(&errno) != 47) return 4;
+    }
+    int final_value = slot.read();
+    return final_value == 11 ? 0 : 6;
+}
+
+_Safe int check_platform(void) {
+    _Unsafe {
+        void *memory = malloc(16);
+        if (memory == NULL) return 7;
+#ifdef __APPLE__
+        size_t size = malloc_size(memory);
+#else
+        size_t size = malloc_usable_size(memory);
+#endif
+        free(memory);
+        if (size < 16) return 8;
+        int *system_errno = (&errno);
+        *system_errno = 47;
+        if (errno != 47) return 9;
+        Ptr<int> model = cpp2rust_errno(); if (model.read() != 11) return 10;
+        model.write(19); if (*system_errno != 47) return 11;
+    }
+    return 0;
+}
+
+
+// 在 TLS 清理后由弱别名检查最后的实际 Rc 已释放。
+static void *observed_slot;
+_Unsafe static void verify_cleanup(void) {
+    if (observed_slot == NULL) abort();
+    Ptr<int> *_Owned box = __take_from_raw((Ptr<int> *)observed_slot);
+    Ptr<int> pointer = *box; safe_free((void *_Owned)box);
+    if (c2tc_rc_strong_count<RefCell<int>>(pointer.storage().control) != 0) abort();
+}
+__attribute__((constructor(101))) _Unsafe static void before_runtime(void) { if (atexit(verify_cleanup) != 0) abort(); }
+_Unsafe static void user_exit_callback(void) {
+    const Ptr<int> *pointer = (const Ptr<int> *)observed_slot; if (pointer->read() != 19) abort();
+}
+_Safe int main(int argc, const char *argv[]) {
+    if (argc == 2) { Ptr<int> dead = compat_expired_worker(); int value = dead.read(); return value; }
+    if (argc == 3) { Ptr<int> slot = cpp2rust_errno(); slot.delete(); return 1; }
+    if (argc == 4) {
+        Ptr<int> slot = cpp2rust_errno(); StrongPtr<int> held_root = slot.upgrade(); BorrowRef<int> held = held_root.borrow();
+        Ptr<int> alias = cpp2rust_errno(); alias.write(1); return 1;
+    }
+    if (argc == 5) {
+        Ptr<int> slot = cpp2rust_errno(); StrongPtr<int> held_root = slot.upgrade(); BorrowMut<int> held = held_root.borrow_mut();
+        Ptr<int> alias = cpp2rust_errno(); int value = alias.read(); return value;
+    }
+    int status = check_tls();
+    if (status != 0) return status;
+    status = check_platform(); if (status) return status;
+    _Unsafe {
+        Ptr<int> slot = cpp2rust_errno(); Ptr<int> *_Owned box = safe_malloc(slot);
+        observed_slot = (void *)__move_to_raw(box);
+        if (atexit(user_exit_callback) != 0) abort();
+    }
+    return 0;
+}

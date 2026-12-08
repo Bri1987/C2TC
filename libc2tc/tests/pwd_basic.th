@@ -1,0 +1,8 @@
+#ifndef C2TC_TEST_PWD_BASIC_H
+#define C2TC_TEST_PWD_BASIC_H
+
+#include "pwd/shim.th"
+
+_Safe int c2tc_test_pwd_other(const Passwd * _Borrow user);
+
+#endif

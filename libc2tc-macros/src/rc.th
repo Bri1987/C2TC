@@ -1,0 +1,103 @@
+#ifndef C2TC_MACROS_RC_H
+#define C2TC_MACROS_RC_H
+#include "fields.th"
+
+// 语句表达式只交出下标，调用者可以在自己的作用域借用元素。
+#define C2TC_NATIVE_ARRAY_INDEX(LENGTH, INDEX) ({ \
+    size_t __c2tc_array_index = (INDEX); \
+    if (__c2tc_array_index >= (LENGTH)) \
+        _Unsafe tc_out_of_bound_handler((LENGTH), __c2tc_array_index); \
+    __c2tc_array_index; \
+})
+#define C2TC_DETAIL_NATIVE_ARRAY_GET(ACCESS, ARRAY, LENGTH, INDEX) ({ \
+    size_t __c2tc_checked_index = C2TC_NATIVE_ARRAY_INDEX(LENGTH, INDEX); \
+    &ACCESS (ARRAY)[__c2tc_checked_index]; \
+})
+#define C2TC_NATIVE_ARRAY_GET(ARRAY, LENGTH, INDEX) \
+    C2TC_DETAIL_NATIVE_ARRAY_GET(_Const, ARRAY, LENGTH, INDEX)
+#define C2TC_NATIVE_ARRAY_GET_MUT(ARRAY, LENGTH, INDEX) \
+    C2TC_DETAIL_NATIVE_ARRAY_GET(_Mut, ARRAY, LENGTH, INDEX)
+
+// 参数包和定长数组按顺序移入独立元素，最后把 Vec 的所有权交给 FixedArray。
+#define C2TC_FIXED_ARRAY_BUILD(TYPE, MAKE_VEC, ...) ({ \
+    Vec<C2TC_UNPAREN TYPE> __c2tc_elements = Vec<C2TC_UNPAREN TYPE>::MAKE_VEC; \
+    __VA_ARGS__ \
+    FixedArray<C2TC_UNPAREN TYPE> __c2tc_array = \
+        FixedArray<C2TC_UNPAREN TYPE>::from_vec(__c2tc_elements); \
+    __c2tc_array; \
+})
+#define C2TC_FIXED_ARRAY_PUSH(...) { \
+    __typeof__(*__c2tc_elements.get_mut(0)) __c2tc_element = __VA_ARGS__; \
+    __c2tc_elements.push(__c2tc_element); \
+}
+// 原生函数指针的拥有型签名从显式元素类型取得，按位置交换。
+#define C2TC_FIXED_ARRAY_PUSH_FNPTR(TYPE, ...) { \
+    C2TC_UNPAREN TYPE __c2tc_element = __VA_ARGS__; \
+    __c2tc_elements.push(nullptr); \
+    safe_swap<C2TC_UNPAREN TYPE>(__c2tc_elements.get_mut(__c2tc_elements.length() - 1), &_Mut __c2tc_element); \
+}
+
+// 初值只能依赖不会回到本 getter 的对象。
+#define C2TC_DEFINE_GLOBAL_VALUE_NAMED(GETTER, TYPE, ...) \
+    _Safe Value<C2TC_UNPAREN TYPE> GETTER(void) { \
+        static const struct C2TCStaticKey __c2tc_key = {0}; \
+        if (c2tc_static_begin(&_Const __c2tc_key)) { \
+            c2tc_static_store<C2TC_UNPAREN TYPE>(&_Const __c2tc_key, \
+                c2tc_value_new<C2TC_UNPAREN TYPE>(__VA_ARGS__)); \
+            c2tc_static_complete(&_Const __c2tc_key); \
+        } \
+        return c2tc_static_get<C2TC_UNPAREN TYPE>(&_Const __c2tc_key); \
+    }
+// Keep the typed borrow tied to its strong root through the inline body.
+#define C2TC_DETAIL_WITH_ACCESS_AT(TYPE, POINTER, INDEX, NAME, QUAL, GUARD, BORROW, ...) do { \
+    const Ptr<C2TC_UNPAREN TYPE> *_Borrow __c2tc_access_ptr = (POINTER); \
+    ptrdiff_t __c2tc_access_index = (INDEX); \
+    StrongPtr<C2TC_UNPAREN TYPE> __c2tc_access_root = __c2tc_access_ptr->upgrade_at(__c2tc_access_index); \
+    GUARD<C2TC_UNPAREN TYPE> __c2tc_access_guard = __c2tc_access_root.BORROW(); \
+    _Safe { QUAL C2TC_UNPAREN TYPE *_Borrow NAME = __c2tc_access_guard.deref(); __VA_ARGS__; } \
+    c2tc_discard<__typeof__(__c2tc_access_guard)>(__c2tc_access_guard); \
+    c2tc_discard<__typeof__(__c2tc_access_root)>(__c2tc_access_root); \
+} while (0)
+
+#define C2TC_WITH_READ_AT(TYPE, POINTER, INDEX, NAME, ...) \
+    C2TC_DETAIL_WITH_ACCESS_AT(TYPE, POINTER, INDEX, NAME, const, BorrowRef, borrow, __VA_ARGS__)
+#define C2TC_WITH_MUT_AT(TYPE, POINTER, INDEX, NAME, ...) \
+    C2TC_DETAIL_WITH_ACCESS_AT(TYPE, POINTER, INDEX, NAME, , BorrowMut, borrow_mut, __VA_ARGS__)
+#define C2TC_WITH_LIVE_READ_AT(TYPE, POINTER, INDEX, NAME, ...) \
+    C2TC_DETAIL_WITH_ACCESS_AT(TYPE, POINTER, INDEX, NAME, const, BorrowRef, borrow_live, __VA_ARGS__)
+#define C2TC_WITH_LIVE_MUT_AT(TYPE, POINTER, INDEX, NAME, ...) \
+    C2TC_DETAIL_WITH_ACCESS_AT(TYPE, POINTER, INDEX, NAME, , BorrowMut, borrow_live_mut, __VA_ARGS__)
+#define C2TC_WITH_MUT(TYPE, POINTER, NAME, ...) \
+    C2TC_WITH_MUT_AT(TYPE, POINTER, 0, NAME, __VA_ARGS__)
+
+// 普通标量写入只借用槽内 Ptr。重解释的字节写回可能访问原槽，先释放借用。
+#define C2TC_WITH_VALUE_PTR(TYPE, OWNER, NAME, ...) do { \
+    RefImmut<Ptr<C2TC_UNPAREN TYPE>> __c2tc_pointer_guard = \
+        (OWNER)->deref()->borrow_immut(); \
+    if (__c2tc_pointer_guard.deref()->is_reinterpreted()) { \
+        Ptr<C2TC_UNPAREN TYPE> __c2tc_pointer_copy = __c2tc_pointer_guard.deref()->clone(); \
+        c2tc_discard<__typeof__(__c2tc_pointer_guard)>(__c2tc_pointer_guard); \
+        const Ptr<C2TC_UNPAREN TYPE> *_Borrow NAME = &_Const __c2tc_pointer_copy; \
+        __VA_ARGS__; \
+    } else { \
+        const Ptr<C2TC_UNPAREN TYPE> *_Borrow NAME = __c2tc_pointer_guard.deref(); \
+        __VA_ARGS__; \
+        c2tc_discard<__typeof__(__c2tc_pointer_guard)>(__c2tc_pointer_guard); \
+    } \
+} while (0)
+#define C2TC_WITH_VALUE_PTR_OWNED(TYPE, OWNER, NAME, ...) do { \
+    Value<Ptr<C2TC_UNPAREN TYPE>> __c2tc_pointer_owner = (OWNER); \
+    C2TC_WITH_VALUE_PTR(TYPE, &_Const __c2tc_pointer_owner, NAME, __VA_ARGS__); \
+} while (0)
+
+// 先计算右值，再借用指针槽，沿用普通写入和重解释写回的清理顺序。
+#define C2TC_DETAIL_WRITE_VALUE_PTR(WITH, TYPE, OWNER, ...) do { \
+    C2TC_UNPAREN TYPE __c2tc_write_rhs = (__VA_ARGS__); \
+    WITH(TYPE, OWNER, __c2tc_pointer, { __c2tc_pointer->write(__c2tc_write_rhs); }); \
+} while (0)
+#define C2TC_WRITE_VALUE_PTR_OWNED(TYPE, OWNER, ...) \
+    C2TC_DETAIL_WRITE_VALUE_PTR(C2TC_WITH_VALUE_PTR_OWNED, TYPE, OWNER, __VA_ARGS__)
+#define C2TC_WRITE_VALUE_PTR(TYPE, OWNER, ...) \
+    C2TC_DETAIL_WRITE_VALUE_PTR(C2TC_WITH_VALUE_PTR, TYPE, OWNER, __VA_ARGS__)
+
+#endif

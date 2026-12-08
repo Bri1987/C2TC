@@ -1,0 +1,22 @@
+#include "compat_fixture.th"
+#include <pthread.h>
+#include <errno.h>
+
+_Safe Ptr<int> compat_from_other(void) { Ptr<int> result = cpp2rust_errno(); return result; }
+// Unsafe pthread 探针只验证运行库 TLS，不代表源程序的线程转译已完成。
+_Unsafe static void *worker(void *unused) {
+    Ptr<int> slot = cpp2rust_errno(); if (slot.read() != 0) abort();
+    slot.write(23); Ptr<int> again = cpp2rust_errno();
+    if (again.read() != 23 || !again.eq(&_Const slot)) abort();
+    *(&errno) = ENOSPC;
+    if (slot.read() != 23 || errno != ENOSPC) abort();
+    Ptr<int> *_Owned box = safe_malloc(slot); return (void *)__move_to_raw(box);
+}
+_Safe Ptr<int> compat_expired_worker(void) {
+    _Unsafe {
+        pthread_t thread; void *raw = NULL;
+        if (pthread_create(&thread, NULL, worker, NULL) != 0 || pthread_join(thread, &raw) != 0 || raw == NULL) abort();
+        Ptr<int> *_Owned box = __take_from_raw((Ptr<int> *)raw);
+        Ptr<int> result = *box; safe_free((void *_Owned)box); return result;
+    }
+}

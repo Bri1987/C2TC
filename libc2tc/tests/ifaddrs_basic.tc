@@ -1,0 +1,48 @@
+#include "ifaddrs_basic.th"
+#include "cstr.th"
+#include <arpa/inet.h>
+
+_Safe int ifaddrs_basic(void) {
+    unsigned char name_bytes[3] = {'e', 'n', '0'};
+    _Unsafe {
+        Slice<unsigned char> name = Slice<unsigned char>::new(
+            (const unsigned char * _Borrow)&name_bytes[0], 3);
+        SockaddrIn value4 = (SockaddrIn){ .sin_family = 0, .sin_port = 0, .sin_addr = (InAddr){0}, .sin_zero = c2tc_socket_zero_bytes<unsigned char>(8) };
+        value4.sin_family = AF_INET; value4.sin_port = htons(8080); value4.sin_addr.s_addr = htonl(0x7f000001U);
+        SockaddrIn6 value6 = (SockaddrIn6){ .sin6_family = 0, .sin6_port = 0, .sin6_flowinfo = 0, .sin6_addr = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) }, .sin6_scope_id = 0 };
+        value6.sin6_family = AF_INET6; value6.sin6_port = htons(443);
+        for (size_t i = 0; i < 16; ++i) *value6.sin6_addr.s6_addr_bytes.get_mut(i) = (unsigned char)i;
+        Ptr<SockaddrIn> owner4 = Ptr<SockaddrIn>::alloc(value4);
+        Ptr<SockaddrIn6> owner6 = Ptr<SockaddrIn6>::alloc(value6);
+        Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_both<SockaddrIn, Sockaddr>(&_Const owner4, &_Const c2tc_sockaddr_in_repr, &_Const c2tc_sockaddr_repr);
+        Ptr<Sockaddr> mask = c2tc_reinterpret_cast_with_both<SockaddrIn6, Sockaddr>(&_Const owner6, &_Const c2tc_sockaddr_in6_repr, &_Const c2tc_sockaddr_repr);
+        Ptr<char> name_ptr = Ptr<char>::alloc_c_str(name);
+        Ifaddrs node = {.ifa_next = Ptr<Ifaddrs>::null(), .ifa_name = name_ptr, .ifa_flags = 0x42,
+            .ifa_addr = address, .ifa_netmask = mask};
+        if (c2tc_test_ifaddrs_other(&_Const node) != 0) return 1;
+
+        Ifaddrs copy = node.clone();
+        {
+            uint32_t *_Borrow flags = &_Mut copy.ifa_flags;
+            *flags = 0x80;
+        }
+        if (node.ifa_flags != 0x42 ||
+            copy.ifa_flags != 0x80)
+            return 2;
+        const Ptr<Sockaddr> *_Borrow copied = &_Const copy.ifa_addr;
+        Ptr<uint16_t> family = c2tc_reinterpret_cast_with_source<Sockaddr, uint16_t>(copied, &_Const c2tc_sockaddr_repr);
+        if (family.read() != AF_INET) return 3;
+
+        {
+            const Ptr<char> *_Borrow name_ptr = &_Const node.ifa_name;
+            name_ptr->delete();
+            const Ptr<Sockaddr> *_Borrow address = &_Const node.ifa_addr;
+            address->delete();
+            const Ptr<Sockaddr> *_Borrow mask = &_Const node.ifa_netmask;
+            mask->delete();
+        }
+
+
+    }
+    return 0;
+}

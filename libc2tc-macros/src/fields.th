@@ -1,0 +1,19 @@
+#ifndef C2TC_MACROS_FIELDS_H
+#define C2TC_MACROS_FIELDS_H
+
+// 字段描述是目标宏的输入：类型、名字、源偏移/宽度、默认值、克隆式、类别、字节表示。
+// 类型和表达式加括号，保留泛型实参及初始化表达式中的逗号。
+#define C2TC_NO_FIELDS(F)
+#define C2TC_UNPAREN(...) __VA_ARGS__
+
+// 系统记录字段表：F(上下文, 类别, 元素类型, 字段名, 源偏移, 数组宽度/嵌套宽度)。
+// Ptr/数组的元素类型只写一次；结构体本体仍由调用者显式声明。
+#define C2TC_NATIVE_TYPE_Value(T) C2TC_UNPAREN T
+#define C2TC_NATIVE_TYPE_Pointer(T) Ptr<C2TC_UNPAREN T>
+#define C2TC_NATIVE_TYPE_Array(T) FixedArray<C2TC_UNPAREN T>
+#define C2TC_NATIVE_TYPE_Record(T) C2TC_UNPAREN T
+#define C2TC_NATIVE_TYPE(kind, T) C2TC_NATIVE_TYPE_##kind(T)
+#define C2TC_FIELD_INITIALIZER(type, name, offset, width, initial, copy, kind, repr) \
+    .name = __c2tc_field_##name,
+
+#endif

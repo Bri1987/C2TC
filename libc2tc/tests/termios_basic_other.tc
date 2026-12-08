@@ -1,0 +1,11 @@
+#include "termios_basic.th"
+
+_Safe int termios_check_other(const Termios * _Borrow item) {
+    if (item->c_iflag != 123)
+        return 1;
+    if (item->c_ispeed != 9600)
+        return 2;
+    if (item->c_cc.length() != 32 || *item->c_cc.get(31) != 5)
+        return 3;
+    return 0;
+}

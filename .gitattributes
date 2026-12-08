@@ -1,0 +1,2 @@
+# Empty final TSV fields are significant data, not stray trailing whitespace.
+libc2tc/porting/*.tsv whitespace=-blank-at-eol

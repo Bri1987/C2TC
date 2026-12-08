@@ -1,0 +1,33 @@
+#ifndef C2TC_RULE_STDIO_H
+#define C2TC_RULE_STDIO_H
+#include "io.th"
+#include "va_args.th"
+#include <stdio.h>
+
+// 对应 rules/stdio/src.c；CFile 承载流状态，原生 close 执行显式关闭。
+_Safe Ptr<CFile> refcount_fopen(Ptr<char> a0, Ptr<char> a1);
+_Safe int32_t refcount_fclose(Ptr<CFile> a0);
+_Safe int64_t refcount_ftell(Ptr<CFile> a0);
+_Safe int32_t refcount_fseek(Ptr<CFile> a0, int64_t a1, int32_t a2);
+_Safe int32_t refcount_fflush(Ptr<CFile> a0);
+_Safe int32_t refcount_fputc(int32_t a0, Ptr<CFile> a1);
+_Safe int32_t refcount_fputs(Ptr<char> a0, Ptr<CFile> a1);
+_Safe int32_t refcount_puts(Ptr<char> a0);
+_Safe int32_t refcount_fileno(Ptr<CFile> a0);
+_Safe int32_t refcount_ferror(Ptr<CFile> a0);
+_Safe int32_t refcount_feof(Ptr<CFile> a0);
+_Safe Ptr<char> refcount_fgets(Ptr<char> a0, int32_t a1, Ptr<CFile> a2);
+_Safe Ptr<char> refcount_fgets_reader(Ptr<char> buffer, int size, AnyPtr stream);
+_Safe Ptr<CFile> refcount_freopen(Ptr<char> a0, Ptr<char> a1, Ptr<CFile> a2);
+_Safe int32_t refcount_fseeko(Ptr<CFile> a0, int64_t a1, int32_t a2);
+_Safe Ptr<CFile> refcount_fdopen(int32_t a0, Ptr<char> a1);
+_Safe int32_t refcount_rename(Ptr<char> a0, Ptr<char> a1);
+_Safe int32_t refcount_getc(Ptr<CFile> a0);
+_Unsafe int32_t refcount_setvbuf(Ptr<CFile> a0, Ptr<char> a1, int32_t a2, size_t a3);
+_Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va);
+
+_Safe Ptr<CFile> refcount_tmpfile(void);
+_Safe void refcount_rewind(Ptr<CFile> stream);
+_Safe int refcount_fgetc(Ptr<CFile> stream);
+
+#endif

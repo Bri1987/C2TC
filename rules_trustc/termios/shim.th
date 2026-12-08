@@ -1,0 +1,46 @@
+#ifndef C2TC_RULE_SHIM_TERMIOS_H
+#define C2TC_RULE_SHIM_TERMIOS_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include <termios.h>
+#include <sys/ioctl.h>
+#include <stdint.h>
+#include "libc2tc_macros.th"
+
+// c_cc 仍待迁回原生内联数组；当前字段投影要求 FixedArray，转换按真实 NCCS。
+_Owned struct Termios {
+_Public:
+    tcflag_t c_iflag;
+    tcflag_t c_oflag;
+    tcflag_t c_cflag;
+    tcflag_t c_lflag;
+    cc_t c_line;
+    FixedArray<unsigned char> c_cc;
+    speed_t c_ispeed;
+    speed_t c_ospeed;
+
+    ~Termios(Termios this) {
+    }
+};
+
+_Safe Termios Termios::clone(const This * _Borrow this);
+// 不以目标对象布局代替 C ABI。
+_Safe Termios Termios::from_libc(const struct termios *_Borrow source);
+_Safe struct termios Termios::to_libc(const This *_Borrow this);
+// 对应 Record/ByteRepr 派生；按源 C 布局提供定位和编解码。
+C2TC_DECLARE_NATIVE_RECORD(Termios)
+_Safe C2TCByteRepr<Termios> c2tc_termios_byte_repr(void);
+
+// 数值字段沿用原生 C 布局和按值复制。
+typedef struct winsize Winsize;
+
+// 对应 Record/ByteRepr 派生；按源 C 布局提供定位和编解码。
+C2TC_DECLARE_NATIVE_RECORD(Winsize)
+_Safe C2TCByteRepr<Winsize> c2tc_winsize_byte_repr(void);
+
+// 对应上方 ByteRepr 派生的泛型表示参数；仍使用同一份源布局操作表。
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Termios, c2tc_termios_byte_repr())
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Winsize, c2tc_winsize_byte_repr())
+
+#endif

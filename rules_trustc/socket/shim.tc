@@ -1,0 +1,70 @@
+#include "socket/shim.th"
+#include "compat.th"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <string.h>
+
+// 对应本模块 Record 派生的字段清单；源偏移独立于目标包装布局。
+#define C2TC_SOCKADDR_FIELDS(F, C) \
+    F(C, Value, (uint16_t), sa_family, 0, 0) \
+    F(C, Array, (char), sa_data, 2, 14)
+
+#define C2TC_SOCKADDR_IN_FIELDS(F, C) \
+    F(C, Value, (uint16_t), sin_family, 0, 0) \
+    F(C, Value, (uint16_t), sin_port, 2, 0) \
+    F(C, Record, (InAddr), sin_addr, 4, 4) \
+    F(C, Array, (unsigned char), sin_zero, 8, 8)
+
+#define C2TC_SOCKADDR_IN6_FIELDS(F, C) \
+    F(C, Value, (uint16_t), sin6_family, 0, 0) \
+    F(C, Value, (uint16_t), sin6_port, 2, 0) \
+    F(C, Value, (uint32_t), sin6_flowinfo, 4, 0) \
+    F(C, Record, (In6Addr), sin6_addr, 8, 16) \
+    F(C, Value, (uint32_t), sin6_scope_id, 24, 0)
+
+#define C2TC_SOCKADDR_UN_FIELDS(F, C) \
+    F(C, Value, (uint16_t), sun_family, 0, 0) \
+    F(C, Array, (char), sun_path, 2, 108)
+
+#define C2TC_SOCKADDR_STORAGE_FIELDS(F, C) \
+    F(C, Value, (uint16_t), ss_family, 0, 0) \
+    F(C, Array, (unsigned char), __pad, 2, 126)
+
+// 数组复制内容，嵌套地址调用其 clone。
+C2TC_DEFINE_NATIVE_CLONE(Sockaddr, C2TC_SOCKADDR_FIELDS)
+
+C2TC_DEFINE_NATIVE_CLONE(SockaddrIn, C2TC_SOCKADDR_IN_FIELDS)
+
+C2TC_DEFINE_NATIVE_CLONE(SockaddrIn6, C2TC_SOCKADDR_IN6_FIELDS)
+
+C2TC_DEFINE_NATIVE_CLONE(SockaddrUn, C2TC_SOCKADDR_UN_FIELDS)
+
+C2TC_DEFINE_NATIVE_CLONE(SockaddrStorage, C2TC_SOCKADDR_STORAGE_FIELDS)
+
+// 复用字段清单与原有常量操作表。
+C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(Sockaddr, 16, c2tc_sockaddr, C2TC_SOCKADDR_FIELDS)
+C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(SockaddrIn, 16, c2tc_sockaddr_in, C2TC_SOCKADDR_IN_FIELDS)
+C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(SockaddrIn6, 28, c2tc_sockaddr_in6, C2TC_SOCKADDR_IN6_FIELDS)
+C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(SockaddrUn, 110, c2tc_sockaddr_un, C2TC_SOCKADDR_UN_FIELDS)
+C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(SockaddrStorage, 128, c2tc_sockaddr_storage, C2TC_SOCKADDR_STORAGE_FIELDS)
+
+const C2TCByteRepr<Sockaddr> c2tc_sockaddr_repr = C2TC_NATIVE_BYTE_REPR(Sockaddr, 16, c2tc_sockaddr);
+
+const C2TCByteRepr<SockaddrIn> c2tc_sockaddr_in_repr = C2TC_NATIVE_BYTE_REPR(SockaddrIn, 16, c2tc_sockaddr_in);
+
+const C2TCByteRepr<SockaddrIn6> c2tc_sockaddr_in6_repr = C2TC_NATIVE_BYTE_REPR(SockaddrIn6, 28, c2tc_sockaddr_in6);
+
+const C2TCByteRepr<SockaddrUn> c2tc_sockaddr_un_repr = C2TC_NATIVE_BYTE_REPR(SockaddrUn, 110, c2tc_sockaddr_un);
+
+const C2TCByteRepr<SockaddrStorage> c2tc_sockaddr_storage_repr = C2TC_NATIVE_BYTE_REPR(SockaddrStorage, 128, c2tc_sockaddr_storage);
+
+// 对应各记录 derive(Record)；原生 _Impl 及方法体集中定义一次。
+C2TC_DEFINE_NATIVE_RECORD(Sockaddr, 16, C2TC_SOCKADDR_FIELDS)
+
+C2TC_DEFINE_NATIVE_RECORD(SockaddrIn, 16, C2TC_SOCKADDR_IN_FIELDS)
+
+C2TC_DEFINE_NATIVE_RECORD(SockaddrIn6, 28, C2TC_SOCKADDR_IN6_FIELDS)
+
+C2TC_DEFINE_NATIVE_RECORD(SockaddrUn, 110, C2TC_SOCKADDR_UN_FIELDS)
+
+C2TC_DEFINE_NATIVE_RECORD(SockaddrStorage, 128, C2TC_SOCKADDR_STORAGE_FIELDS)

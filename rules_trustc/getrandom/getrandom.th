@@ -1,0 +1,9 @@
+#ifndef C2TC_RULE_GETRANDOM_H
+#define C2TC_RULE_GETRANDOM_H
+
+#include <sys/random.h>
+#include "void.th"
+
+_Safe ssize_t refcount_getrandom(AnyPtr buffer, size_t count, unsigned int flags);
+
+#endif

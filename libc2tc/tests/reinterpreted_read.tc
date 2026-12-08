@@ -1,0 +1,190 @@
+#include "reinterpret.th"
+
+static int clones = 0;
+static int drops = 0;
+_Owned struct ReadSample {
+_Public:
+    int value;
+    ~ReadSample(ReadSample this) { _Unsafe ++drops; }
+};
+_Safe ReadSample ReadSample::clone(const This *_Borrow this) {
+    _Unsafe ++clones;
+    ReadSample result = { .value = this->value }; return result;
+}
+_Safe ReadSample decode_sample(Slice<unsigned char> bytes) {
+    bytes = bytes.sub(0, sizeof(int));
+    int value;
+    _Unsafe memcpy(&value, bytes.as_ptr(), sizeof(value));
+    ReadSample result = { .value = value }; return result;
+}
+_Safe void observe_sample(const ReadSample *_Borrow value, int *_Borrow observed) {
+    *observed = value->value;
+}
+_Safe void encode_sample(const ReadSample *_Borrow value, SliceMut<unsigned char> bytes) {
+    bytes = bytes.sub_mut(0, sizeof(int));
+    int number = value->value;
+    _Unsafe memcpy(bytes.as_mut_ptr(), &number, sizeof(number));
+}
+_Safe void update_sample(ReadSample *_Borrow value, int *_Borrow step) { value->value += *step; }
+_Safe int update_result(ReadSample *_Borrow value, int *_Borrow step) {
+    value->value += *step; return value->value;
+}
+_Safe void free_source(ReadSample *_Borrow value, Ptr<unsigned char> *_Borrow source) { source->delete(); }
+
+// 只需解码的拥有型目标：read/read_at 均克隆一次，解码临时和返回值分别析构。
+// 8/64/80 字节覆盖小缓冲、阈值和堆缓冲，源/目标机器大小故意不同。
+_Safe int check_read(size_t width) {
+    Vec<unsigned char> storage = c2tc_zeroed_bytes(width * 2);
+    int first = 17, second = 29;
+    _Unsafe {
+        memset(storage.buf.ptr, 0xa5, width * 2);
+        memcpy(storage.buf.ptr, &first, sizeof(first));
+        memcpy(storage.buf.ptr + width, &second, sizeof(second));
+    }
+    Value<FixedArray<unsigned char>> owner = Value<FixedArray<unsigned char>>::new(
+        RefCell<FixedArray<unsigned char>>::new(FixedArray<unsigned char>::from_vec(storage)));
+    Ptr<unsigned char> source = Ptr<unsigned char>::from_stack_array(&_Const owner);
+    C2TCByteRepr<ReadSample> repr = { .byte_size = width, .to_bytes = encode_sample,
+        .from_bytes = decode_sample, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+    Ptr<ReadSample> view = c2tc_reinterpret_cast_with_target<unsigned char, ReadSample>(
+        &_Const source, &_Const repr);
+    int before_clones, before_drops;
+    _Unsafe { before_clones = clones; before_drops = drops; }
+    {
+        ReadSample value = view.read();
+        if (value.value != 17) return 1;
+        _Unsafe if (clones != before_clones + 1 || drops != before_drops + 1) return 2;
+    }
+    _Unsafe if (drops != before_drops + 2) return 3;
+    {
+        ReadSample value = view.read_at(1);
+        if (value.value != 29) return 4;
+        _Unsafe if (clones != before_clones + 2 || drops != before_drops + 3) return 5;
+    }
+    _Unsafe if (drops != before_drops + 4 || owner.deref()->borrow_count.get() != 0) return 6;
+    int observed = 0;
+    c2tc_ptr_with_at<ReadSample, void, int>(&_Const view, 1, observe_sample, &_Mut observed);
+    if (observed != 29) return 7;
+    _Unsafe if (clones != before_clones + 2 || drops != before_drops + 5) return 8;
+    int step = 3;
+    c2tc_ptr_with_mut<ReadSample, void, int>(&_Const view, update_sample, &_Mut step);
+    int result = c2tc_ptr_with_mut_at<ReadSample, int, int>(&_Const view, 1, update_result, &_Mut step);
+    if (result != 32) return 9;
+    _Unsafe if (clones != before_clones + 2 || drops != before_drops + 7 ||
+        owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 10;
+    RefImmut<FixedArray<unsigned char>> check = owner.deref()->borrow_immut();
+    _Unsafe {
+        const unsigned char *bytes = (const unsigned char *)(const void *)check.deref()->get(0);
+        memcpy(&first, bytes, sizeof(first)); memcpy(&second, bytes + width, sizeof(second));
+    }
+    if (first != 20 || second != 32) return 11;
+    // 源宽度不同于 sizeof(T)，未编码的填充/尾部仍来自同一份读取快照。
+    for (size_t i = sizeof(int); i < width; ++i)
+        if (*check.deref()->get(i) != 0xa5 || *check.deref()->get(width + i) != 0xa5) return 12;
+    return 0;
+}
+// 同宽度的自定义目标必须继续调用它的编解码器。
+_Safe unsigned char decode_shifted_byte(Slice<unsigned char> bytes) {
+    return (unsigned char)(*bytes.get(0) + 1);
+}
+_Safe void encode_shifted_byte(const unsigned char *_Borrow value, SliceMut<unsigned char> bytes) {
+    *bytes.get_mut(0) = (unsigned char)(*value - 1);
+}
+_Safe signed char decode_signed_byte(Slice<unsigned char> bytes) {
+    return (signed char)*bytes.get(0);
+}
+_Safe void add_byte(unsigned char *_Borrow value, unsigned char *_Borrow delta) {
+    *value = (unsigned char)(*value + *delta);
+}
+_Safe int check_native_byte(void) {
+    Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(0));
+    Ptr<unsigned int> source = Ptr<unsigned int>::from_stack_single(&_Const owner);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const source);
+    bytes.write(7);
+    bytes.write_at(sizeof(unsigned int) - 1, 9);
+    if (bytes.read() != 7 || bytes.read_at(sizeof(unsigned int) - 1) != 9) return 1;
+    C2TCByteRepr<unsigned char> repr = { .byte_size = 1, .to_bytes = encode_shifted_byte,
+        .from_bytes = decode_shifted_byte, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+    Ptr<unsigned char> shifted = c2tc_reinterpret_cast_with_target<unsigned int, unsigned char>(
+        &_Const source, &_Const repr);
+    if (shifted.read() != 8) return 2;
+    shifted.write_at(0, 12);
+    if (bytes.read() != 11 || shifted.read_at(0) != 12) return 3;
+    unsigned char delta = 5;
+    c2tc_ptr_with_mut_at<unsigned char, void, unsigned char>(&_Const bytes, 0, add_byte, &_Mut delta);
+    if (bytes.read() != 16) return 4;
+
+    FixedArray<unsigned int> zeros = c2tc_fixed_array_fill<unsigned int, 2>(0);
+    Value<FixedArray<unsigned int>> array = Value<FixedArray<unsigned int>>::new(
+        RefCell<FixedArray<unsigned int>>::new(zeros));
+    Ptr<unsigned int> words = Ptr<unsigned int>::from_stack_array(&_Const array);
+    Ptr<signed char> signed_bytes = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const words);
+    signed_bytes.write_at(sizeof(unsigned int), -5);
+    if (signed_bytes.read_at(sizeof(unsigned int)) != -5 || signed_bytes.read() != 0) return 5;
+    // 同一个强状态重复借用时仍使用自定义表示，并重新读取源上的外部修改。
+    {
+        StrongPtr<unsigned char> strong = shifted.upgrade();
+        { BorrowRef<unsigned char> guard = strong.borrow(); if (*guard.deref() != 17) return 6; }
+        bytes.write(20);
+        {
+            BorrowMut<unsigned char> guard = strong.borrow_mut();
+            if (*guard.deref() != 21) return 7;
+            *guard.deref() = 31;
+        }
+        if (bytes.read() != 30 || shifted.read() != 31) return 8;
+    }
+    // 没有显式操作表的原生标量强状态仍按原生字节读写。
+    {
+        StrongPtr<unsigned char> strong = bytes.upgrade();
+        BorrowMut<unsigned char> guard = strong.borrow_mut();
+        *guard.deref() = 40;
+    }
+    if (bytes.read() != 40 || shifted.read() != 41) return 9;
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc > 1) {
+        char mode; _Unsafe mode = argv[1][0];
+        if (mode == 'v' || mode == 'b') {
+            Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(0));
+            Ptr<unsigned int> source = Ptr<unsigned int>::from_stack_single(&_Const owner);
+            Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const source);
+            if (mode == 'v') {
+                RefMut<unsigned int> guard = owner.deref()->borrow_mut();
+                bytes.write(1);
+            } else bytes.write_at(sizeof(unsigned int), 1);
+            return 99;
+        }
+        if (mode == 'e') {
+            Value<signed char> owner = Value<signed char>::new(RefCell<signed char>::new(0));
+            Ptr<signed char> source = Ptr<signed char>::from_stack_single(&_Const owner);
+            C2TCByteRepr<signed char> repr = { .byte_size = 1, .to_bytes = nullptr,
+                .from_bytes = decode_signed_byte, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+            Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<signed char, unsigned char>(
+                &_Const source, &_Const repr);
+            bytes.write(1);
+            return 99;
+        }
+        Ptr<unsigned char> source = Ptr<unsigned char>::alloc_array(FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)));
+        C2TCByteRepr<ReadSample> repr = { .byte_size = 8, .to_bytes = encode_sample,
+            .from_bytes = decode_sample, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+        Ptr<ReadSample> view = c2tc_reinterpret_cast_with_target<unsigned char, ReadSample>(&_Const source, &_Const repr);
+        int step = 1;
+        if (mode == 'r') {
+            StrongPtr<unsigned char> guard_root = source.upgrade();
+            BorrowRef<unsigned char> guard = guard_root.borrow();
+            c2tc_ptr_with_mut<ReadSample, void, int>(&_Const view, update_sample, &_Mut step);
+        } else if (mode == 'w') {
+            StrongPtr<unsigned char> guard_root = source.upgrade();
+            BorrowMut<unsigned char> guard = guard_root.borrow_mut();
+            c2tc_ptr_with_mut<ReadSample, int, int>(&_Const view, update_result, &_Mut step);
+        } else if (mode == 'f')
+            c2tc_ptr_with_mut<ReadSample, void, Ptr<unsigned char>>(&_Const view, free_source, &_Mut source);
+        else c2tc_ptr_with_mut_at<ReadSample, void, int>(&_Const view, 2, update_sample, &_Mut step);
+        return 99;
+    }
+    if (check_read(8) != 0) return 1;
+    if (check_read(64) != 0) return 2;
+    if (check_read(80) != 0) return 3;
+    return check_native_byte();
+}

@@ -1,0 +1,58 @@
+#include "cstr.th"
+
+// 直接覆盖连续字节分支；容量来自实际容器，不来自调用者请求的长度。
+_Safe int check_char_bytes<T>(void) {
+    Vec<T> values = Vec<T>::new();
+    values.push((T)0x7f); values.push((T)0xff);
+    FixedArray<T> array = FixedArray<T>::from_vec(values);
+    unsigned char bytes[2] = {0};
+    _Unsafe c2tc_slice_read_container<T>(&_Const array, 0, SliceMut<unsigned char>::new(&_Mut bytes[0], 2), nullptr);
+    if (bytes[0] != 0x7f || bytes[1] != 0xff) return 1;
+    bytes[0] = 0x80;
+    _Unsafe c2tc_slice_write_container<T>(&_Mut array, 1, Slice<unsigned char>::new(&_Const bytes[0], 1), nullptr);
+    _Unsafe c2tc_slice_read_container<T>(&_Const array, 1, SliceMut<unsigned char>::new(&_Mut bytes[0], 1), nullptr);
+    if (bytes[0] != 0x80) return 2;
+    _Unsafe c2tc_slice_read_container<T>(&_Const array, 2, SliceMut<unsigned char>::new(&_Mut bytes[0], 0), nullptr);
+    _Unsafe c2tc_slice_write_container<T>(&_Mut array, 2, Slice<unsigned char>::new(&_Const bytes[0], 0), nullptr);
+    Vec<T> empty = Vec<T>::new();
+    _Unsafe c2tc_slice_read_container<T>(&_Const empty, 0, SliceMut<unsigned char>::new(&_Mut bytes[0], 0), nullptr);
+    _Unsafe c2tc_slice_write_container<T>(&_Mut empty, 0, Slice<unsigned char>::new(&_Const bytes[0], 0), nullptr);
+    Value<FixedArray<T>> owner = Value<FixedArray<T>>::new(RefCell<FixedArray<T>>::new(array));
+    Ptr<T> pointer = Ptr<T>::from_stack_array(&_Const owner);
+    pointer.memset((T)'a', 2);
+    if (pointer.read() != (T)'a' || pointer.read_at(1) != (T)'a') return 3;
+    bytes[0] = 0x7f; bytes[1] = 0xff;
+    _Unsafe Slice<unsigned char> replacement = Slice<unsigned char>::new(&_Const bytes[0], 2);
+    pointer.write_c_bytes(replacement);
+    if (c2tc_cchar_to_byte<T>(pointer.read()) != 0x7f || c2tc_cchar_to_byte<T>(pointer.read_at(1)) != 0xff) return 4;
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) {
+        if (check_char_bytes<char>() != 0) return 1;
+        if (check_char_bytes<signed char>() != 0) return 2;
+        if (check_char_bytes<unsigned char>() != 0) return 3;
+        return 0;
+    }
+    char mode; _Unsafe mode = argv[1][0];
+    Vec<unsigned char> values = Vec<unsigned char>::new(); values.push(1); values.push(2);
+    FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(values);
+    unsigned char bytes[3] = {0};
+    if (mode == 'r') {
+        _Unsafe c2tc_slice_read_container<unsigned char>(&_Const array, 0, SliceMut<unsigned char>::new(&_Mut bytes[0], 3), nullptr);
+    } else if (mode == 'w') {
+        _Unsafe c2tc_slice_write_container<unsigned char>(&_Mut array, 1, Slice<unsigned char>::new(&_Const bytes[0], 2), nullptr);
+    } else if (mode == 'o') {
+        _Unsafe c2tc_slice_read_container<unsigned char>(&_Const array, SIZE_MAX, SliceMut<unsigned char>::new(&_Mut bytes[0], 0), nullptr);
+    } else {
+        Value<FixedArray<unsigned char>> owner = Value<FixedArray<unsigned char>>::new(RefCell<FixedArray<unsigned char>>::new(array));
+        Ptr<unsigned char> base = Ptr<unsigned char>::from_stack_array(&_Const owner);
+        Ptr<unsigned char> pointer = base.offset_by(mode == 'p' ? -1 : 0);
+        StrongPtr<unsigned char> root = pointer.upgrade();
+        size_t length = mode == 'p' ? 0 : SIZE_MAX;
+        ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, length, 0, 0);
+        size_t size = guard.length();
+        return (int)size;
+    }
+    return 99;
+}

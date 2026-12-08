@@ -1,0 +1,15 @@
+#ifndef C2TC_COMPAT_H
+#define C2TC_COMPAT_H
+
+#include "static_storage.th"
+
+// 独立的 Value<i32> 初始为零，仅返回其弱 Ptr。
+_Safe Ptr<int> cpp2rust_errno(void);
+
+// 复用 rules_trustc/common/native.th 的原错误码提交；分配和库边界共用同一槽。
+_Safe static void c2tc_rule_set_errno(int error) {
+    Ptr<int> slot = cpp2rust_errno();
+    slot.write(error);
+}
+
+#endif

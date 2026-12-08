@@ -1,0 +1,35 @@
+#include "socket/socket.th"
+#include "compat.th"
+#include <errno.h>
+
+_Safe int main(int argc, char **argv) {
+    Vec<int> entries = Vec<int>::new(); entries.push(-2);
+    if (argc != 3) entries.push(-3);
+    FixedArray<int> array = FixedArray<int>::from_vec(entries);
+    Ptr<int> values = Ptr<int>::alloc_array(array);
+    if (argc == 2) values.delete();
+    if (argc == 4 || argc == 5) {
+        StrongPtr<int> root = values.upgrade();
+        if (argc == 4) {
+            BorrowRef<int> held = root.borrow();
+            int result = refcount_socketpair(AF_UNIX, SOCK_DGRAM, 0, values.clone());
+            int previous = *held.deref();
+            return result + previous;
+        }
+        BorrowMut<int> held = root.borrow_mut();
+        int result = refcount_socketpair(AF_UNIX, SOCK_DGRAM, 0, values.clone());
+        int previous = *held.deref();
+        return result + previous;
+    }
+    if (argc > 1) {
+        int result = refcount_socketpair(AF_UNIX, SOCK_DGRAM, 0, values.clone());
+        return result;
+    }
+    int original[2] = {-2, -3}, expected, native_error;
+    _Unsafe { errno = 73; expected = socketpair(-99, SOCK_STREAM, 0, original); native_error = errno; }
+    Ptr<int> error = cpp2rust_errno(); error.write(73);
+    int actual = refcount_socketpair(-99, SOCK_STREAM, 0, values.clone());
+    int saved = error.read(), first = values.read_at(0), second = values.read_at(1);
+    values.delete();
+    return actual == expected && saved == native_error && first == original[0] && second == original[1] ? 0 : 2;
+}

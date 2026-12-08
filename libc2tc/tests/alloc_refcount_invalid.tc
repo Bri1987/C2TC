@@ -1,0 +1,9 @@
+#include "libc2tc.th"
+
+_Safe int main(void) {
+    AnyPtr memory = refcount_malloc(1);
+    Ptr<unsigned char> alias = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+    refcount_free(memory);
+    int value = alias.read();
+    return value;
+}

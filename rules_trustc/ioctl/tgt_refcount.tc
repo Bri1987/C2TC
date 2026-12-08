@@ -1,0 +1,12 @@
+#include "ioctl.th"
+#include <stdio.h>
+
+// refcount 模型对 ioctl 调用统一报错。
+_Safe int refcount_ioctl(int a0, uint64_t a1, Slice<VaArg> va) {
+    _Unsafe {
+        char message[192];
+        snprintf(message, sizeof(message), "ioctl is not supported in the refcount model (fd=%d, request=%llu, varargs=%zu)",
+                 a0, (unsigned long long)a1, va.length());
+        c2tc_ptr_fail(message);
+    }
+}

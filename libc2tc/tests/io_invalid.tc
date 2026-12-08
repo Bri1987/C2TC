@@ -1,0 +1,68 @@
+#include "stdio/stdio.th"
+#include <errno.h>
+#include <stdio.h>
+
+_Unsafe int c2tc_io_test_open(void);
+typedef _Unsafe void (*C2TCIOTestHook)(void *, int);
+_Unsafe void c2tc_io_test_set_hook(void *context, C2TCIOTestHook hook, int reopen);
+
+_Unsafe static void c2tc_io_test_change_stream(void *context, int reopen) {
+    Ptr<CFile> *_Borrow stream = (Ptr<CFile> *_Borrow)context;
+    if (!reopen) {
+        refcount_fclose(stream->clone());
+        return;
+    }
+    const unsigned char path_data[] = "/dev/null";
+    const unsigned char mode_data[] = "r";
+    Ptr<char> path = Ptr<char>::alloc_c_str(Slice<unsigned char>::new(&_Const path_data[0], sizeof(path_data) - 1));
+    Ptr<char> mode = Ptr<char>::alloc_c_str(Slice<unsigned char>::new(&_Const mode_data[0], sizeof(mode_data) - 1));
+    Ptr<CFile> result = refcount_freopen(path.clone(), mode.clone(), stream->clone());
+    path.delete(); mode.delete();
+}
+
+// 目录流句柄随局部拥有者析构后仍保留弱 Ptr，读取时应拒绝。
+_Safe Ptr<CFile> dangling_stream(void) {
+    _Unsafe {
+        FILE *raw = fdopen(c2tc_io_test_open(), "r+");
+        CFile file = { .raw = raw };
+        Value<CFile> owner = Value<CFile>::new(RefCell<CFile>::new(file));
+        Ptr<CFile> result = Ptr<CFile>::from_stack_single(&_Const owner); return result;
+    }
+}
+_Safe int main(int argc, char **argv) {
+    Vec<unsigned char> values = Vec<unsigned char>::new(); values.push(1); values.push(2);
+    Ptr<unsigned char> buffer = Ptr<unsigned char>::alloc_array(FixedArray<unsigned char>::from_vec(values));
+    _Unsafe FILE *raw = fdopen(c2tc_io_test_open(), "r+");
+    CFile file = { .raw = raw };
+    Value<CFile> owner = Value<CFile>::new(RefCell<CFile>::new(file));
+    Ptr<CFile> stream = Ptr<CFile>::from_stack_single(&_Const owner);
+    if (argc == 2) { int result = (int)refcount_fread(AnyPtr::default_ptr(), 1, 1, Ptr<CFile>::null()); return result; }
+    if (argc == 3) { int result = (int)refcount_fwrite(buffer.to_any(), 1, 1, Ptr<CFile>::null()); return result; }
+    if (argc == 4) { int result = (int)refcount_fread(buffer.to_any(), 1, 1, dangling_stream()); return result; }
+    if (argc == 5) { StrongPtr<CFile> held_root = stream.upgrade(); BorrowRef<CFile> held = held_root.borrow(); int result = (int)refcount_fwrite(buffer.to_any(), 1, 1, stream.clone()); return result == 1 ? 0 : 1; }
+    if (argc == 6) { StrongPtr<unsigned char> held_root = buffer.upgrade(); BorrowMut<unsigned char> held = held_root.borrow_mut(); int result = (int)refcount_fwrite(buffer.to_any(), 1, 1, stream.clone()); return result; }
+    if (argc == 7) { StrongPtr<unsigned char> held_root = buffer.upgrade(); BorrowRef<unsigned char> held = held_root.borrow(); int result = (int)refcount_fread(buffer.to_any(), 1, 1, stream.clone()); return result; }
+    if (argc == 8) { int result = (int)refcount_fwrite(buffer.to_any(), 1, 3, stream.clone()); return result; }
+    if (argc == 9) { int result = (int)refcount_fread(buffer.to_any(), SIZE_MAX, 2, stream.clone()); return result; }
+    if (argc == 10) { int result = (int)refcount_fwrite(buffer.to_any(), 1, 3, Ptr<CFile>::null()); return result; }
+    if (argc == 11) {
+        int result = refcount_fseek(stream.clone(), 0, 99);
+        Ptr<int> error = cpp2rust_errno(); int saved_error = error.read();
+        return result == -1 && saved_error == EINVAL ? 0 : 1;
+    }
+    if (argc == 12) {
+        unsigned char ch = 'q'; _Unsafe Slice<unsigned char> bytes = Slice<unsigned char>::new(&_Const ch, 1);
+        Ptr<char> text = Ptr<char>::alloc_c_str(bytes);
+        Ptr<CFile> result = refcount_fopen(text.clone(), text.clone()); _Bool missing = result.is_null(); text.delete(); return missing ? 0 : 1;
+    }
+    if (argc >= 13 && argc <= 16) {
+        _Unsafe c2tc_io_test_set_hook((void *)&stream, c2tc_io_test_change_stream, argc % 2 == 0);
+        if (argc <= 14) {
+            size_t result = refcount_fread(buffer.to_any(), 1, 1, stream.clone());
+            return (int)result;
+        }
+        size_t result = refcount_fwrite(buffer.to_any(), 1, 1, stream.clone());
+        return (int)result;
+    }
+    return 2;
+}

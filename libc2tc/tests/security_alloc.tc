@@ -1,0 +1,147 @@
+#include "libc2tc.th"
+
+// 手写运行库用法，复验 trustc-security-cases 的原业务流程；未调用 converter。
+// 源布局仍由 Record 元数据描述，目标 Ptr 含包装，不能用源偏移加到目标裸地址。
+_Owned struct AuditTicket {
+_Public:
+    Ptr<int> journal_payload;
+    Ptr<int> completion_snapshot;
+    unsigned generation;
+    int committed;
+    ~AuditTicket(AuditTicket this) {}
+};
+_Owned struct PayloadRecord {
+_Public:
+    Ptr<signed char> payload;
+    ~PayloadRecord(PayloadRecord this) {}
+};
+
+_Unsafe const void *AuditTicket::locate(const This *this, size_t offset, C2TCFieldType type) {
+    const AuditTicket *p = (const AuditTicket *)this;
+    if (offset == 0 && type == c2tc_field_type_token<AuditTicket>) return (const void *)p;
+    if (offset == 0) return c2tc_locate_leaf<Ptr<int>>(&p->journal_payload, 0, type);
+    if (offset == sizeof(void *)) return c2tc_locate_leaf<Ptr<int>>(&p->completion_snapshot, 0, type);
+    if (offset == 2 * sizeof(void *)) return c2tc_locate_leaf<unsigned>(&p->generation, 0, type);
+    if (offset == 2 * sizeof(void *) + sizeof(unsigned)) return c2tc_locate_leaf<int>(&p->committed, 0, type);
+    return NULL;
+}
+
+_Unsafe void *AuditTicket::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    AuditTicket *p = (AuditTicket *)this;
+    if (offset == 0 && type == c2tc_field_type_token<AuditTicket>) return (void *)p;
+    if (offset == 0) return c2tc_locate_leaf_mut<Ptr<int>>(&p->journal_payload, 0, type);
+    if (offset == sizeof(void *)) return c2tc_locate_leaf_mut<Ptr<int>>(&p->completion_snapshot, 0, type);
+    if (offset == 2 * sizeof(void *)) return c2tc_locate_leaf_mut<unsigned>(&p->generation, 0, type);
+    if (offset == 2 * sizeof(void *) + sizeof(unsigned)) return c2tc_locate_leaf_mut<int>(&p->committed, 0, type);
+    return NULL;
+}
+_Unsafe size_t AuditTicket::len_at(const This *this, size_t offset) { return SIZE_MAX; }
+_Safe struct C2TCRecordLayout AuditTicket_record(void) { _Unsafe return c2tc_record<AuditTicket>(2 * sizeof(void *) + sizeof(unsigned) + sizeof(int)); }
+
+_Unsafe const void *PayloadRecord::locate(const This *this, size_t offset, C2TCFieldType type) {
+    const PayloadRecord *p = (const PayloadRecord *)this;
+    if (offset == 0 && type == c2tc_field_type_token<PayloadRecord>) return (const void *)p;
+    if (offset == 0) return c2tc_locate_leaf<Ptr<signed char>>(&p->payload, 0, type);
+    return NULL;
+}
+
+_Unsafe void *PayloadRecord::locate_mut(This *this, size_t offset, C2TCFieldType type) {
+    PayloadRecord *p = (PayloadRecord *)this;
+    if (offset == 0 && type == c2tc_field_type_token<PayloadRecord>) return (void *)p;
+    if (offset == 0) return c2tc_locate_leaf_mut<Ptr<signed char>>(&p->payload, 0, type);
+    return NULL;
+}
+_Unsafe size_t PayloadRecord::len_at(const This *this, size_t offset) { return SIZE_MAX; }
+_Safe struct C2TCRecordLayout PayloadRecord_record(void) { _Unsafe return c2tc_record<PayloadRecord>(sizeof(void *)); }
+
+// 对应 L01_error_path_leak/kclab_l01_error.c 的分配、写入、错误返回与正常释放。
+_Safe int kclab_bug_leak_on_error(_Bool fail) {
+    Ptr<signed char> journal = c2tc_ptr_from_any_default_owned<signed char>(refcount_malloc(256));
+    if (journal.is_null()) return -1;
+    journal.memset(0, 256);
+    if (fail) return -2;
+    int result = journal.read();
+    refcount_free(journal.to_any());
+    return result;
+}
+
+// 对应 T01_use_after_free/kclab_t01_uaf.c；通过相同字段接口保留两个弱别名。
+_Safe void kclab_journal_commit_audit_ticket(const Ptr<AuditTicket> *_Borrow ticket) {
+    Ptr<Ptr<int>> journal = c2tc_field_ptr<AuditTicket, Ptr<int>>(ticket, AuditTicket_record(), 0);
+    Ptr<int> retired = journal.read();
+    journal.write(Ptr<int>::null());
+    Ptr<int> committed = c2tc_field_ptr<AuditTicket, int>(ticket, AuditTicket_record(), 2 * sizeof(void *) + sizeof(unsigned));
+    committed.write(1);
+    Ptr<unsigned> generation = c2tc_field_ptr<AuditTicket, unsigned>(ticket, AuditTicket_record(), 2 * sizeof(void *));
+    generation.write(generation.read() + 1u);
+    refcount_free(retired.to_any());
+}
+_Safe int kclab_reclaim_audit_completion(const Ptr<AuditTicket> *_Borrow ticket, _Bool skip_dangling_read) {
+    Ptr<int> committed = c2tc_field_ptr<AuditTicket, int>(ticket, AuditTicket_record(), 2 * sizeof(void *) + sizeof(unsigned));
+    Ptr<unsigned> generation = c2tc_field_ptr<AuditTicket, unsigned>(ticket, AuditTicket_record(), 2 * sizeof(void *));
+    if (committed.read() == 0 || generation.read() == 0) return -1;
+    if (skip_dangling_read) return 0;
+    Ptr<Ptr<int>> snapshot = c2tc_field_ptr<AuditTicket, Ptr<int>>(ticket, AuditTicket_record(), sizeof(void *));
+    Ptr<int> retired = snapshot.read();
+    int result = retired.read();
+    return result;
+}
+_Safe int kclab_bug_temporal_use_after_free(_Bool skip_dangling_read) {
+    Ptr<int> payload = c2tc_ptr_from_any_default_owned<int>(refcount_malloc(sizeof(int)));
+    if (payload.is_null()) return -1;
+    payload.write(7);
+    AuditTicket value = { .journal_payload = payload.clone(), .completion_snapshot = payload.clone(),
+        .generation = 41, .committed = 0 };
+    Value<AuditTicket> owner = Value<AuditTicket>::new(RefCell<AuditTicket>::new(value));
+    Ptr<AuditTicket> ticket = Ptr<AuditTicket>::from_stack_single(&_Const owner);
+    kclab_journal_commit_audit_ticket(&_Const ticket);
+    int result = kclab_reclaim_audit_completion(&_Const ticket, skip_dangling_read);
+    return result;
+}
+
+// 对应 L02 的明确栈记录辅助变体；不把它冒充原版堆记录。
+_Safe int kclab_bug_journal_record_payload_leak_stack(_Bool fail) {
+    PayloadRecord record = { .payload = c2tc_ptr_from_any_default_owned<signed char>(refcount_malloc(32)) };
+    Value<PayloadRecord> owner = Value<PayloadRecord>::new(RefCell<PayloadRecord>::new(record));
+    Ptr<PayloadRecord> base = Ptr<PayloadRecord>::from_stack_single(&_Const owner);
+    Ptr<Ptr<signed char>> field = c2tc_field_ptr<PayloadRecord, Ptr<signed char>>(&_Const base, PayloadRecord_record(), 0);
+    Ptr<signed char> payload = field.read();
+    if (payload.is_null()) return -1;
+    if (fail) return -22;
+    refcount_free(payload.to_any());
+    return 0;
+}
+
+// 原版 L02 堆记录：只提供已知源布局，字段访问仍需 Ptr<i8> 的 ByteRepr。
+// 固定上游 rc.rs:1634 对 Ptr<T> 仍使用默认未实现表示，不能按目标 Ptr 布局 memcpy。
+static const C2TCByteRepr<PayloadRecord> payload_layout = { .byte_size = sizeof(void *),
+     .to_bytes = NULL, .from_bytes = NULL, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
+_Safe int kclab_bug_journal_record_payload_leak(_Bool fail) {
+    AnyPtr memory = refcount_malloc(sizeof(void *));
+    Ptr<PayloadRecord> record = c2tc_ptr_from_any<PayloadRecord>(&_Const memory, &_Const payload_layout);
+    if (record.is_null()) return -1;
+    Ptr<signed char> created = c2tc_ptr_from_any_default_owned<signed char>(refcount_malloc(32));
+    Ptr<Ptr<signed char>> slot = c2tc_field_ptr<PayloadRecord, Ptr<signed char>>(&_Const record, PayloadRecord_record(), 0);
+    slot.write(created);
+    Ptr<signed char> payload = slot.read();
+    if (payload.is_null()) { refcount_free(memory); return -1; }
+    if (fail) { refcount_free(memory); return -22; }
+    refcount_free(payload.to_any());
+    refcount_free(memory);
+    return 0;
+}
+_Safe int main(int argc, char **argv) {
+    if (argc == 1) {
+        if (kclab_bug_leak_on_error(0) != 0) return 1;
+        if (kclab_bug_temporal_use_after_free(1) != 0) return 2;
+        if (kclab_bug_journal_record_payload_leak_stack(0) != 0) return 3;
+        return 0;
+    }
+    char mode; _Unsafe mode = argv[1][0];
+    if (mode == 'l') return kclab_bug_leak_on_error(1) == -2 ? 0 : 1;
+    if (mode == 't') return kclab_bug_temporal_use_after_free(0);
+    if (mode == 's') return kclab_bug_journal_record_payload_leak_stack(1) == -22 ? 0 : 1;
+    if (mode == 'h') return kclab_bug_journal_record_payload_leak(0);
+    if (mode == 'b') return kclab_bug_journal_record_payload_leak(1);
+    return 99;
+}

@@ -1,0 +1,309 @@
+// rc.th 先提供 Vec、Slice 和基本失败接口，本模块不依赖 Ptr。
+#ifndef C2TC_RC_H
+#include "rc.th"
+#endif
+#ifndef C2TC_OBJECT_BYTES_H
+#define C2TC_OBJECT_BYTES_H
+
+// AnyPtr owns shared view metadata and holds its allocation source weakly.
+_Owned struct AnyPtrState;
+_Owned struct AnyPtr {
+_Private:
+    void *control;
+    _Safe void drop_control(AnyPtr this);
+_Public:
+    ~AnyPtr(AnyPtr this) { this.drop_control(); }
+    _Safe AnyPtr default_ptr(void) {
+        AnyPtr result = { .control = nullptr }; return result;
+    }
+    _Safe AnyPtr clone(const This *_Borrow this);
+    _Safe AnyPtr from_state(AnyPtrState state);
+    _Safe const AnyPtrState *_Borrow _Nullable borrow_state(const This *_Borrow this);
+}
+_NOT_SEND _NOT_SYNC;
+_Safe _Bool AnyPtr::is_null(const This *_Borrow this);
+_Safe _Bool AnyPtr::eq(const This *_Borrow this, const AnyPtr *_Borrow other);
+_Safe size_t c2tc_pointer_bits(const AnyPtr *_Borrow pointer);
+_Safe AnyPtr c2tc_any_null(void);
+_Safe Vec<unsigned char> c2tc_zeroed_bytes(size_t length);
+
+// 来源值只能由有效 Ptr 或库内类型化函数值构造，字节内容本身不是调用权限。
+typedef _Safe void (*C2TCTypeToken)(void);
+_Owned struct C2TCByteValue {
+_Private:
+    AnyPtr data;
+    size_t function_bits;
+    C2TCTypeToken function_type;
+_Public:
+    ~C2TCByteValue(C2TCByteValue this) {}
+    _Safe C2TCByteValue object(AnyPtr value) {
+        C2TCByteValue result = { .data = value, .function_bits = 0,
+            .function_type = nullptr }; return result;
+    }
+    // source 必须指向 type 标识的真实函数指针对象，不能接收用户字节缓冲。
+    _Unsafe C2TCByteValue function(const void *source, size_t width, C2TCTypeToken type) {
+        if (width != sizeof(size_t) || type == nullptr) c2tc_fail("function pointer byte layout mismatch");
+        size_t bits = 0;
+        __builtin_memcpy(&bits, source, width);
+        C2TCByteValue result = { .data = c2tc_any_null(), .function_bits = bits,
+            .function_type = type }; return result;
+    }
+    _Safe C2TCByteValue clone(const This *_Borrow this) {
+        C2TCByteValue result = { .data = this->data.clone(),
+            .function_bits = this->function_bits, .function_type = this->function_type }; return result;
+    }
+    _Safe size_t bits(const This *_Borrow this) {
+        return this->function_type != nullptr ? this->function_bits :
+            c2tc_pointer_bits(&_Const this->data);
+    }
+    _Safe _Bool eq(const This *_Borrow this, const This *_Borrow other) {
+        if (this->function_type != other->function_type) return false;
+        return this->function_type != nullptr ? this->function_bits == other->function_bits :
+            this->data.eq(&_Const other->data);
+    }
+    _Safe AnyPtr pointer(const This *_Borrow this) {
+        if (this->function_type != nullptr) c2tc_fail("ub: pointer byte kind mismatch");
+        AnyPtr result = this->data.clone(); return result;
+    }
+    // 只把受保护的原值复制回精确类型；零字节保持调用者构造的 nullptr。
+    _Unsafe void restore_function(const This *_Borrow this, void *target, size_t width,
+        C2TCTypeToken type) {
+        if (this->function_type == nullptr) {
+            if (!this->data.is_null()) c2tc_fail("ub: pointer byte kind mismatch");
+            return;
+        }
+        if (this->function_type != type || width != sizeof(size_t))
+            c2tc_fail("ub: function pointer byte type mismatch");
+        __builtin_memcpy(target, &this->function_bits, width);
+    }
+};
+
+// 字节来自哪个指针值，以及它原来位于指针表示的哪一段。
+// value 只保留原弱句柄，复制字节不会延长被指对象的寿命。
+_Owned struct C2TCByteFragment {
+_Public:
+    size_t start, length, value_offset, bits;
+    C2TCByteValue value;
+    ~C2TCByteFragment(C2TCByteFragment this) {}
+    _Safe C2TCByteFragment part(const This *_Borrow this, size_t start, size_t length, size_t target) {
+        C2TCByteFragment result = { .start = target, .length = length,
+            .value_offset = this->value_offset + start - this->start,
+            .bits = this->bits, .value = this->value.clone() }; return result;
+    }
+};
+
+// 列表属于实际字节存储，首次保存指针片段时才分配；没有全局注册表。
+_Owned struct C2TCByteProvenance {
+_Private:
+    Vec<C2TCByteFragment> *_Owned _Nullable items;
+_Public:
+    ~C2TCByteProvenance(C2TCByteProvenance this) {
+        Vec<C2TCByteFragment> *_Owned _Nullable items = this.items;
+        if (items != nullptr) {
+            Vec<C2TCByteFragment> values = *items;
+            safe_free((void *_Owned)items);
+        }
+    }
+    _Safe C2TCByteProvenance empty(void) {
+        C2TCByteProvenance result = { .items = nullptr }; return result;
+    }
+    _Safe size_t length(const This *_Borrow this) {
+        return this->items == nullptr ? 0 : this->items->length();
+    }
+    _Safe const C2TCByteFragment *_Borrow get(const This *_Borrow this, size_t index) {
+        if (this->items == nullptr) c2tc_fail("ub: missing pointer byte fragment");
+        return this->items->get(index);
+    }
+    _Safe void push(This *_Borrow this, C2TCByteFragment value) {
+        if (this->items == nullptr) {
+            Vec<C2TCByteFragment> elements = Vec<C2TCByteFragment>::new();
+            this->items = safe_malloc(elements);
+        }
+        this->items->push(value);
+    }
+    _Safe C2TCByteProvenance clone(const This *_Borrow this) {
+        C2TCByteProvenance result = C2TCByteProvenance::empty();
+        for (size_t i = 0; i < this->length(); ++i) {
+            const C2TCByteFragment *_Borrow item = this->get(i);
+            result.push(item->part(item->start, item->length, item->start));
+        }
+        return result;
+    }
+};
+
+// 覆盖范围只移除相交部分，保留两侧尚未写入的来源。
+static inline _Safe void c2tc_clear_byte_fragments(C2TCByteProvenance *_Borrow fragments,
+                                                  size_t start, size_t length) {
+    if (length == 0) return;
+    size_t count = fragments->length();
+    size_t end = start + length;
+    // 没有相交片段时，保留原表及其所有弱引用。
+    size_t first_overlap = 0;
+    for (; first_overlap < count; ++first_overlap) {
+        const C2TCByteFragment *_Borrow item = fragments->get(first_overlap);
+        if (item->start < end && start < item->start + item->length) break;
+    }
+    if (first_overlap == count) return;
+
+    C2TCByteProvenance kept = C2TCByteProvenance::empty();
+    for (size_t i = 0; i < count; ++i) {
+        const C2TCByteFragment *_Borrow item = fragments->get(i);
+        size_t last = item->start + item->length;
+        if (last <= start || item->start >= end) kept.push(item->part(item->start, item->length, item->start));
+        else {
+            if (item->start < start) kept.push(item->part(item->start, start - item->start, item->start));
+            if (last > end) kept.push(item->part(end, last - end, end));
+        }
+    }
+    safe_swap<C2TCByteProvenance>(fragments, &_Mut kept);
+}
+
+// 零长视图仍需非空借用地址；长度检查保证不能访问该占位字节。
+static unsigned char c2tc_empty_object_byte = 0;
+
+static inline _Safe SliceMut<unsigned char>
+c2tc_owned_bytes_view_mut(Vec<unsigned char> *_Borrow data) {
+    size_t length = data->length();
+    unsigned char *_Borrow _Nullable first = length == 0 ? nullptr : data->get_mut(0);
+    _Unsafe return SliceMut<unsigned char>::new(
+        first == nullptr ? (unsigned char *_Borrow)&c2tc_empty_object_byte : first, length);
+}
+
+struct C2TCPointerBits { unsigned char bytes[sizeof(size_t)]; };
+typedef struct C2TCObjectSlice {
+    Slice<unsigned char> data;
+    const C2TCByteProvenance *_Borrow _Nullable fragments;
+    size_t base;
+} C2TCObjectSlice;
+__attribute__((weak)) _Safe size_t C2TCObjectSlice::length(This this) { return this.data.length(); }
+__attribute__((weak)) _Safe _Bool C2TCObjectSlice::is_empty(This this) { return this.data.is_empty(); }
+__attribute__((weak)) _Safe C2TCObjectSlice C2TCObjectSlice::sub(This this, size_t first, size_t last) {
+    return (C2TCObjectSlice){ this.data.sub(first, last), this.fragments, this.base + first };
+}
+__attribute__((weak)) _Safe _Bool C2TCObjectSlice::has_provenance(This this) {
+    if (this.fragments == nullptr) return false;
+    for (size_t i = 0; i < this.fragments->length(); ++i) {
+        const C2TCByteFragment *_Borrow item = this.fragments->get(i);
+        if (item->start < this.base + this.length() && this.base < item->start + item->length) return true;
+    }
+    return false;
+}
+__attribute__((weak)) _Safe C2TCByteValue C2TCObjectSlice::pointer_value(This this) {
+    Slice<unsigned char> bytes = this.data.sub(0, sizeof(size_t));
+    struct C2TCPointerBits raw = {0};
+    for (size_t i = 0; i < sizeof(size_t); ++i) raw.bytes[i] = *bytes.get(i);
+    size_t bits = __builtin_bit_cast(size_t, raw);
+    if (bits == 0) { C2TCByteValue result = C2TCByteValue::object(c2tc_any_null()); return result; }
+    if (this.fragments == nullptr) c2tc_fail("ub: pointer bytes have no provenance");
+    C2TCByteValue result = C2TCByteValue::object(c2tc_any_null());
+    for (size_t i = 0; i < sizeof(size_t); ++i) {
+        _Bool found = false;
+        for (size_t j = 0; j < this.fragments->length(); ++j) {
+            const C2TCByteFragment *_Borrow item = this.fragments->get(j);
+            size_t position = this.base + i;
+            if (position < item->start || position - item->start >= item->length) continue;
+            if (item->value_offset + position - item->start != i || item->bits != bits)
+                c2tc_fail("ub: inconsistent pointer byte provenance");
+            if (i == 0) {
+                C2TCByteValue first = item->value.clone(); safe_swap<C2TCByteValue>(&_Mut result, &_Mut first);
+            } else if (!result.eq(&_Const item->value)) c2tc_fail("ub: mixed pointer byte provenance");
+            found = true; break;
+        }
+        if (!found) c2tc_fail("ub: incomplete pointer byte provenance");
+    }
+    return result;
+}
+__attribute__((weak)) _Safe AnyPtr C2TCObjectSlice::pointer(This this) {
+    C2TCByteValue value = this.pointer_value();
+    AnyPtr result = value.pointer(); return result;
+}
+
+typedef struct C2TCObjectSliceMut {
+    SliceMut<unsigned char> data;
+    C2TCByteProvenance *_Borrow _Nullable fragments;
+    size_t base;
+} C2TCObjectSliceMut;
+__attribute__((weak)) _Safe size_t C2TCObjectSliceMut::length(This this) { return this.data.length(); }
+__attribute__((weak)) _Safe C2TCObjectSlice C2TCObjectSliceMut::sub(This this, size_t first, size_t last) {
+    return (C2TCObjectSlice){ this.data.sub(first, last), this.fragments, this.base + first };
+}
+__attribute__((weak)) _Safe C2TCObjectSliceMut C2TCObjectSliceMut::sub_mut(This this, size_t first, size_t last) {
+    return (C2TCObjectSliceMut){ this.data.sub_mut(first, last), this.fragments, this.base + first };
+}
+__attribute__((weak)) _Safe void C2TCObjectSliceMut::clear(This this) {
+    if (this.fragments != nullptr) c2tc_clear_byte_fragments(this.fragments, this.base, this.data.length());
+}
+__attribute__((weak)) _Safe void C2TCObjectSliceMut::pointer_value(This this, C2TCByteValue value) {
+    C2TCObjectSliceMut slot = this.sub_mut(0, sizeof(size_t));
+    size_t bits = value.bits();
+    slot.clear();
+    struct C2TCPointerBits raw = __builtin_bit_cast(struct C2TCPointerBits, bits);
+    for (size_t i = 0; i < sizeof(size_t); ++i) *slot.data.get_mut(i) = raw.bytes[i];
+    if (bits != 0) {
+        if (slot.fragments == nullptr) return;
+        C2TCByteFragment item = { .start = slot.base, .length = sizeof(size_t),
+            .value_offset = 0, .bits = bits, .value = value };
+        slot.fragments->push(item);
+    }
+}
+__attribute__((weak)) _Safe void C2TCObjectSliceMut::pointer(This this, AnyPtr value) {
+    this.pointer_value(C2TCByteValue::object(value));
+}
+// 重叠复制先由调用者取得独立快照，此处两份借用指向独立的存储。
+__attribute__((weak)) _Safe void C2TCObjectSliceMut::copy_from(This this, C2TCObjectSlice source) {
+    C2TCObjectSliceMut target = this.sub_mut(0, source.length());
+    target.clear();
+    for (size_t i = 0; i < source.length(); ++i) *target.data.get_mut(i) = *source.data.get(i);
+    if (source.fragments == nullptr) return;
+    for (size_t i = 0; i < source.fragments->length(); ++i) {
+        const C2TCByteFragment *_Borrow item = source.fragments->get(i);
+        size_t start = item->start > source.base ? item->start : source.base;
+        size_t end = item->start + item->length;
+        size_t limit = source.base + source.length();
+        if (end > limit) end = limit;
+        if (start >= end) continue;
+        if (target.fragments == nullptr) c2tc_fail("pointer byte copy needs provenance storage");
+        target.fragments->push(item->part(start, end - start, target.base + start - source.base));
+    }
+}
+
+// 仅在持有实际根借用的运行库内部使用，不能作为独立的安全视图保存。
+typedef struct C2TCByteStorage {
+    unsigned char *data;
+    size_t length;
+    C2TCByteProvenance *fragments;
+} C2TCByteStorage;
+__attribute__((weak)) _Unsafe C2TCObjectSlice C2TCByteStorage::view(const This *_Borrow this) {
+    Slice<unsigned char> bytes = Slice<unsigned char>::new((const unsigned char *_Borrow)this->data, this->length);
+    return (C2TCObjectSlice){ bytes, (const C2TCByteProvenance *_Borrow _Nullable)this->fragments, 0 };
+}
+__attribute__((weak)) _Unsafe C2TCObjectSliceMut C2TCByteStorage::view_mut(This *_Borrow this) {
+    SliceMut<unsigned char> bytes = SliceMut<unsigned char>::new((unsigned char *_Borrow)this->data, this->length);
+    return (C2TCObjectSliceMut){ bytes, (C2TCByteProvenance *_Borrow _Nullable)this->fragments, 0 };
+}
+
+_Owned struct C2TCObjectBytes {
+_Private:
+    Vec<unsigned char> data;
+    C2TCByteProvenance fragments;
+_Public:
+    ~C2TCObjectBytes(C2TCObjectBytes this) {}
+    _Safe C2TCObjectBytes zeroed(size_t length) {
+        Vec<unsigned char> data = c2tc_zeroed_bytes(length);
+        C2TCObjectBytes result = { .data = data,
+            .fragments = C2TCByteProvenance::empty() }; return result;
+    }
+    _Safe C2TCObjectSlice view(const This *_Borrow this) {
+        size_t length = this->data.length();
+        const unsigned char *_Borrow _Nullable first = length == 0 ? nullptr : this->data.get(0);
+        _Unsafe Slice<unsigned char> bytes = Slice<unsigned char>::new(
+            first == nullptr ? (const unsigned char *_Borrow)&c2tc_empty_object_byte : first, length);
+        return (C2TCObjectSlice){ bytes, &_Const this->fragments, 0 };
+    }
+    _Safe C2TCObjectSliceMut view_mut(This *_Borrow this) {
+        SliceMut<unsigned char> bytes = c2tc_owned_bytes_view_mut(&_Mut this->data);
+        return (C2TCObjectSliceMut){ bytes, &_Mut this->fragments, 0 };
+    }
+};
+
+#endif

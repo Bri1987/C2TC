@@ -1,0 +1,62 @@
+#ifndef C2TC_RULE_NATIVE_BUFFER_H
+#define C2TC_RULE_NATIVE_BUFFER_H
+
+#include "native.th"
+#include "void.th"
+
+// TrustC 适配：共用 read/write/send/recv 的方向与字节借用；只用于不保留缓冲地址的调用。
+// IN/OUT 描述原生 API 对缓冲的访问；不替代 Ptr 的失效、范围和借用检查。
+#define C2TC_NATIVE_BUFFER_MUT_IN false
+#define C2TC_NATIVE_BUFFER_MUT_OUT true
+#define C2TC_NATIVE_BUFFER_DATA_IN(guard) ((const void *)(guard).read_data())
+#define C2TC_NATIVE_BUFFER_DATA_OUT(guard) ((void *)(guard).write_data())
+
+// 同一清理域负责全部受检分支；先捕获 errno，再由 guard 析构完成快照写回。
+// 零长度不访问缓冲，不要求存在可借用的对象；描述符/flags 仍交原生 API 判断。
+#define C2TC_NATIVE_BUFFER_PREFIX(...) __VA_ARGS__ __VA_OPT__(,)
+#define C2TC_NATIVE_BUFFER_CORE(symbol, leading_args, source, count, direction, previous, result, error, ...) \
+    do { \
+        size_t __c2tc_native_count = (count); \
+        if (__c2tc_native_count == 0) { \
+            _Bool __c2tc_native_null = (source)->is_null(); \
+            unsigned char __c2tc_native_empty = 0; \
+            _Unsafe { \
+                errno = previous; \
+                result = (symbol)(C2TC_NATIVE_BUFFER_PREFIX leading_args __c2tc_native_null ? NULL : &__c2tc_native_empty, 0 __VA_OPT__(,) __VA_ARGS__); \
+                error = errno; \
+            } \
+        } else { \
+            Ptr<unsigned char> __c2tc_native_bytes = c2tc_ptr_from_any_default<unsigned char>(source); \
+            StrongPtr<unsigned char> __c2tc_native_root = __c2tc_native_bytes.upgrade(); \
+            ByteSliceBorrow<unsigned char> __c2tc_native_guard = ByteSliceBorrow<unsigned char>::new( \
+                &_Const __c2tc_native_root, __c2tc_native_count, C2TC_NATIVE_BUFFER_MUT_##direction, 0); \
+            _Unsafe { \
+                errno = previous; \
+                result = (symbol)(C2TC_NATIVE_BUFFER_PREFIX leading_args C2TC_NATIVE_BUFFER_DATA_##direction(__c2tc_native_guard), \
+                    __c2tc_native_count __VA_OPT__(,) __VA_ARGS__); \
+                error = errno; \
+            } \
+        } \
+    } while (0)
+
+// 三参数 fd/buffer/count：fd 保持原生 int，只有缓冲在调用期间借用。
+#define C2TC_NATIVE_BYTES3(name, symbol, direction) \
+    _Safe ssize_t name(int fd, AnyPtr buffer, size_t count) { \
+        Ptr<int> error = cpp2rust_errno(); \
+        int previous = error.read(), failure; ssize_t result; \
+        C2TC_NATIVE_BUFFER_CORE(symbol, (fd), &_Const buffer, count, direction, previous, result, failure); \
+        if (result < 0 || failure != previous) error.write(failure); \
+        return result; \
+    }
+
+// 四参数 fd/buffer/count/flags：fd 和 flags 原值交给 C API。
+#define C2TC_RAW_BYTES4(name, symbol, direction) \
+    _Safe ssize_t name(int fd, AnyPtr buffer, size_t count, int flags) { \
+        Ptr<int> error = cpp2rust_errno(); \
+        int previous = error.read(), failure; ssize_t result; \
+        C2TC_NATIVE_BUFFER_CORE(symbol, (fd), &_Const buffer, count, direction, previous, result, failure, flags); \
+        if (result < 0 || failure != previous) error.write(failure); \
+        return result; \
+    }
+
+#endif

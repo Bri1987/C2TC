@@ -1,0 +1,49 @@
+name: Format Check
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup LLVM
+        uses: ZhongRuoyu/setup-llvm@v0
+        with:
+          llvm-version: 22
+
+      - name: Check changed C++ lines
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ ]]; then
+            BASE=$(git hash-object -w -t tree /dev/null)
+          fi
+          git diff --no-color -U0 "$BASE" HEAD -- 'c2trustc/*.cpp' 'c2trustc/*.h' \
+            'libc2tc-macros/generator/*.cpp' 'libc2tc-macros/generator/*.h' 'tests/*.cpp' |
+            clang-format-diff-22 -p1 -binary clang-format > "$RUNNER_TEMP/format.patch"
+          cat "$RUNNER_TEMP/format.patch"
+          test ! -s "$RUNNER_TEMP/format.patch"
+
+      - name: Check Python scripts
+        run: |
+          pip install ruff==0.15.22
+          git ls-files -z -- '*.py' ':!tests/cjson/upstream/**' | xargs -0 -r ruff check --select E9,F63,F7,F82
+
+      - name: Check project documentation
+        run: git ls-files -z -- '*.md' ':!tests/cjson/upstream/**' | xargs -0 -r npx --yes prettier@3.9.8 --check

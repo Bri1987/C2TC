@@ -1,0 +1,97 @@
+#include "strftime_fixture.th"
+#include "compat.th"
+#include <string.h>
+#include <locale.h>
+
+_Unsafe static Ptr<char> text(const char *raw) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0;; ++i) { bytes.push((char)raw[i]); if (raw[i] == 0) break; }
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Safe static Ptr<char> buffer(size_t count) {
+    Vec<char> bytes = Vec<char>::new(); for (size_t i = 0; i < count; ++i) bytes.push('!');
+    FixedArray<char> array = FixedArray<char>::from_vec(bytes);
+    Ptr<char> result = Ptr<char>::alloc_array(array); return result;
+}
+_Unsafe static struct tm native_date(int year, int month, int day, int hour, int minute, int second) {
+    struct tm result = {.tm_year = year - 1900, .tm_mon = month - 1, .tm_mday = day,
+        .tm_hour = hour, .tm_min = minute, .tm_sec = second};
+    timegm(&result); result.tm_zone = NULL; return result;
+}
+_Unsafe static Ptr<Tm> date_value(int year, int month, int day, int hour, int minute, int second) {
+    struct tm native = native_date(year, month, day, hour, minute, second);
+    Tm value = (Tm){.tm_zone = Ptr<char>::null()}; value.tm_year = native.tm_year; value.tm_mon = native.tm_mon; value.tm_mday = native.tm_mday;
+    value.tm_hour = native.tm_hour; value.tm_min = native.tm_min; value.tm_sec = native.tm_sec;
+    value.tm_wday = native.tm_wday; value.tm_yday = native.tm_yday; value.tm_isdst = native.tm_isdst; value.tm_gmtoff = native.tm_gmtoff;
+    Ptr<Tm> result = Ptr<Tm>::alloc(value); return result;
+}
+_Unsafe _Bool strftime_expect(size_t index, int year, int month, int day, int hour, int minute, int second, const char *pattern) {
+    struct tm native = native_date(year, month, day, hour, minute, second);
+    char expected[8192]; memset(expected, '!', sizeof(expected));
+    size_t length = strftime(expected, sizeof(expected), pattern, &native), capacity = length + 2;
+    Ptr<char> fmt = text(pattern); Ptr<Tm> date = date_value(year, month, day, hour, minute, second);
+    Ptr<char> out = buffer(capacity); size_t count = refcount_strftime(out.clone(), capacity, fmt.clone(), date.clone());
+    _Bool ok = count == length;
+    for (size_t i = 0; i <= length; ++i) if ((unsigned char)out.read_at(i) != (unsigned char)expected[i]) ok = 0;
+    if (out.read_at(length + 1) != '!') ok = 0;
+    if (!ok) fprintf(stderr, "strftime case %zu failed; pattern=%s; count=%zu expected=%zu\n", index, pattern, count, length);
+    out.delete(); fmt.delete(); date.delete(); return ok;
+}
+_Unsafe static int check_contract(void) {
+    Ptr<Tm> good = date_value(2024, 7, 14, 17, 31, 59);
+    Ptr<char> fmt = text("%Y"), out = buffer(8); Ptr<int> error = cpp2rust_errno(); error.write(123);
+    if (refcount_strftime(out.clone(), 4, fmt.clone(), good.clone()) != 0 || out.read_at(0) != '!' || error.read() != 123) return 1;
+    if (refcount_strftime(out.clone(), 5, fmt.clone(), good.clone()) != 4 || out.read_at(4) != 0) return 2;
+    if (refcount_strftime(Ptr<char>::null(), 0, fmt.clone(), good.clone()) != 0) return 4;
+    Ptr<char> empty = text("");
+    if (refcount_strftime(out.clone(), 1, empty.clone(), good.clone()) != 0 || out.read() != 0) return 5;
+    // 重解释目标的临时字节借用在原生调用结束后回写实际缓冲。
+    Ptr<int64_t> word = Ptr<int64_t>::alloc(0); Ptr<char> view = c2tc_reinterpret_cast<int64_t, char>(&_Const word);
+    if (refcount_strftime(view.clone(), 8, fmt.clone(), good.clone()) != 4) return 6;
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int64_t, unsigned char>(&_Const word);
+    if (bytes.read_at(0) != '2' || bytes.read_at(3) != '4' || bytes.read_at(4) != 0) return 7;
+    // 原生格式化使用调用者的星期/年日字段；闰秒和时区不再受 civil 的限制。
+    Ptr<char> fields = text("%w|%j|%S|%z|%Z"), zone = text("TEST"), full = buffer(40);
+    { StrongPtr<Tm> guard_root = good.upgrade(); BorrowMut<Tm> guard = guard_root.borrow_mut();
+      guard.deref()->tm_wday = 1; guard.deref()->tm_yday = 2; guard.deref()->tm_sec = 60;
+      guard.deref()->tm_gmtoff = 19800;
+      Ptr<char> name = zone.clone(); safe_swap<Ptr<char>>(&_Mut guard.deref()->tm_zone, &_Mut name); }
+    struct tm expected_fields = native_date(2024, 7, 14, 17, 31, 59);
+    expected_fields.tm_wday = 1; expected_fields.tm_yday = 2; expected_fields.tm_sec = 60;
+    expected_fields.tm_gmtoff = 19800; expected_fields.tm_zone = "TEST";
+    char wanted[40]; size_t length = strftime(wanted, sizeof(wanted), "%w|%j|%S|%z|%Z", &expected_fields);
+    if (refcount_strftime(full.clone(), 40, fields.clone(), good.clone()) != length) return 8;
+    for (size_t i = 0; i <= length; ++i) if ((unsigned char)full.read_at(i) != (unsigned char)wanted[i]) return 9;
+    // 返回 0 的原生 strftime 也可能写入前缀；逐字节比较完整真实容量。
+    Ptr<char> partial = text("ab%Y");
+    char native_partial[8]; memset(native_partial, '!', sizeof(native_partial));
+    size_t native_count = strftime(native_partial, 5, "ab%Y", &expected_fields);
+    for (size_t i = 0; i < 8; ++i) out.write_at(i, '!');
+    if (refcount_strftime(out.clone(), 5, partial.clone(), good.clone()) != native_count) return 10;
+    for (size_t i = 0; i < 8; ++i) if (out.read_at(i) != native_partial[i]) return 11;
+    for (size_t i = 0; i < 8; ++i) view.write_at(i, '!');
+    if (refcount_strftime(view.clone(), 5, partial.clone(), good.clone()) != native_count) return 12;
+    for (size_t i = 0; i < 8; ++i) if (view.read_at(i) != native_partial[i]) return 13;
+    partial.delete();
+    good.delete(); zone.delete(); fmt.delete(); out.delete(); empty.delete(); word.delete(); fields.delete(); full.delete(); return 0;
+}
+_Safe int main(int argc, char **argv) {
+    _Unsafe {
+        if (argc == 2) { size_t count = refcount_strftime(Ptr<char>::null(), 0, Ptr<char>::null(), Ptr<Tm>::null()); return (int)count; }
+        if (argc == 3) { Ptr<Tm> good = date_value(2024, 7, 14, 0, 0, 0); size_t count = refcount_strftime(Ptr<char>::null(), 0, Ptr<char>::null(), good); return (int)count; }
+        if (argc == 4) { Ptr<Tm> good = date_value(2024, 7, 14, 0, 0, 0); Ptr<char> fmt = text("%Y"); size_t count = refcount_strftime(Ptr<char>::null(), 5, fmt, good); return (int)count; }
+        if (argc == 5) { Ptr<Tm> stale = date_value(2024, 7, 14, 0, 0, 0); stale.delete(); size_t count = refcount_strftime(Ptr<char>::null(), 0, Ptr<char>::null(), stale); return (int)count; }
+        if (argc == 6) { Ptr<Tm> good = date_value(2024, 7, 14, 0, 0, 0); Ptr<char> fmt = text("%Y"), small = buffer(2); size_t count = refcount_strftime(small, 5, fmt, good); return (int)count; }
+        if (argc == 7) { Ptr<Tm> good = date_value(2024, 7, 14, 0, 0, 0); Ptr<char> fmt = text("%Y"), out = buffer(8); StrongPtr<char> held_root = out.upgrade(); BorrowRef<char> held = held_root.borrow(); size_t count = refcount_strftime(out, 8, fmt, good); int byte = *held.deref(); return (int)count + byte; }
+        if (argc == 8) {
+            Ptr<Tm> good = date_value(2024, 7, 14, 0, 0, 0); Ptr<char> zone = text("gone"), fmt = text("%Z");
+            { StrongPtr<Tm> guard_root = good.upgrade(); BorrowMut<Tm> guard = guard_root.borrow_mut(); Ptr<char> name = zone.clone(); safe_swap<Ptr<char>>(&_Mut guard.deref()->tm_zone, &_Mut name); }
+            zone.delete(); return (int)refcount_strftime(buffer(20), 20, fmt, good);
+        }
+        if (argc == 9) { Ptr<Tm> good = date_value(2024, 7, 14, 0, 0, 0); Ptr<char> fmt = text("%Y"); fmt.delete(); return (int)refcount_strftime(buffer(20), 20, fmt, good); }
+        if (argc == 10) { Ptr<Tm> good = date_value(2024, 7, 14, 0, 0, 0); Ptr<char> fmt = text("%Y"), small = buffer(8); return (int)refcount_strftime(small, SIZE_MAX, fmt, good); }
+        setlocale(LC_TIME, "C");
+        int result = strftime_cases(); if (result == 0) result = check_contract(); return result;
+    }
+}
