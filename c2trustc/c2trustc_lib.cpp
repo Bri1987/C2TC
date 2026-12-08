@@ -433,12 +433,16 @@ std::string TranspileSrc(std::string_view cc_code, Model model,
                          const std::string &rules_dir,
                          std::string_view filename,
                          SourceLineFiles *source_lines) {
+  const bool is_header = filename.ends_with(".h");
+  const bool is_c_input = filename.ends_with(".c") || is_header;
   if (model == Model::kUnsafe)
-    return filename.ends_with(".c") ? std::string(cc_code) : std::string();
+    return is_c_input ? std::string(cc_code) : std::string();
 
   auto tool_args = getPlatformClangBeginFlags();
   tool_args.push_back("-fparse-all-comments");
   tool_args.insert(tool_args.end(), cxx_flags.begin(), cxx_flags.end());
+  if (is_header)
+    tool_args.push_back("-xc-header");
   auto end_flags = getPlatformClangEndFlags();
   tool_args.insert(tool_args.end(), end_flags.begin(), end_flags.end());
 
@@ -453,7 +457,7 @@ std::string TranspileSrc(std::string_view cc_code, Model model,
   auto run = [&](FrontendActionFactory &factory, std::string_view source) {
     return clang::tooling::runToolOnCodeWithArgs(
         factory.create(), source, tool_args, input_name,
-        filename.ends_with(".c") ? CLANG_C_COMPILER : CLANG_CXX_COMPILER);
+        is_c_input ? CLANG_C_COMPILER : CLANG_CXX_COMPILER);
   };
   c2::RuleCatalog catalog({}, TargetRulesDirectory(rules_dir));
   std::optional<std::string> normalized;
@@ -502,6 +506,8 @@ std::string TranspileSrc(std::string_view cc_code, Model model,
     if (!run(second, *normalized))
       return {};
   }
+  if (is_header)
+    rs_code.insert(0, "#pragma once\n");
   return rs_code;
 }
 

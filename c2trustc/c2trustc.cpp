@@ -36,9 +36,10 @@ llvm::cl::opt<bool> Verbose("verbose", llvm::cl::desc("Enable verbose logging"),
                             llvm::cl::init(false),
                             llvm::cl::cat(c2trustc_cmdargs));
 
-llvm::cl::opt<std::string> CcFile("file", llvm::cl::desc("Path to the C file"),
-                                  llvm::cl::value_desc("file.c"),
-                                  llvm::cl::cat(c2trustc_cmdargs));
+llvm::cl::opt<std::string>
+    CcFile("file", llvm::cl::desc("Path to a C source or header"),
+           llvm::cl::value_desc("file.c or file.h"),
+           llvm::cl::cat(c2trustc_cmdargs));
 
 llvm::cl::opt<std::string>
     BuildDir("dir",
@@ -57,6 +58,11 @@ llvm::cl::opt<std::string> OutputDir(
 llvm::cl::opt<bool>
     Pretty("pretty", llvm::cl::desc("Format generated TrustC for reading"),
            llvm::cl::init(false), llvm::cl::cat(c2trustc_cmdargs));
+
+llvm::cl::opt<bool>
+    SourceLines("source-lines",
+                llvm::cl::desc("Emit #line directives for checked accesses"),
+                llvm::cl::init(false), llvm::cl::cat(c2trustc_cmdargs));
 
 llvm::cl::opt<std::string>
     Model("model",
@@ -345,7 +351,8 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
-  if (BuildDir.empty() && !CcFile.getValue().ends_with(".c")) {
+  if (BuildDir.empty() && !CcFile.getValue().ends_with(".c") &&
+      !CcFile.getValue().ends_with(".h")) {
     llvm::errs() << "ERROR: [C2TC-UNSUPPORTED] Input must be C source.\n";
     return EXIT_FAILURE;
   }
@@ -402,8 +409,9 @@ int main(int argc, char *argv[]) {
   }
 
   cpp2rust::SourceLineFiles source_lines;
+  auto *locations = SourceLines && !preserve_c ? &source_lines : nullptr;
   if (!OutputDir.empty()) {
-    auto outputs = cpp2rust::TranspileFiles(BuildDir, RulesDir, &source_lines);
+    auto outputs = cpp2rust::TranspileFiles(BuildDir, RulesDir, locations);
     if (!outputs) {
       llvm::errs() << "ERROR: " << llvm::toString(outputs.takeError()) << '\n';
       return EXIT_FAILURE;
@@ -423,7 +431,6 @@ int main(int argc, char *argv[]) {
     return EXIT_SUCCESS;
   }
 
-  auto *locations = preserve_c ? nullptr : &source_lines;
   auto target_code =
       BuildDir.empty()
           ? cpp2rust::TranspileSrc(cc_code, model, cxx_flags, RulesDir, CcFile,

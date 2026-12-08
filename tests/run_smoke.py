@@ -925,13 +925,16 @@ def main():
                           '    return (*left += 1)\n'
                           '           + (*right += 2);\n'
                           '}\n')
+        command = [*converter, '--file', source, '--rules', args.rules]
+        target = out / 'source-lines-default.tc'
+        run([*command, '--o', target], out / 'source-lines-default.log')
+        assert '#line ' not in target.read_text(), target
         for mode in ('raw', 'pretty'):
             target = out / f'source-lines-{mode}.tc'
-            command = [*converter, '--file', source, '--o', target,
-                       '--rules', args.rules]
+            mapped_command = [*command, '--o', target, '--source-lines']
             if mode == 'pretty':
-                command.append('--pretty')
-            run(command, out / f'source-lines-{mode}.log')
+                mapped_command.append('--pretty')
+            run(mapped_command, out / f'source-lines-{mode}.log')
             mapped = [(filename, number) for line, filename, number in locations(target)
                       if 'C2TC_WITH_MUT(' in line]
             assert mapped == [(str(source), 2), (str(source), 3)], (target, mapped)
@@ -945,7 +948,7 @@ def main():
                           '}\n')
         target = out / 'source-lines-slot.tc'
         run([*converter, '--file', source, '--o', target, '--rules', args.rules,
-             '--pretty'], out / 'source-lines-slot.log')
+             '--pretty', '--source-lines'], out / 'source-lines-slot.log')
         text = target.read_text()
         outer = next((filename, number) for line, filename, number in locations(target)
                      if 'C2TC_WITH_VALUE_PTR(' in line)
@@ -973,7 +976,8 @@ def main():
                          arguments=['cc', '-std=gnu11', '-c', str(source)])
                     for source in (first, second)]
         (project / 'compile_commands.json').write_text(json.dumps(commands))
-        command = [*converter, '--dir', project, '--rules', args.rules, '--pretty']
+        command = [*converter, '--dir', project, '--rules', args.rules,
+                   '--pretty', '--source-lines']
         separated = out / 'source-lines-files'
         combined = out / 'source-lines-combined.tc'
         run([*command, '--out-dir', separated], out / 'source-lines-files.log')
@@ -999,14 +1003,14 @@ def main():
                           '}\n')
         target = out / 'source-lines-arguments.tc'
         run([*converter, '--file', source, '--o', target, '--rules', args.rules,
-             '--pretty'], out / 'source-lines-arguments.log')
+             '--pretty', '--source-lines'], out / 'source-lines-arguments.log')
         assert any('(bad).read()' in line and filename == str(target)
                    for line, filename, _ in locations(target)), target
 
         source = SECURITY_SOURCES['t01_uaf'].resolve()
         target = out / 'source-lines-t01.tc'
         run([*converter, '--file', source, '--o', target, '--rules', args.rules,
-             '--pretty'], out / 'source-lines-t01.log')
+             '--pretty', '--source-lines'], out / 'source-lines-t01.log')
         assert any('c2tc_ptr_read_owned<int>(' in line and
                    filename == str(source) and number == 31
                    for line, filename, number in locations(target)), target

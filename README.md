@@ -48,10 +48,9 @@ cmake --build build-trustc --target c2trustc libc2tc
 
 `--file` 可配合 `--cflags=-Iinclude` 等编译参数使用；`--cflags` 可重复传入。`--dir` 从 `compile_commands.json` 读取配置，配合 `--out-dir` 分别生成 `.tc` 和 `.th`，保留相对路径。同一头文件在不同源文件中生成的内容有冲突时会报错。其他选项见 `--help`。
 
-有一个限制是本工具以 C 编译单元（.c）为输入，不单独翻译 .h。头文件的声明会随包含它的 .c 一起进入对应的 .th。  
-这是因为我们生成的是受检运行时代码，需要一个明确的翻译单元和实现边界，只有声明、没有实现的头文件无法构成可运行单元。
+可用 `--file foo.h --o foo.th` 单独转译 C 头文件。头文件按 C 解析，条件编译和包含路径由 `--cflags` 指定。生成的 `.th` 可由 TrustC 源文件包含。
 
-`--file` 和 `--dir` 转译会为能追溯到原始 C 源码的常见指针访问标注行号。用 TrustC clang 加 `-g` 编译后，可以在 GDB 回溯里查看这些位置。
+默认不生成 `#line`。用 `--file` 或 `--dir` 转译时加上 `--source-lines`，可为能追溯到原始 C 源码的受检访问标注行号。用 TrustC clang 加 `-g` 编译后，可以在 GDB 回溯里查看这些位置。
 
 ## 测试
 
@@ -84,7 +83,7 @@ libc2tc: The pointer refers to an object whose lifetime has ended.
 
 当前错误在读取 `completion_snapshot` 时就触发，而不是等到最终的 `*ticket->completion_snapshot`；它仍然正确捕获了这次 use-after-free。
 
-后续可以用 gdb 查看具体报错位置：`gdb -q -ex run -ex bt --args <t01 可执行文件>`（需 `-g` 编译；当前定位到生成的 `.tc`或者源码`.c` 行）。
+用 TrustC clang 加 `-g` 编译后，可运行 `gdb -q -ex run -ex bt --args <t01 可执行文件>` 查看报错位置。转译时加 `--source-lines`，还能显示可追溯的原 C 行号。
 
 ### 2. 为什么 rc.th 看起来比 cpp2rust 的 rc.rs 复杂很多
 
