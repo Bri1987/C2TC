@@ -196,9 +196,11 @@ public:
   bool VisitFunctionDecl(clang::FunctionDecl *decl) {
     auto found = unit_.functions.find(decl->getCanonicalDecl());
     if (found == unit_.functions.end())
-      return Fail(decl->getLocation(), ("function '" + decl->getNameAsString() +
-                                        "' must be defined in this input")
-                                           .c_str());
+      return Fail(
+          decl->getLocation(),
+          ("[C2TC-INTERNAL] Missing analysis for function declaration '" +
+           decl->getNameAsString() + "'.")
+              .c_str());
     if (found->second.native_boundary)
       return Add(Tokens(decl->getSourceRange()), Signature{decl, true}, 0);
     // Analysis validates evaluated calls and function values. Clang also marks

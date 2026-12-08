@@ -409,7 +409,7 @@ def main():
               ('main_args', ['hello', 'world']), ('main_boxed_arg', []),
               ('main_const_args', ['hello']), ('native_float_feature', []),
               ('native_strict_time', []), ('function_prototypes', []),
-              ('variable_arrays', [])] if args.suite == 'entry' else
+              ('variable_arrays', []), ('tag_declarations', [])] if args.suite == 'entry' else
              [('native_builtin_types', []), ('numeric', []), ('expressions', []), ('native_promotions', []), ('native_returns', []), ('native_long_double', []), ('native_float_inc', []), ('native_complex', [])] if args.suite == 'scalar' else
              [('assignments', []), ('local_assignments', []), ('expression_results', []), ('scoped_access', []), ('statement_blocks', []), ('loops', []), ('native_for_init', []), ('function_return_tail', []), ('goto_natural_loop', [])] if args.suite == 'control' else
              [('switches', []), ('switch_loops', []), ('switch_selectors', [])] if args.suite == 'switch' else

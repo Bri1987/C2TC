@@ -103,9 +103,15 @@ bool HasEntryLabel(const clang::Stmt *stmt) {
                   std::ranges::any_of(stmt->children(), HasEntryLabel));
 }
 
+bool IsNonLayoutTagAttribute(const clang::Attr *attr) {
+  return clang::isa<clang::DeprecatedAttr, clang::UnusedAttr,
+                    clang::VisibilityAttr>(attr);
+}
+
 bool SupportedRecordAttributes(const clang::RecordDecl &record) {
   return llvm::all_of(record.attrs(), [](const auto *attr) {
-    return clang::isa<clang::PackedAttr, clang::AlignedAttr>(attr);
+    return IsNonLayoutTagAttribute(attr) ||
+           clang::isa<clang::PackedAttr, clang::AlignedAttr>(attr);
   });
 }
 
@@ -185,10 +191,21 @@ public:
              "[C2TC-UNSUPPORTED] expected an ordinary C prototype");
       else if (HasArgvEntry(*fn) && !SupportedArgvType(*fn->getParamDecl(1)))
         Fail(fn->getLocation(), "expected char ** or const char ** argv");
-      else if (Value(fn->getReturnType(), fn->getLocation(), value))
-        for (auto *param : fn->parameters())
-          if (!Value(param->getType(), param->getLocation(), value))
-            break;
+      else {
+        const bool declaration_only = !fn->getDefinition();
+        const auto check_type = [&](clang::QualType type,
+                                    clang::SourceLocation loc) {
+          const auto *record = type->getAsRecordDecl();
+          // An unimplemented function's declaration can mention an incomplete
+          // record by value. There is no record layout to lower here.
+          return (declaration_only && record && !record->getDefinition()) ||
+                 Value(type, loc, value);
+        };
+        if (check_type(fn->getReturnType(), fn->getLocation()))
+          for (auto *param : fn->parameters())
+            if (!check_type(param->getType(), param->getLocation()))
+              break;
+      }
     } else if (auto *var = clang::dyn_cast<clang::VarDecl>(decl)) {
       if (!SupportedGlobalAttributes(*var))
         Fail(var->getLocation(),
@@ -219,13 +236,16 @@ public:
         Value(type, alias->getLocation(), value);
     } else if (auto *tag = clang::dyn_cast<clang::EnumDecl>(decl)) {
       if (!llvm::all_of(tag->attrs(), [](const auto *attr) {
-            return clang::isa<clang::PackedAttr>(attr);
+            return IsNonLayoutTagAttribute(attr) ||
+                   clang::isa<clang::PackedAttr>(attr);
           }))
-        Fail(tag->getLocation(), "expected an ordinary C enum");
+        Fail(tag->getLocation(),
+             "[C2TC-UNSUPPORTED] enum attributes are not supported");
     } else if (auto *tag = clang::dyn_cast<clang::RecordDecl>(decl)) {
       if ((!tag->isStruct() && !tag->isUnion()) ||
           !SupportedRecordAttributes(*tag))
-        Fail(tag->getLocation(), "expected an ordinary C record");
+        Fail(tag->getLocation(), "[C2TC-UNSUPPORTED] this record kind or "
+                                 "attribute is not supported");
       else if (tag->isCompleteDefinition())
         Value(rules_.context().getCanonicalTagType(tag), tag->getLocation(),
               value);
@@ -299,7 +319,9 @@ private:
     const auto *definition = record.getDefinition();
     if (!definition || (!definition->isStruct() && !definition->isUnion()) ||
         !SupportedRecordAttributes(*definition))
-      return Fail(loc, "expected a complete ordinary C record");
+      return Fail(loc,
+                  "[C2TC-UNSUPPORTED] this use requires a complete C record "
+                  "with supported attributes");
     auto &ctx = rules_.context();
     const auto canonical = ctx.getCanonicalTagType(definition);
     if (auto known = types_.find(canonical); known != types_.end()) {
@@ -404,8 +426,8 @@ private:
       return true;
     }
     if (type->isVariablyModifiedType())
-      return Fail(loc,
-                  "variable-length array type requires an automatic array");
+      return Fail(loc, "[C2TC-UNSUPPORTED] variable-length array type requires "
+                       "an automatic array");
     const auto mapping = type_rule ? type_rule->type_info.type : std::string();
     if (!mapping.empty() && !(type->isVoidPointerType() && mapping == "AnyPtr"))
       return Fail(loc, "[C2TC-UNSUPPORTED] mapped types are not implemented");
@@ -420,7 +442,8 @@ private:
       const auto *prototype = (pointer ? type->getPointeeType() : type)
                                   ->getAs<clang::FunctionProtoType>();
       if (!prototype)
-        return Fail(loc, "expected a function pointer prototype");
+        return Fail(loc,
+                    "[C2TC-UNSUPPORTED] expected a function pointer prototype");
       auto signature_type = [&](clang::QualType item) {
         if (IsVaCursorType(rules_.context(), item))
           return Value(item, loc, value);
@@ -434,8 +457,8 @@ private:
               (tag->getTypedefNameForAnonDecl() &&
                (clang::isa<clang::EnumDecl>(tag) || OwnsField(base)));
           if (tag->getDeclContext()->isFunctionOrMethod() || !has_target_tag)
-            return Fail(loc, ("function pointer requires a named file-scope "
-                              "signature type: " +
+            return Fail(loc, ("[C2TC-UNSUPPORTED] function pointer requires "
+                              "a named file-scope signature type: " +
                               base.getAsString())
                                  .c_str());
         }
@@ -463,7 +486,9 @@ private:
       return Record(type, *record, loc, value);
     } else if (!type->isVoidType() && !type->isEnumeralType() &&
                !NativeArithmetic(type)) {
-      return Fail(loc, "this type is not implemented in local analysis");
+      return Fail(
+          loc,
+          "[C2TC-UNSUPPORTED] this type is not implemented in local analysis");
     }
     types_.try_emplace(type, value);
     return true;
@@ -600,7 +625,8 @@ private:
       return Fail(decl->getLocation(), "[C2TC-UNSUPPORTED] expected ordinary "
                                        "automatic or static object storage");
     if (external && !globals_.contains(decl->getCanonicalDecl()))
-      return Fail(decl->getLocation(), "extern must be defined in this input");
+      return Fail(decl->getLocation(),
+                  "[C2TC-UNSUPPORTED] extern must be defined in this input");
     // A previous file-scope declaration in the combined AST can end up
     // in a different output file from this block-scope extern.
     if (external &&
@@ -1730,7 +1756,9 @@ private:
         !rules_.IsNativePointer(operation->getType()))
       PointerValueConversion(rules_.context().VoidPtrTy, operation->getType());
     if (!IsVaCursorType(rules_.context(), cursor->getType()))
-      return Fail(cursor->getExprLoc(), "expected a va_list cursor");
+      return Fail(cursor->getExprLoc(),
+                  "[C2TC-UNSUPPORTED] va_list operation requires a recognized "
+                  "cursor");
     AccessInfo access{};
     if (!Access(operation, cursor,
                 kind == VaOperationKind::Arg ? AccessKind::ReadWrite
@@ -1832,7 +1860,8 @@ private:
                              ->getPointeeType()
                              ->getAs<clang::FunctionProtoType>();
       if (!type)
-        return Fail(call.getExprLoc(), "expected a function pointer prototype");
+        return Fail(call.getExprLoc(),
+                    "[C2TC-UNSUPPORTED] expected a function pointer prototype");
       if (type->isVariadic())
         fixed = type->getNumParams();
       result_.expressions.function_calls.push_back(
@@ -1866,7 +1895,9 @@ private:
       if (format->managed_cursor &&
           (call.getNumArgs() != cursor + 1 ||
            !IsVaCursorType(rules_.context(), call.getArg(cursor)->getType())))
-        return Fail(call.getExprLoc(), "expected a managed va_list argument");
+        return Fail(call.getExprLoc(),
+                    "[C2TC-INTERNAL] Selected format rule requires a managed "
+                    "va_list argument.");
       result_.expressions.format_calls.push_back({&call, *format, result_used});
       return CallArguments(call);
     }
@@ -1877,7 +1908,11 @@ private:
       if ((fixed && (!callee->isVariadic() || call.getNumArgs() < *fixed)) ||
           (!fixed && !rules_.IsLibcPassthrough(&call) &&
            rule->params.size() != call.getNumArgs()))
-        return Fail(call.getExprLoc(), "call does not match rule arguments");
+        return Fail(call.getExprLoc(),
+                    ("[C2TC-INTERNAL] Translation rule for '" +
+                     callee->getNameAsString() +
+                     "' does not match the call arguments.")
+                        .c_str());
       if (const auto *arrays = boxed_.BorrowedArrays(&call)) {
         if (!Spelled(call.getCallee()))
           return false;
@@ -1930,9 +1965,10 @@ private:
       if (!callee->hasPrototype() &&
           (callee->getNumParams() != 0 || call.getNumArgs() != 0 ||
            !callee->getDefinition()))
-        return Fail(call.getExprLoc(), ("expected a function prototype: " +
-                                        callee->getNameAsString())
-                                           .c_str());
+        return Fail(call.getExprLoc(),
+                    ("[C2TC-UNSUPPORTED] expected a function prototype: " +
+                     callee->getNameAsString())
+                        .c_str());
       const auto &sm = rules_.context().getSourceManager();
       const auto *definition = callee->getDefinition();
       const bool local =
@@ -1943,7 +1979,8 @@ private:
       if (callee->isVariadic()) {
         if (!local)
           return Fail(call.getExprLoc(),
-                      ("external variadic call requires a translation rule: " +
+                      ("[C2TC-UNSUPPORTED] external variadic call requires a "
+                       "translation rule: " +
                        callee->getNameAsString())
                           .c_str());
         fixed = callee->getNumParams();
@@ -2619,7 +2656,7 @@ llvm::Expected<UnitAnalysis> Analysis::AnalyzeUnit(clang::FileID input) const {
       if (!definition ||
           ctx.getSourceManager().getFileID(definition->getLocation()) != input)
         return llvm::createStringError(
-            "%s: global '%s' must be defined in this input",
+            "%s: [C2TC-UNSUPPORTED] global '%s' must be defined in this input",
             var->getLocation().printToString(ctx.getSourceManager()).c_str(),
             var->getNameAsString().c_str());
       unit.globals.try_emplace(var->getCanonicalDecl(),

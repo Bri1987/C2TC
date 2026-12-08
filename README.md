@@ -63,7 +63,9 @@ python3 tests/cjson/run_official.py --build-dir build-trustc
 
 运行库、宏和规则的测试目标分别是 `check-library`、`check-macros` 和 `check-rules`。
 
-当前报错若标[C2TC-UNSUPPORTED]，则说明是工具异常或不支持的 C 语法/库函数，若无标记，则说明是转译后运行时发现了未定义行为。
+`[C2TC-UNSUPPORTED]` 表示遇到了工具暂不支持的语法、类型或库调用。`[C2TC-INTERNAL]` 表示工具内部错误。
+
+转译和构建阶段也会看到 Clang 诊断、命令行错误和环境错误。运行生成程序时，悬垂指针、越界等检查失败会由运行库以 `libc2tc:` 开头报告。
 
 ## 整体说明
 
