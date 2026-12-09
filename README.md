@@ -13,31 +13,47 @@
 
 ## Linux 构建
 
-构建需要 LLVM/Clang 22 开发包、支持 `std::format` 的 C++20 标准库、CMake 3.20+、Ninja 和 GNU Make。生成转译规则和运行测试需要 Python 3.9+。运行库与宏测试还需要 `rg`。
+构建需要上游 TrustC 的 LLVM/Clang 15、C++20 标准库、CMake 3.20+ 和 Ninja。生成规则和运行测试需要 Python 3.8+。运行库、宏和规则的 Makefile 测试需要 GNU Make，运行库与宏测试还需要 `rg`。
 
-编译 `libc2tc` 和转译生成的 TrustC 代码时，使用上游 TrustC 的 `clang` 和 `libtc`。目前使用的trustc工具链依赖于commit  `c0a08cba5368`。[TrustC 源码](https://gitee.com/trustc/llvm-project/tree/c0a08cba536889662ecfa461b0e830b477ff494a)
+以下使用 TrustC 提交 `c0a08cba5368`。同一套工具链用于构建 C2TC、`libc2tc` 和生成的 TrustC 程序。 [TrustC 源码](https://gitee.com/trustc/llvm-project/tree/c0a08cba536889662ecfa461b0e830b477ff494a)
+
+### 已有 TrustC
+
+先将 `TC` 和 `TC_BUILD` 指向 TrustC 的源码目录和构建目录。
 
 ```sh
-LLVM=/usr/lib/llvm-22
 TC="$PWD/../llvm-project"
+TC_BUILD="$TC/build"
+```
 
-# 首次构建 TrustC，已有工具链时跳过
-cmake -S "$TC/llvm" -B "$TC/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DLLVM_ENABLE_PROJECTS=clang -DLLVM_TARGETS_TO_BUILD=X86 -DENABLE_TC=ON -DENABLE_CSTAR=OFF \
-  -DCLANG_BUILD_MEMSAFE=OFF -DCLANG_BUILD_CONCURRENT_RV=OFF
-cmake --build "$TC/build" --target clang clang-resource-headers
+检查 `$TC_BUILD/lib/libclang-cpp.so.15` 是否存在。若缺少这个动态库，在已有的 TrustC 构建目录补建 `clang-cpp` 目标。
 
-# 构建本项目
+```sh
+cmake --build "$TC_BUILD" --target clang-cpp
+```
+
+### 构建 C2TC
+
+```sh
 cmake -S . -B build-trustc -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER="$LLVM/bin/clang" -DCMAKE_CXX_COMPILER="$LLVM/bin/clang++" \
-  -DLLVM_DIR="$LLVM/lib/cmake/llvm" -DClang_DIR="$LLVM/lib/cmake/clang" \
-  -DTRUSTC_CLANG="$TC/build/bin/clang" -DLIBTC="$TC/libtc"
+  -DCMAKE_C_COMPILER="$TC_BUILD/bin/clang" -DCMAKE_CXX_COMPILER="$TC_BUILD/bin/clang++" \
+  -DLLVM_DIR="$TC_BUILD/lib/cmake/llvm" -DClang_DIR="$TC_BUILD/lib/cmake/clang" \
+  -DTRUSTC_CLANG="$TC_BUILD/bin/clang" -DLIBTC="$TC/libtc"
 cmake --build build-trustc --target c2trustc libc2tc
 ```
 
-生成的程序链接本地静态库 `build-trustc/libc2tc/libc2tc.a`。
+生成的程序链接本地静态库 `build-trustc/libc2tc/libc2tc.a`。如需指定 Python 解释器，可传入 `-DPython3_EXECUTABLE=/path/to/python3`。
 
-使用已有工具链时，将 `TRUSTC_CLANG` 和 `LIBTC` 改成实际路径。如需指定 Python 解释器，可传入 `-DPython3_EXECUTABLE=/path/to/python3`。
+### 首次构建 TrustC
+
+如果还没有 TrustC 构建目录，设置上面的 `TC` 和 `TC_BUILD` 后运行以下命令，再构建 C2TC。
+
+```sh
+cmake -S "$TC/llvm" -B "$TC_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DLLVM_ENABLE_PROJECTS=clang -DLLVM_TARGETS_TO_BUILD=X86 -DENABLE_TC=ON -DENABLE_CSTAR=OFF \
+  -DCLANG_BUILD_MEMSAFE=OFF -DCLANG_BUILD_CONCURRENT_RV=OFF
+cmake --build "$TC_BUILD" --target clang clang-cpp clang-resource-headers
+```
 
 ## 转译
 

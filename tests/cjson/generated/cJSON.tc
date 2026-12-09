@@ -161,7 +161,7 @@ _Safe static int cjson_case_insensitive_strcmp(Ptr<unsigned char> string1, Ptr<u
   }
 
   for (; refcount_tolower(((int)((string1).read()))) == refcount_tolower(((int)((string2).read())));
-      (void)(string1).advance(1), (string2).advance(1)) {
+       (void)(string1).advance(1), (string2).advance(1)) {
     if (((int)((string1).read())) == '\0') {
       int __c2tc_return_3 = 0;
       return __c2tc_return_3;
@@ -443,10 +443,10 @@ _Safe static int cjson_parse_number(const Ptr<cJSON> item, const Ptr<cjson_parse
    * of the current locale (for strtod)
    * This also takes care of '\0' not necessarily being available for marking the end of the input */
   for (i = 0;
-      (i < (((unsigned long)64) - 1)) &&
-      (((!((input_buffer).is_null()))) && ((__c2tc_cjson_parse_buffer_offset_read(&_Const((input_buffer))) + i) <
-                                              __c2tc_cjson_parse_buffer_length_read(&_Const((input_buffer)))));
-      i++) {
+       (i < (((unsigned long)64) - 1)) &&
+       (((!((input_buffer).is_null()))) && ((__c2tc_cjson_parse_buffer_offset_read(&_Const((input_buffer))) + i) <
+                                               __c2tc_cjson_parse_buffer_length_read(&_Const((input_buffer)))));
+       i++) {
     switch (((int)(c2tc_ptr_read_at_owned<unsigned char>(
         (c2tc_ptr_offset_by_owned<unsigned char>(__c2tc_cjson_parse_buffer_content_read(&_Const((input_buffer))),
             c2tc_checked_offset<unsigned long, false>(__c2tc_cjson_parse_buffer_offset_read(&_Const((input_buffer)))))),
@@ -484,7 +484,7 @@ _Safe static int cjson_parse_number(const Ptr<cJSON> item, const Ptr<cjson_parse
       goto loop_end;
     }
   }
-loop_end: {
+loop_end : {
   unsigned char __c2tc_rhs = ((unsigned char)('\0'));
   size_t __c2tc_index = (size_t)(i);
   c2tc_value_write_at<unsigned char>(&_Const(number_c_string), __c2tc_index, __c2tc_rhs);
@@ -854,7 +854,8 @@ _Safe static int cjson_print_number(const Ptr<cJSON> item, const Ptr<cjson_print
           Ptr<char> __c2tc_arg_0 = c2tc_reinterpret_cast_owned<unsigned char, char>(
               c2tc_ptr_from_stack_array<unsigned char>(&_Const(number_buffer)));
           Ptr<char> __c2tc_arg_1 = c2tc_from_literal(&_Const "%lg");
-          FixedArray<VaArg> __c2tc_va_pack = C2TC_FIXED_ARRAY_BUILD((VaArg), with_capacity(1),
+          FixedArray<VaArg> __c2tc_va_pack = C2TC_FIXED_ARRAY_BUILD(
+              (VaArg), with_capacity(1),
               C2TC_FIXED_ARRAY_PUSH(VaArg::from_any(
                   c2tc_ptr_to_any_default_owned<Ptr<double>>(Ptr<double>::from_stack_single(&_Const(test))))););
           VaArg __c2tc_empty_va = VaArg::from_int(0);
@@ -1265,9 +1266,7 @@ _Safe static int cjson_parse_string(const Ptr<cJSON> item, const Ptr<cjson_parse
   }
 
   /* zero terminate the output */
-  {
-    C2TC_WRITE_VALUE_PTR((unsigned char), &_Const(output_pointer), ((unsigned char)('\0')));
-  }
+  { C2TC_WRITE_VALUE_PTR((unsigned char), &_Const(output_pointer), ((unsigned char)('\0'))); }
 
   c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 4));
   {
@@ -1398,7 +1397,7 @@ _Safe static int cjson_print_string_ptr(const Ptr<unsigned char> input, const Pt
   output_pointer = (output).offset_by((ptrdiff_t)(1));
   /* copy the string */
   for (input_pointer = (input).clone(); ((int)((input_pointer).read())) != '\0';
-      (void)(input_pointer).advance(1), (output_pointer).advance(1)) {
+       (void)(input_pointer).advance(1), (output_pointer).advance(1)) {
     if ((((int)((input_pointer).read())) > 31) && (((int)((input_pointer).read())) != '\"') &&
         (((int)((input_pointer).read())) != '\\')) {
       /* normal character, copy */
@@ -4458,11 +4457,11 @@ _Safe static void cjson_minify_string(Ptr<Ptr<char>> input, Ptr<Ptr<char>> outpu
            C2TC_WITH_MUT((Ptr<char>), &_Const(input), __c2tc_slot, { (*__c2tc_slot).advance(1); });
          }
        }),
-      ({
-        C2TC_EXPR_SCOPE {
-          C2TC_WITH_MUT((Ptr<char>), &_Const(output), __c2tc_slot, { (*__c2tc_slot).advance(1); });
-        }
-      })) {
+       ({
+         C2TC_EXPR_SCOPE {
+           C2TC_WITH_MUT((Ptr<char>), &_Const(output), __c2tc_slot, { (*__c2tc_slot).advance(1); });
+         }
+       })) {
     {
       char __c2tc_rhs = c2tc_ptr_read_at_owned<char>((input).read(), (ptrdiff_t)(0));
       ptrdiff_t __c2tc_index = (ptrdiff_t)(0);
@@ -4552,9 +4551,7 @@ _Safe void cJSON_Minify(Ptr<char> __c2tc_arg_0) {
   }
 
   /* and null-terminate. */
-  {
-    C2TC_WRITE_VALUE_PTR((char), &_Const(into), ((char)('\0')));
-  }
+  { C2TC_WRITE_VALUE_PTR((char), &_Const(into), ((char)('\0'))); }
 }
 
 _Safe int cJSON_IsInvalid(const Ptr<cJSON> item) {
@@ -4756,12 +4753,12 @@ _Safe int cJSON_Compare(const Ptr<cJSON> a, const Ptr<cJSON> b, const int case_s
     Ptr<cJSON> a_element = Ptr<cJSON>::null();
     Ptr<cJSON> b_element = Ptr<cJSON>::null();
     for (a_element = ((!((a).is_null()))) ? __c2tc_cJSON_child_read(&_Const((a))) : Ptr<cJSON>::null();
-        (!((a_element).is_null())); ({
-          C2TC_EXPR_SCOPE {
-            Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a_element));
-            a_element = __c2tc_rhs;
-          }
-        })) {
+         (!((a_element).is_null())); ({
+           C2TC_EXPR_SCOPE {
+             Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a_element));
+             a_element = __c2tc_rhs;
+           }
+         })) {
       /* TODO This has O(n^2) runtime, which is horrible! */
       b_element = cjson_get_object_item((b).clone(), __c2tc_cJSON_string_read(&_Const(a_element)), case_sensitive);
       if ((b_element).is_null()) {
@@ -4778,12 +4775,12 @@ _Safe int cJSON_Compare(const Ptr<cJSON> a, const Ptr<cJSON> b, const int case_s
     /* doing this twice, once on a and b to prevent true comparison if a subset of b
      * TODO: Do this the proper way, this is just a fix for now */
     for (b_element = ((!((b).is_null()))) ? __c2tc_cJSON_child_read(&_Const((b))) : Ptr<cJSON>::null();
-        (!((b_element).is_null())); ({
-          C2TC_EXPR_SCOPE {
-            Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b_element));
-            b_element = __c2tc_rhs;
-          }
-        })) {
+         (!((b_element).is_null())); ({
+           C2TC_EXPR_SCOPE {
+             Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b_element));
+             b_element = __c2tc_rhs;
+           }
+         })) {
       a_element = cjson_get_object_item((a).clone(), __c2tc_cJSON_string_read(&_Const(b_element)), case_sensitive);
       if ((a_element).is_null()) {
         int __c2tc_return_15 = ((cJSON_bool)0);

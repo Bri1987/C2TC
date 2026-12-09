@@ -1,4 +1,5 @@
-#include <format>
+#include <llvm/Support/FormatVariadic.h>
+
 #include <utility>
 
 #include "converter2/ast_helpers.h"
@@ -61,12 +62,13 @@ std::string SupportCollector::DefineOnce(const std::string &name,
 std::string SupportCollector::RenderPreamble() const {
   std::string output = "#include \"c2tc_runtime.th\"\n";
   for (auto header : headers_)
-    output += std::format("#include \"{}\"\n", header);
+    output += llvm::formatv("#include \"{0}\"\n", header).str();
   for (auto size : byte_sizes_)
     output += DefineOnce(
         "ByteSize_" + std::to_string(size),
-        std::format("C2TC_DEFINE_BYTE_SIZE(__c2tc_ByteSize_{}, {})\n", size,
-                    size));
+        llvm::formatv("C2TC_DEFINE_BYTE_SIZE(__c2tc_ByteSize_{0}, {1})\n", size,
+                      size)
+            .str());
   for (const auto &type : opaque_types_)
     output += DefineOnce("opaque_" + IdentifierStem(type),
                          type + " { unsigned char __c2tc_opaque; };\n");
@@ -123,6 +125,7 @@ Emitter::BoundaryDefinitions(llvm::ArrayRef<BoundaryUse> uses) {
         [this](clang::QualType type) { return GetUnboxedTypeAsString(type); });
     if (!wrapper)
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "[C2TC-UNSUPPORTED] cannot emit boundary contract for %s",
           call.function->getNameAsString().c_str());
     support_.RequireHeader("libc2tc.th");
@@ -175,9 +178,10 @@ Emitter::GetRuleFunctionRefName(const MappedExpression &use) {
           ? *value + ";"
           : result + " __c2tc_result = " + *value + "; return __c2tc_result;";
   support_.AddRuleFunctionWrapper(
-      name,
-      std::format("__attribute__((weak)) _Safe {} {}({}) {{ {} }}\n", result,
-                  name, parameters.empty() ? "void" : parameters, body));
+      name, llvm::formatv("__attribute__((weak)) _Safe {0} {1}({2}) {{ {3} }\n",
+                          result, name,
+                          parameters.empty() ? "void" : parameters, body)
+                .str());
   return name;
 }
 } // namespace cpp2rust::converter2::emit

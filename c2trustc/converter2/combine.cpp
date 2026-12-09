@@ -6,16 +6,17 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Lex/Lexer.h>
 #include <llvm/ADT/DenseSet.h>
+#include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/SaveAndRestore.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <format>
 
 #include "converter2/ast_helpers.h"
 #include "converter2/source.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2 {
 namespace {
@@ -56,7 +57,7 @@ public:
       auto *value = clang::dyn_cast<clang::ValueDecl>(decl);
       if (!value || !value->getIdentifier() || value->isImplicit() ||
           !clang::isa<clang::VarDecl, clang::FunctionDecl>(value) ||
-          value->getFormalLinkage() != clang::Linkage::External ||
+          !value->hasExternalFormalLinkage() ||
           !IsInUnit(ctx_.getSourceManager(), value->getLocation(), input_))
         continue;
       auto source_type = value->getType();
@@ -154,15 +155,17 @@ private:
       if (!definition)
         return {};
       const auto &layout = ctx_.getASTRecordLayout(definition);
-      auto schema = std::format("{} {} {}", tag.getKindName().str(),
-                                layout.getSize().getQuantity(),
-                                layout.getAlignment().getQuantity());
+      auto schema = llvm::formatv("{0} {1} {2}", tag.getKindName().str(),
+                                  layout.getSize().getQuantity(),
+                                  layout.getAlignment().getQuantity())
+                        .str();
       for (auto *field : definition->fields())
-        schema +=
-            std::format(";{}:{}:{}:{}", field->getNameAsString(),
-                        Describe(field->getType()),
-                        layout.getFieldOffset(field->getFieldIndex()),
-                        field->isBitField() ? field->getBitWidthValue() : 0);
+        schema += llvm::formatv(
+                      ";{0}:{1}:{2}:{3}", field->getNameAsString(),
+                      Describe(field->getType()),
+                      layout.getFieldOffset(field->getFieldIndex()),
+                      field->isBitField() ? llvm_compat::BitWidth(*field) : 0)
+                      .str();
       return schema;
     }
     const auto *definition =
@@ -376,8 +379,7 @@ private:
   bool DescribePrototype(const clang::FunctionDecl &fn) {
     if (Header(fn).empty() || declarations_at_.lookup(fn.getBeginLoc()) != 1 ||
         !fn.hasPrototype() || fn.isInlined() ||
-        fn.doesThisDeclarationHaveABody() ||
-        fn.getFormalLinkage() != clang::Linkage::External ||
+        fn.doesThisDeclarationHaveABody() || !fn.hasExternalFormalLinkage() ||
         !llvm::all_of(
             fn.attrs(),
             [](const auto *attribute) {
@@ -450,7 +452,7 @@ private:
       return decl.getDeclContext()->isTranslationUnit()
                  ? composition_.AliasName(name, unit_, header)
                  : "";
-    if (decl.getFormalLinkage() == clang::Linkage::Internal &&
+    if (llvm_compat::HasInternalLinkage(decl) &&
         clang::isa<clang::FunctionDecl, clang::VarDecl>(decl))
       return composition_.LocalName(unit_, name, header);
     return {};
@@ -539,6 +541,7 @@ llvm::Error UnitComposition::Add(unsigned unit,
     auto [it, inserted] = symbols_.try_emplace(name, type);
     if (!inserted && it->second != type)
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "incompatible declarations of '%s' across inputs", name.c_str());
   }
   for (const auto &[name, schema] : interface.tags) {
@@ -555,6 +558,7 @@ llvm::Error UnitComposition::Add(unsigned unit,
       it->second.schema = schema;
     } else if (it->second.schema != schema)
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "incompatible definitions of '%s' across inputs", name.c_str());
   }
   return llvm::Error::success();
@@ -623,8 +627,9 @@ std::string UnitComposition::AliasName(llvm::StringRef name, unsigned unit,
 
 std::string UnitComposition::PredefinedName(llvm::StringRef function,
                                             unsigned kind) const {
-  return names_.Allocate(std::format("predefined:{}:{}", function.str(), kind),
-                         "__c2tc_function_name");
+  return names_.Allocate(
+      llvm::formatv("predefined:{0}:{1}", function.str(), kind).str(),
+      "__c2tc_function_name");
 }
 
 std::string UnitComposition::EnumeratorName(llvm::StringRef key,

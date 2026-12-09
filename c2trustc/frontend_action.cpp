@@ -5,6 +5,7 @@
 
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/PreprocessorOptions.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/Support/MemoryBuffer.h>
 
 namespace cpp2rust {
@@ -54,9 +55,18 @@ public:
   void InclusionDirective(clang::SourceLocation hash, const clang::Token &kind,
                           llvm::StringRef name, bool angled,
                           clang::CharSourceRange filename,
+#if LLVM_VERSION_MAJOR == 15
+                          llvm::Optional<clang::FileEntryRef> file,
+                          llvm::StringRef, llvm::StringRef,
+                          const clang::Module *module,
+#else
                           clang::OptionalFileEntryRef file, llvm::StringRef,
                           llvm::StringRef, const clang::Module *, bool imported,
+#endif
                           clang::SrcMgr::CharacteristicKind type) override {
+#if LLVM_VERSION_MAJOR == 15
+    const bool imported = module != nullptr;
+#endif
     if (!file || imported || type == clang::SrcMgr::C_User ||
         !kind.getIdentifierInfo()->isStr("include"))
       return;

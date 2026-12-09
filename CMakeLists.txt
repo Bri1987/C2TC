@@ -12,9 +12,28 @@ if(MSVC)
 endif()
 add_compile_options(-Wall -Werror)
 
-find_package(LLVM REQUIRED CONFIG)
-find_package(Clang REQUIRED CONFIG)
-find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+foreach(language IN ITEMS C CXX)
+  if(NOT CMAKE_${language}_COMPILER_ID STREQUAL "Clang" OR
+     NOT CMAKE_${language}_COMPILER_VERSION MATCHES "^15([.]|$)")
+    message(FATAL_ERROR "C2TC requires Clang 15 for ${language}. Set CMAKE_${language}_COMPILER to the TrustC Clang 15 compiler.")
+  endif()
+endforeach()
+
+find_package(LLVM 15 REQUIRED CONFIG)
+find_package(Clang REQUIRED CONFIG HINTS "${LLVM_CMAKE_DIR}/../clang")
+# The TrustC 15 build exports ClangConfig.cmake without a version file.
+foreach(clang_include_dir IN LISTS CLANG_INCLUDE_DIRS)
+  set(clang_version_header "${clang_include_dir}/clang/Basic/Version.inc")
+  if(EXISTS "${clang_version_header}")
+    file(STRINGS "${clang_version_header}" clang_version_major
+         REGEX "^#define[ \t]+CLANG_VERSION_MAJOR[ \t]+[0-9]+" LIMIT_COUNT 1)
+    break()
+  endif()
+endforeach()
+if(NOT clang_version_major MATCHES "^#define[ \t]+CLANG_VERSION_MAJOR[ \t]+15$")
+  message(FATAL_ERROR "C2TC requires the Clang 15 development files. Set Clang_DIR to the TrustC Clang 15 CMake package.")
+endif()
+find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 list(APPEND CMAKE_MODULE_PATH "${LLVM_CMAKE_DIR}" "${CLANG_CMAKE_DIR}")
 include(AddLLVM)
 include(AddClang)
@@ -26,7 +45,10 @@ set_target_properties(c2trustc PROPERTIES EXCLUDE_FROM_ALL TRUE)
 set(TRUSTC_CLANG "${PROJECT_SOURCE_DIR}/../llvm-project/build/bin/clang" CACHE FILEPATH "TrustC compiler")
 set(LIBTC "${PROJECT_SOURCE_DIR}/../llvm-project/libtc" CACHE PATH "TrustC standard library")
 set(C2TC_RUNTIME_SRC "${PROJECT_SOURCE_DIR}/libc2tc/src" CACHE PATH "v1 runtime source directory")
-find_program(GNU_MAKE NAMES gmake make REQUIRED)
+find_program(GNU_MAKE NAMES gmake make)
+if(NOT GNU_MAKE)
+  set(GNU_MAKE make)
+endif()
 add_custom_target(check-library
   COMMAND "${GNU_MAKE}" -C "${PROJECT_SOURCE_DIR}/libc2tc" check
           "TRUSTC_CLANG=${TRUSTC_CLANG}" "LIBTC=${LIBTC}" "PYTHON=${Python3_EXECUTABLE}"

@@ -2,7 +2,6 @@
 // Distributed under the MIT license that can be found in the LICENSE file.
 
 #include "converter2/rules/type_matcher.h"
-
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
 #include <llvm/ADT/STLExtras.h>
@@ -12,6 +11,7 @@
 
 #include "converter2/ast_helpers.h"
 #include "converter2/rules/decls.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2::AstMatcher {
 
@@ -35,15 +35,24 @@ completeArgs(clang::Sema &sema, const clang::TypeAliasTemplateDecl *tmpl,
         sema.getTrivialTemplateArgumentLoc(arg, clang::QualType(), loc));
   }
   SemaTrial trial(sema);
-  clang::Sema::CheckTemplateArgumentInfo info;
-  if (sema.CheckTemplateArgumentList(
-          const_cast<clang::TypeAliasTemplateDecl *>(tmpl), loc, explicit_args,
-          /*DefaultArgs=*/{}, /*PartialTemplateArgs=*/false, info) ||
-      trial.failed()) {
+  auto *alias = const_cast<clang::TypeAliasTemplateDecl *>(tmpl);
+#if LLVM_VERSION_MAJOR == 15
+  llvm::SmallVector<clang::TemplateArgument> converted;
+  if (sema.CheckTemplateArgumentList(alias, loc, explicit_args,
+                                     /*PartialTemplateArgs=*/false, converted))
     return std::nullopt;
-  }
-  return std::vector<clang::TemplateArgument>(info.CanonicalConverted.begin(),
-                                              info.CanonicalConverted.end());
+#else
+  clang::Sema::CheckTemplateArgumentInfo info;
+  if (sema.CheckTemplateArgumentList(alias, loc, explicit_args,
+                                     /*DefaultArgs=*/{},
+                                     /*PartialTemplateArgs=*/false, info))
+    return std::nullopt;
+  const auto &converted = info.CanonicalConverted;
+#endif
+  if (trial.failed())
+    return std::nullopt;
+  return std::vector<clang::TemplateArgument>(converted.begin(),
+                                              converted.end());
 }
 
 bool isSameSugar(const clang::Type *a, const clang::Type *b) {
@@ -82,7 +91,7 @@ std::optional<TypeMatch> MatchType(clang::Sema &sema, clang::QualType use,
   }
   auto params = tmpl->getTemplateParameters();
   if (auto member = pattern->getAs<clang::DependentNameType>()) {
-    auto qualifier = member->getQualifier().getAsType();
+    auto qualifier = llvm_compat::QualifierType(member->getQualifier());
     auto typedef_type =
         llvm::dyn_cast<clang::TypedefType>(spelled.getTypePtr());
     if (!qualifier || !typedef_type ||
@@ -96,7 +105,7 @@ std::optional<TypeMatch> MatchType(clang::Sema &sema, clang::QualType use,
     }
     auto args =
         RuleDecls::DeduceFromType(sema, params, clang::QualType(qualifier, 0),
-                                  ctx.getCanonicalTagType(owner));
+                                  llvm_compat::CanonicalTagType(ctx, owner));
     if (args && (args = completeArgs(sema, tmpl, *std::move(args)))) {
       return TypeMatch{*std::move(args)};
     }
@@ -130,7 +139,8 @@ const clang::NamedDecl *MoreSpecializedType(clang::Sema &sema,
     auto ordered = [](const clang::TypeAliasTemplateDecl *alias) {
       auto type = alias->getTemplatedDecl()->getUnderlyingType();
       if (auto member = type->getAs<clang::DependentNameType>()) {
-        return clang::QualType(member->getQualifier().getAsType(), 0);
+        return clang::QualType(
+            llvm_compat::QualifierType(member->getQualifier()), 0);
       }
       return type;
     };

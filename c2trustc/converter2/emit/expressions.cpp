@@ -2,14 +2,14 @@
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecordLayout.h>
 #include <clang/Basic/Builtins.h>
-
-#include <format>
+#include <llvm/Support/FormatVariadic.h>
 
 #include "converter2/ast_helpers.h"
 #include "converter2/emit/emitter.h"
 #include "converter2/rules/registry.h"
 #include "protocols/emit.h"
 #include "rule_call.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2::emit {
 namespace {
@@ -53,14 +53,16 @@ private:
 
 std::string Emitter::ReadValue(const std::string &type,
                                const std::string &value) {
-  return std::format("c2tc_value_read<{}>(&_Const ({}))", type, value);
+  return llvm::formatv("c2tc_value_read<{0}>(&_Const ({1}))", type, value)
+      .str();
 }
 
 std::string Emitter::WriteValue(const std::string &type,
                                 const std::string &target,
                                 const std::string &value) {
-  return std::format("c2tc_value_write<{}>(&_Const ({}), {})", type, target,
-                     value);
+  return llvm::formatv("c2tc_value_write<{0}>(&_Const ({1}), {2})", type,
+                       target, value)
+      .str();
 }
 
 std::string Emitter::BoxValue(clang::QualType source_type,
@@ -68,31 +70,36 @@ std::string Emitter::BoxValue(clang::QualType source_type,
                               const std::string &value) {
   support_.RequireHeader("rc.th");
   if (RequiresBorrowedFunctionCopy(source_type))
-    return std::format(
-        "({{ {0} __c2tc_pointer = {1}; Value<{0}> __c2tc_owner = "
-        "c2tc_value_from_pointer<{0}>(&_Const __c2tc_pointer); __c2tc_owner; "
-        "}})",
-        type, value);
-  return std::format("c2tc_value_new<{}>({})", type, value);
+    return llvm::formatv(
+               "({{ {0} __c2tc_pointer = {1}; Value<{0}> __c2tc_owner = "
+               "c2tc_value_from_pointer<{0}>(&_Const __c2tc_pointer); "
+               "__c2tc_owner; "
+               "})",
+               type, value)
+        .str();
+  return llvm::formatv("c2tc_value_new<{0}>({1})", type, value).str();
 }
 
 std::string Emitter::ConvertScalarCast(std::string value, clang::QualType to,
                                        clang::QualType from) {
   if (from->isRealFloatingType()) {
     if (to->isBooleanType())
-      return std::format("(({}) != 0.0)", value);
+      return llvm::formatv("(({0}) != 0.0)", value).str();
     auto *tag = to->getAs<clang::EnumType>();
     if (to->isIntegerType() || tag) {
       support_.RequireHeader("cast.th");
       auto integer = tag ? tag->getDecl()->getIntegerType() : to;
-      auto cast = std::format("c2tc_float_to_int<{}, {}>({})",
-                              GetUnboxedTypeAsString(integer),
-                              GetUnboxedTypeAsString(from), value);
-      return tag ? std::format("(({})({}))", GetUnboxedTypeAsString(to), cast)
+      auto cast = llvm::formatv("c2tc_float_to_int<{0}, {1}>({2})",
+                                GetUnboxedTypeAsString(integer),
+                                GetUnboxedTypeAsString(from), value)
+                      .str();
+      return tag ? llvm::formatv("(({0})({1}))", GetUnboxedTypeAsString(to),
+                                 cast)
+                       .str()
                  : cast;
     }
   }
-  return std::format("(({})({}))", GetUnboxedTypeAsString(to), value);
+  return llvm::formatv("(({0})({1}))", GetUnboxedTypeAsString(to), value).str();
 }
 
 std::string
@@ -110,9 +117,10 @@ llvm::Expected<std::string> Emitter::Render(DiscardValue discard,
   auto value = Operand(discard.expression, edits);
   if (!value)
     return value.takeError();
-  return std::format("c2tc_discard<{}>({})",
-                     GetUnboxedTypeAsString(discard.expression->getType()),
-                     *value);
+  return llvm::formatv("c2tc_discard<{0}>({1})",
+                       GetUnboxedTypeAsString(discard.expression->getType()),
+                       *value)
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(const AssignmentSequence &sequence,
@@ -151,9 +159,10 @@ llvm::Expected<std::string> Emitter::Render(ByteCopyLoop copy,
                          AccessReceiver::Local);
     return value;
   };
-  return std::format("{{ c2tc_copy_object_bytes_forward({}, {}, {}); }}",
-                     retain_local(copy.target, std::move(*target)),
-                     retain_local(copy.source, std::move(*source)), *length);
+  return llvm::formatv("{{ c2tc_copy_object_bytes_forward({0}, {1}, {2}); }",
+                       retain_local(copy.target, std::move(*target)),
+                       retain_local(copy.source, std::move(*source)), *length)
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(PointerTest test,
@@ -171,10 +180,11 @@ llvm::Expected<std::string> Emitter::Render(PointerTest test,
     comparison = "((" + *left + ") == nullptr)";
   } else if (!test.right) {
     comparison = test.left_receiver == AccessReceiver::Local
-                     ? std::format("({}).is_null()", *left)
-                     : std::format("c2tc_ptr_is_null_owned<{}>({})", type,
-                                   CopyPointer(std::move(*left), source_type,
-                                               test.left_receiver));
+                     ? llvm::formatv("({0}).is_null()", *left).str()
+                     : llvm::formatv("c2tc_ptr_is_null_owned<{0}>({1})", type,
+                                     CopyPointer(std::move(*left), source_type,
+                                                 test.left_receiver))
+                           .str();
   } else {
     auto right = Operand(test.right, edits);
     if (!right)
@@ -182,11 +192,13 @@ llvm::Expected<std::string> Emitter::Render(PointerTest test,
     const bool local = test.left_receiver == AccessReceiver::Local &&
                        test.right_receiver == AccessReceiver::Local;
     if (local) {
-      comparison = std::format("({}).eq(&_Const ({}))", *left, *right);
+      comparison =
+          llvm::formatv("({0}).eq(&_Const ({1}))", *left, *right).str();
     } else {
       auto a = CopyPointer(std::move(*left), source_type, test.left_receiver);
       auto b = CopyPointer(std::move(*right), source_type, test.right_receiver);
-      comparison = std::format("c2tc_ptr_eq_owned<{}>({}, {})", type, a, b);
+      comparison =
+          llvm::formatv("c2tc_ptr_eq_owned<{0}>({1}, {2})", type, a, b).str();
     }
   }
   return test.negate ? "(!(" + comparison + "))" : comparison;
@@ -196,11 +208,12 @@ std::string Emitter::CopyPointer(std::string value, const std::string &type,
                                  AccessReceiver receiver) {
   switch (receiver) {
   case AccessReceiver::Local:
-    return std::format("({}).clone()", value);
+    return llvm::formatv("({0}).clone()", value).str();
   case AccessReceiver::Slot:
-    return std::format("c2tc_value_read<{}>(&_Const ({}))", type, value);
+    return llvm::formatv("c2tc_value_read<{0}>(&_Const ({1}))", type, value)
+        .str();
   case AccessReceiver::StaticSlot:
-    return std::format("c2tc_value_read_owned<{}>({})", type, value);
+    return llvm::formatv("c2tc_value_read_owned<{0}>({1})", type, value).str();
   case AccessReceiver::Temporary:
     return value;
   }
@@ -234,19 +247,23 @@ llvm::Expected<std::string> Emitter::Render(PointerMath math,
     if (math.left == AccessReceiver::Local &&
         math.right == AccessReceiver::Local) {
       if (subtract)
-        return std::format("({}).difference(&_Const ({}))", *left, *right);
-      return std::format("((int)({}).partial_cmp(&_Const ({})) {} 0)", *left,
-                         *right, math.operation->getOpcodeStr().str());
+        return llvm::formatv("({0}).difference(&_Const ({1}))", *left, *right)
+            .str();
+      return llvm::formatv("((int)({0}).partial_cmp(&_Const ({1})) {2} 0)",
+                           *left, *right, math.operation->getOpcodeStr().str())
+          .str();
     }
     auto a = CopyPointer(std::move(*left), lhs->getType(), math.left);
     auto b = CopyPointer(std::move(*right), lhs->getType(), math.right);
     if (subtract) {
       auto element_type = lhs->getType()->getPointeeType();
-      return std::format("c2tc_ptr_difference_owned<{}>({}, {})",
-                         GetUnboxedTypeAsString(element_type), a, b);
+      return llvm::formatv("c2tc_ptr_difference_owned<{0}>({1}, {2})",
+                           GetUnboxedTypeAsString(element_type), a, b)
+          .str();
     }
-    return std::format("(c2tc_ptr_partial_cmp_owned<{}>({}, {}) {} 0)", type, a,
-                       b, math.operation->getOpcodeStr().str());
+    return llvm::formatv("(c2tc_ptr_partial_cmp_owned<{0}>({1}, {2}) {3} 0)",
+                         type, a, b, math.operation->getOpcodeStr().str())
+        .str();
   }
   const bool first = lhs->getType()->isPointerType();
   const auto *base = first ? lhs : rhs;
@@ -257,11 +274,12 @@ llvm::Expected<std::string> Emitter::Render(PointerMath math,
   auto delta =
       PointerOffset(*amount, std::move(step), subtract, math.check_step);
   if (receiver == AccessReceiver::Local)
-    return std::format("({}).offset_by({})", pointer, delta);
+    return llvm::formatv("({0}).offset_by({1})", pointer, delta).str();
   auto value = CopyPointer(std::move(pointer), base->getType(), receiver);
   if (base->getType()->isVoidPointerType()) {
     support_.RequireHeader("void.th");
-    return std::format("c2tc_any_offset_by_owned({}, {})", value, delta);
+    return llvm::formatv("c2tc_any_offset_by_owned({0}, {1})", value, delta)
+        .str();
   }
   return OffsetPointer(
       value, GetUnboxedTypeAsString(base->getType()->getPointeeType()), delta);
@@ -289,10 +307,12 @@ llvm::Expected<std::string> Emitter::Render(ConversionInfo conversion,
     if (!operand)
       return operand.takeError();
     support_.RequireHeader("void.th");
-    return std::format(
-        "{}({}, {})",
-        erase_function ? "C2TC_FUNCTION_TO_ANY" : "C2TC_FUNCTION_FROM_ANY",
-        GetUnboxedTypeAsString(erase_function ? from : to), *operand);
+    return llvm::formatv("{0}({1}, {2})",
+                         erase_function ? "C2TC_FUNCTION_TO_ANY"
+                                        : "C2TC_FUNCTION_FROM_ANY",
+                         GetUnboxedTypeAsString(erase_function ? from : to),
+                         *operand)
+        .str();
   }
   if (cast->getCastKind() == clang::CK_NullToPointer ||
       (cast->getCastKind() == clang::CK_BitCast &&
@@ -313,8 +333,10 @@ llvm::Expected<std::string> Emitter::Render(ConversionInfo conversion,
     if (cast->getCastKind() == clang::CK_PointerToIntegral) {
       if (operand->getType()->isFunctionPointerType())
         return ConvertScalarCast(
-            std::format("c2tc_pointer_to_integer(C2TC_FUNCTION_TO_ANY({}, {}))",
-                        GetUnboxedTypeAsString(operand->getType()), *value),
+            llvm::formatv(
+                "c2tc_pointer_to_integer(C2TC_FUNCTION_TO_ANY({0}, {1}))",
+                GetUnboxedTypeAsString(operand->getType()), *value)
+                .str(),
             cast->getType(), ctx.getSizeType());
       auto source =
           BuildPointerCastCall(operand->getType(), ctx.VoidPtrTy,
@@ -353,10 +375,12 @@ std::string Emitter::PointerValueConversion(clang::QualType from,
     if (!pointer->isFunctionPointerType() && !IsPointerSlotValue(element) &&
         !HasAggregateByteRepr(element)) {
       if (erased_source)
-        return std::format("c2tc_ptr_from_any_default_owned<{}>",
-                           ConvertPointeeType(pointer));
-      return std::format("c2tc_ptr_to_any_default_owned<{}>",
-                         GetUnboxedTypeAsString(pointer));
+        return llvm::formatv("c2tc_ptr_from_any_default_owned<{0}>",
+                             ConvertPointeeType(pointer))
+            .str();
+      return llvm::formatv("c2tc_ptr_to_any_default_owned<{0}>",
+                           GetUnboxedTypeAsString(pointer))
+          .str();
     }
   }
   auto key = std::make_pair(from.getCanonicalType(), to.getCanonicalType());
@@ -370,10 +394,11 @@ std::string Emitter::PointerValueConversion(clang::QualType from,
     auto body = BuildPointerCastCall(from, to, AccessReceiver::Temporary,
                                      "__c2tc_source");
     pending_pointer_casts_ += support_.DefineOnce(
-        name,
-        std::format("static _Safe {} {}({} __c2tc_source) {{ return {}; }}\n",
-                    GetUnboxedTypeAsString(to), name,
-                    GetUnboxedTypeAsString(from), body));
+        name, llvm::formatv(
+                  "static _Safe {0} {1}({2} __c2tc_source) {{ return {3}; }\n",
+                  GetUnboxedTypeAsString(to), name,
+                  GetUnboxedTypeAsString(from), body)
+                  .str());
   }
   return name;
 }
@@ -381,11 +406,13 @@ std::string Emitter::PointerValueConversion(clang::QualType from,
 std::string Emitter::FormatAnyCast(bool erase, std::string_view element,
                                    std::string_view pointer,
                                    std::string_view repr, bool borrowed) {
-  return std::format(
-      "{}<{}>({}, {})",
-      erase ? (borrowed ? "c2tc_ptr_to_any" : "c2tc_ptr_to_any_owned")
-            : (borrowed ? "c2tc_ptr_from_any" : "c2tc_ptr_from_any_owned"),
-      element, pointer, repr.empty() ? "nullptr" : repr);
+  return llvm::formatv(
+             "{0}<{1}>({2}, {3})",
+             erase
+                 ? (borrowed ? "c2tc_ptr_to_any" : "c2tc_ptr_to_any_owned")
+                 : (borrowed ? "c2tc_ptr_from_any" : "c2tc_ptr_from_any_owned"),
+             element, pointer, repr.empty() ? "nullptr" : repr)
+      .str();
 }
 
 // Emit the layout provider in the translation unit that owns the record.
@@ -400,20 +427,22 @@ std::string Emitter::PrivatePointerCast(clang::QualType pointee,
   const auto &input = erase ? typed : std::string("AnyPtr");
   const auto &output = erase ? std::string("AnyPtr") : typed;
   const bool has_repr = HasAggregateByteRepr(pointee);
-  auto setup = has_repr ? std::format("C2TCByteRepr<{}> repr = {}; ", element,
-                                      ByteRepr(pointee))
+  auto setup = has_repr ? llvm::formatv("C2TCByteRepr<{0}> repr = {1}; ",
+                                        element, ByteRepr(pointee))
+                              .str()
                         : std::string();
   auto operation =
       FormatAnyCast(erase, element, "pointer", has_repr ? "&_Const repr" : "");
   const auto signature =
-      std::format("_Safe {} {}({} pointer)", output, name, input);
+      llvm::formatv("_Safe {0} {1}({2} pointer)", output, name, input).str();
   auto declaration = signature + ";\n";
   support_.AddPrivateReprDeclaration(declaration);
   private_reprs_->providers[owner].try_emplace(
       name, PrivatePointerReprs::Provider{
                 std::move(declaration),
-                std::format("{} {{ {}{} result = {}; return result; }}\n",
-                            signature, setup, output, operation)});
+                llvm::formatv("{0} {{ {1}{2} result = {3}; return result; }\n",
+                              signature, setup, output, operation)
+                    .str()});
   return name + '(' + value + ')';
 }
 
@@ -468,17 +497,19 @@ std::string Emitter::BuildPointerCastCall(clang::QualType from,
                         : (local ? "c2tc_ptr_to_any_with_slots"
                                  : "c2tc_ptr_to_any_with_slots_owned");
     auto repr = erased_source ? target_repr : source_repr;
-    return std::format(
-        "{}<{}>({}, {}, {}, {})", function,
-        ConvertPointeeType(erased_source ? to : from),
-        local ? borrowed
-              : CopyPointer(std::move(value), GetUnboxedTypeAsString(from),
-                            receiver),
-        read, write, repr.empty() ? "nullptr" : BorrowByteRepr(repr));
+    return llvm::formatv(
+               "{0}<{1}>({2}, {3}, {4}, {5})", function,
+               ConvertPointeeType(erased_source ? to : from),
+               local ? borrowed
+                     : CopyPointer(std::move(value),
+                                   GetUnboxedTypeAsString(from), receiver),
+               read, write, repr.empty() ? "nullptr" : BorrowByteRepr(repr))
+        .str();
   }
   if (erased_source && receiver == AccessReceiver::Slot && target_repr.empty())
-    return std::format("c2tc_ptr_from_any_slot<{}>({})", ConvertPointeeType(to),
-                       borrowed);
+    return llvm::formatv("c2tc_ptr_from_any_slot<{0}>({1})",
+                         ConvertPointeeType(to), borrowed)
+        .str();
   if (erased_source || erased_target) {
     const auto &repr = erased_target ? source_repr : target_repr;
     return FormatAnyCast(
@@ -493,13 +524,14 @@ std::string Emitter::BuildPointerCastCall(clang::QualType from,
   if (from_type->isPointerType() && to_type->isPointerType()) {
     const auto read = PointerValueConversion(from_type, to_type);
     const auto write = PointerValueConversion(to_type, from_type);
-    return std::format("c2tc_value_view_cast{}<{}, {}>({}, {}, {})",
-                       local ? "" : "_owned", ConvertPointeeType(from), target,
-                       local ? borrowed
-                             : CopyPointer(std::move(value),
-                                           GetUnboxedTypeAsString(from),
-                                           receiver),
-                       read, write);
+    return llvm::formatv(
+               "c2tc_value_view_cast{0}<{1}, {2}>({3}, {4}, {5})",
+               local ? "" : "_owned", ConvertPointeeType(from), target,
+               local ? borrowed
+                     : CopyPointer(std::move(value),
+                                   GetUnboxedTypeAsString(from), receiver),
+               read, write)
+        .str();
   }
   auto suffix = source_repr.empty()
                     ? (target_repr.empty() ? "" : "_with_target")
@@ -507,11 +539,12 @@ std::string Emitter::BuildPointerCastCall(clang::QualType from,
   auto argument = [&](const std::string &repr) {
     return repr.empty() ? "" : ", " + (local ? BorrowByteRepr(repr) : repr);
   };
-  return std::format("c2tc_reinterpret_cast{}{}<{}, {}>({}{}{})", suffix,
-                     local ? "" : "_owned", ConvertPointeeType(from), target,
-                     local ? borrowed
-                           : CopyPointer(std::move(value), from, receiver),
-                     argument(source_repr), argument(target_repr));
+  return llvm::formatv(
+             "c2tc_reinterpret_cast{0}{1}<{2}, {3}>({4}{5}{6})", suffix,
+             local ? "" : "_owned", ConvertPointeeType(from), target,
+             local ? borrowed : CopyPointer(std::move(value), from, receiver),
+             argument(source_repr), argument(target_repr))
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(const BoundaryUse *call,
@@ -524,20 +557,22 @@ std::string Emitter::ConvertVariadicArg(clang::QualType type,
                                         std::string value) {
   auto name = GetUnboxedTypeAsString(type);
   if (type->isFunctionPointerType())
-    return std::format("C2TC_VA_FROM_FUNCTION(({}))", value);
+    return llvm::formatv("C2TC_VA_FROM_FUNCTION(({0}))", value).str();
   if (type->isPointerType() && rules_.IsNativePointer(type))
-    return std::format("c2tc_va_from_raw<{}>({})", name, value);
+    return llvm::formatv("c2tc_va_from_raw<{0}>({1})", name, value).str();
   if (type->isVoidPointerType())
     return "VaArg::from_any(" + value + ")";
   if (type->isPointerType())
-    return std::format("VaArg::from_any({}({}))",
-                       PointerValueConversion(type, names_.context().VoidPtrTy),
-                       value);
+    return llvm::formatv(
+               "VaArg::from_any({0}({1}))",
+               PointerValueConversion(type, names_.context().VoidPtrTy), value)
+        .str();
   if (type->isRecordType())
     return "(" + value + ").to_va_arg()";
-  return std::format("c2tc_va_from_{}<{}>({})",
-                     type->isRealFloatingType() ? "float" : "integer", name,
-                     value);
+  return llvm::formatv("c2tc_va_from_{0}<{1}>({2})",
+                       type->isRealFloatingType() ? "float" : "integer", name,
+                       value)
+      .str();
 }
 
 // Clang's AST already includes the default argument promotions.
@@ -546,14 +581,17 @@ Emitter::EmitVariadicPack(llvm::ArrayRef<const clang::Expr *> args,
                           llvm::ArrayRef<SourceEdit> edits) {
   support_.RequireHeader("va_args.th");
   support_.RequireHeader("libc2tc_macros.th");
-  auto pack = std::format("C2TC_FIXED_ARRAY_BUILD((VaArg), with_capacity({}), ",
-                          args.size());
+  auto pack =
+      llvm::formatv("C2TC_FIXED_ARRAY_BUILD((VaArg), with_capacity({0}), ",
+                    args.size())
+          .str();
   for (auto *arg : args) {
     auto value = Operand(arg, edits);
     if (!value)
       return value.takeError();
-    pack += std::format("C2TC_FIXED_ARRAY_PUSH({}); ",
-                        ConvertVariadicArg(arg->getType(), std::move(*value)));
+    pack += llvm::formatv("C2TC_FIXED_ARRAY_PUSH({0}); ",
+                          ConvertVariadicArg(arg->getType(), std::move(*value)))
+                .str();
   }
   return pack + ')';
 }
@@ -561,10 +599,11 @@ Emitter::EmitVariadicPack(llvm::ArrayRef<const clang::Expr *> args,
 std::string Emitter::BindIndirectCallee(clang::QualType type,
                                         std::string_view value) {
   support_.RequireHeader("rc.th");
-  return std::format("{} __c2tc_callee = {}; "
-                     "if (__c2tc_callee == nullptr) "
-                     "{}(\"Cannot call a null function pointer.\"); ",
-                     GetUnboxedTypeAsString(type), value, "c2tc_fail");
+  return llvm::formatv("{0} __c2tc_callee = {1}; "
+                       "if (__c2tc_callee == nullptr) "
+                       "{2}(\"Cannot call a null function pointer.\"); ",
+                       GetUnboxedTypeAsString(type), value, "c2tc_fail")
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(FunctionCall call,
@@ -603,9 +642,10 @@ llvm::Expected<std::string> Emitter::Render(FunctionCall call,
   // The callee is a native pointer and the arguments move into the call.
   // A named result can leave this expression directly.
   if (call.result_used && !source_type->isVoidType())
-    return std::format(
-        "({{ {}{} __c2tc_call_result = {}; __c2tc_call_result; }})", setup,
-        type, expression);
+    return llvm::formatv(
+               "({{ {0}{1} __c2tc_call_result = {2}; __c2tc_call_result; })",
+               setup, type, expression)
+        .str();
   expression = CaptureResult(source_type, type, false, std::move(expression));
   return "({ " + setup + expression + "; (void)0; })";
 }
@@ -623,21 +663,25 @@ std::string Emitter::ReadVariadicArgument(clang::QualType type,
   else if (type->isVoidPointerType())
     reader = "c2tc_va_get_any";
   else if (type->isPointerType())
-    return std::format("{}(c2tc_va_arg{}<AnyPtr>({}, c2tc_va_get_any))",
-                       PointerValueConversion(names_.context().VoidPtrTy, type),
-                       managed ? "_in_value" : "", cursor);
+    return llvm::formatv(
+               "{0}(c2tc_va_arg{1}<AnyPtr>({2}, c2tc_va_get_any))",
+               PointerValueConversion(names_.context().VoidPtrTy, type),
+               managed ? "_in_value" : "", cursor)
+        .str();
   else if (auto *record = type->getAsRecordDecl())
     reader = LayoutType(*record) + "::get_va_arg";
   else
     reader =
-        std::format("c2tc_va_get_{}<{}>",
-                    type->isRealFloatingType() ? "float" : "integer", name);
+        llvm::formatv("c2tc_va_get_{0}<{1}>",
+                      type->isRealFloatingType() ? "float" : "integer", name)
+            .str();
   const auto function_value = "C2TCByteValue";
   auto read =
-      std::format("c2tc_va_arg{}<{}>({}, {})", managed ? "_in_value" : "",
-                  function ? function_value : name, cursor, reader);
+      llvm::formatv("c2tc_va_arg{0}<{1}>({2}, {3})", managed ? "_in_value" : "",
+                    function ? function_value : name, cursor, reader)
+          .str();
   if (function)
-    return std::format("C2TC_VA_AS_FUNCTION({}, {})", name, read);
+    return llvm::formatv("C2TC_VA_AS_FUNCTION({0}, {1})", name, read).str();
   return read;
 }
 
@@ -783,6 +827,7 @@ llvm::Expected<std::string> Emitter::Render(FormatCall call,
           tail && type->isPointerType() && type->getPointeeType()->isCharType();
       if (tail && type->isPointerType() && !string && !address)
         return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
             "native format argument requires a character or void pointer");
       if (string && !names_.context().hasSameUnqualifiedType(
                         type->getPointeeType(), names_.context().CharTy)) {
@@ -792,19 +837,23 @@ llvm::Expected<std::string> Emitter::Render(FormatCall call,
         type = target;
       }
       if (materialize)
-        setup += std::format("{} {} = {}; ", GetUnboxedTypeAsString(type), name,
-                             value);
+        setup += llvm::formatv("{0} {1} = {2}; ", GetUnboxedTypeAsString(type),
+                               name, value)
+                     .str();
       if (string) {
         // The arguments are already evaluated. A null err format exits without
         // borrowing any of its unused variadic arguments.
         if (i == format_index && call.format.null_format_exits)
-          guards += std::format("if ({}.is_null()) {}({}, nullptr); ", name,
-                                callee, args);
-        guards += std::format(
-            "StrongPtr<char> {0}_root = {0}.upgrade(); "
-            "ByteSliceBorrow<char> {0}_guard = ByteSliceBorrow<char>::new("
-            "&_Const {0}_root, 0, 0, 1); ",
-            name);
+          guards += llvm::formatv("if ({0}.is_null()) {1}({2}, nullptr); ",
+                                  name, callee, args)
+                        .str();
+        guards +=
+            llvm::formatv(
+                "StrongPtr<char> {0}_root = {0}.upgrade(); "
+                "ByteSliceBorrow<char> {0}_guard = ByteSliceBorrow<char>::new("
+                "&_Const {0}_root, 0, 0, 1); ",
+                name)
+                .str();
         value = name + "_guard.read_data()";
       } else if (address) {
         value = "c2tc_any_pointer_value(&_Const " + name + ")";
@@ -859,11 +908,13 @@ llvm::Expected<std::string> Emitter::ConvertIRFragment(
     } else if (auto *placeholder =
                    std::get_if<PlaceholderFragment>(&fragment)) {
       if (placeholder->n >= arguments.size())
-        return llvm::createStringError("rule refers to a missing argument");
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "rule refers to a missing argument");
       const auto &arg = arguments[placeholder->n];
       if (bound && OwnsValue(arg.type)) {
-        text += std::format("c2tc_clone<{}>(&_Const ({}))",
-                            GetUnboxedTypeAsString(arg.type), arg.value);
+        text += llvm::formatv("c2tc_clone<{0}>(&_Const ({1}))",
+                              GetUnboxedTypeAsString(arg.type), arg.value)
+                    .str();
       } else {
         text += arg.value;
       }
@@ -894,12 +945,13 @@ Emitter::RenderArrayBorrow(const MappedExpression &call,
       const auto qualifier =
           borrow.params[i] == TranslationRule::ArrayArgument::Write ? "&_Mut"
                                                                     : "&_Const";
-      text += std::format("{} ({})", qualifier, *value);
+      text += llvm::formatv("{0} ({1})", qualifier, *value).str();
     } else {
       auto name = "__c2tc_arg_" + std::to_string(i);
-      setup += std::format("{} {} = {}; ",
-                           GetUnboxedTypeAsString(args[i]->getType()), name,
-                           std::move(*value));
+      setup += llvm::formatv("{0} {1} = {2}; ",
+                             GetUnboxedTypeAsString(args[i]->getType()), name,
+                             std::move(*value))
+                   .str();
       text += name;
     }
   }
@@ -944,8 +996,9 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
     if (!value)
       return value.takeError();
     auto element = arg->getType()->getPointeeType();
-    return std::format("{}<{}>({})", "c2tc_free_typed",
-                       GetUnboxedTypeAsString(element), std::move(*value));
+    return llvm::formatv("{0}<{1}>({2})", "c2tc_free_typed",
+                         GetUnboxedTypeAsString(element), std::move(*value))
+        .str();
   }
   const bool passthrough = rule.is_extern && rule.body.empty();
   auto type = call->operation->getType();
@@ -954,6 +1007,7 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
                         return OwnsValue(arg->getType());
                       })))
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "[C2TC-UNSUPPORTED] native pointer call requires a boundary contract");
   // A real target call already evaluates its arguments once. Inline rules
   // must evaluate all source arguments even when the body ignores some.
@@ -972,13 +1026,15 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
       auto arg_type = arg->getType();
       if (arg_type->isPointerType() && !arg_type->isFunctionPointerType() &&
           rule.params[i].is_unsafe_pointer)
-        return llvm::createStringError("[C2TC-UNSUPPORTED] native pointer "
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "[C2TC-UNSUPPORTED] native pointer "
                                        "argument requires a boundary contract");
       if (!direct) {
         auto name = "__c2tc_arg_" + std::to_string(i);
         bindings.push_back(
-            {std::format("{} {} = {};", GetUnboxedTypeAsString(arg_type), name,
-                         value),
+            {llvm::formatv("{0} {1} = {2};", GetUnboxedTypeAsString(arg_type),
+                           name, value)
+                 .str(),
              OwnsValue(arg_type) ? name : std::string()});
         value = std::move(name);
       }
@@ -998,7 +1054,7 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
   if (!text)
     return text.takeError();
   if (rule.multi_statement) {
-    if (!llvm::StringRef(*text).trim().ends_with(';'))
+    if (!std::string_view(llvm::StringRef(*text).trim()).ends_with(';'))
       *text += ';';
     *text = "({ " + *text + " })";
   }
@@ -1015,8 +1071,9 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
     }
   }
   if (!call->result_used && OwnsValue(type))
-    *text = std::format("c2tc_discard<{}>({})", GetUnboxedTypeAsString(type),
-                        *text);
+    *text = llvm::formatv("c2tc_discard<{0}>({1})",
+                          GetUnboxedTypeAsString(type), *text)
+                .str();
   return text;
 }
 
@@ -1065,9 +1122,10 @@ llvm::Expected<std::string> Emitter::Render(VariableArraySize size,
     support_.RequireHeader("libc2tc_macros.th");
     length = "C2TC_READ_VALUE_FIELD((" + *place + "), length())";
   }
-  return std::format(
-      "({} * (size_t){})", length,
-      ctx.getTypeSizeInChars(array->getElementType()).getQuantity());
+  return llvm::formatv(
+             "({0} * (size_t){1})", length,
+             ctx.getTypeSizeInChars(array->getElementType()).getQuantity())
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(SourceConstant constant,
@@ -1105,14 +1163,16 @@ llvm::Expected<std::string> Emitter::Render(SourceConstant constant,
   }
   if (!value.isInt())
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "[C2TC-UNSUPPORTED] cannot evaluate source constant at %s",
         expr->getExprLoc()
             .printToString(names_.context().getSourceManager())
             .c_str());
   llvm::SmallString<32> digits;
   value.getInt().toString(digits);
-  return std::format("(({}){})", GetUnboxedTypeAsString(expr->getType()),
-                     digits.str().str());
+  return llvm::formatv("(({0}){1})", GetUnboxedTypeAsString(expr->getType()),
+                       digits.str().str())
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(const clang::InitListExpr *init,
@@ -1142,15 +1202,18 @@ llvm::Expected<std::string> Emitter::Render(const clang::InitListExpr *init,
         HasAggregateByteRepr(type) ? BorrowByteRepr(ByteRepr(type)) : "nullptr";
     auto cleanup =
         OwnsValue(type)
-            ? std::format("c2tc_discard<{}>(__c2tc_member); ", member_type)
+            ? llvm::formatv("c2tc_discard<{0}>(__c2tc_member); ", member_type)
+                  .str()
             : "";
     support_.RequireHeader("reinterpret.th");
-    return std::format(
-        "({{ {} __c2tc_union = {}::default_value(); "
-        "{} __c2tc_member = {}; c2tc_byte_repr_encode<{}>({}, "
-        "&_Const __c2tc_member, __c2tc_union.__bytes.object_bytes_mut()); "
-        "{}__c2tc_union; }})",
-        name, name, member_type, *value, member_type, repr, cleanup);
+    return llvm::formatv(
+               "({{ {0} __c2tc_union = {1}::default_value(); "
+               "{2} __c2tc_member = {3}; c2tc_byte_repr_encode<{4}>({5}, "
+               "&_Const __c2tc_member, "
+               "__c2tc_union.__bytes.object_bytes_mut()); "
+               "{6}__c2tc_union; })",
+               name, name, member_type, *value, member_type, repr, cleanup)
+        .str();
   }
   std::string result = "{";
   for (auto *field : record->getDefinition()->fields()) {
@@ -1161,7 +1224,7 @@ llvm::Expected<std::string> Emitter::Render(const clang::InitListExpr *init,
                                   !OwnedRecord(init->getType()));
     if (!value)
       return value.takeError();
-    result += std::format(" .{} = {},", Name(field), *value);
+    result += llvm::formatv(" .{0} = {1},", Name(field), *value).str();
   }
   return result + " }";
 }
@@ -1189,8 +1252,9 @@ llvm::Expected<std::string> Emitter::Render(NativeIndex index,
     return value.takeError();
   support_.RequireHeader("libc2tc_macros.th");
   support_.RequireHeader("trustc_safety/trustc_safety.th");
-  return std::format("(*C2TC_NATIVE_ARRAY_GET{}({}, {}, (size_t)({})))",
-                     index.write ? "_MUT" : "", *array, index.length, *value);
+  return llvm::formatv("(*C2TC_NATIVE_ARRAY_GET{0}({1}, {2}, (size_t)({3})))",
+                       index.write ? "_MUT" : "", *array, index.length, *value)
+      .str();
 }
 
 llvm::Expected<std::string>
@@ -1206,7 +1270,7 @@ Emitter::CompoundInitialValue(const clang::CompoundLiteralExpr *literal,
   if (list->getNumInits() &&
       !clang::isa<clang::ImplicitValueInitExpr>(list->getInit(0)))
     return Operand(list->getInit(0), edits);
-  return std::format("(({})0)", type);
+  return llvm::formatv("(({0})0)", type).str();
 }
 
 llvm::Expected<std::string>
@@ -1220,9 +1284,10 @@ Emitter::CompoundPointer(const clang::CompoundLiteralExpr *literal,
     static_literal_values_.try_emplace(literal, std::move(*initial));
     support_.RequireHeader("static_storage.th");
     if (decay)
-      return std::format("c2tc_ptr_from_stack_array_owned<{}>({}())",
-                         ArrayElementType(literal->getType()),
-                         GlobalGetter(LiteralName(literal)));
+      return llvm::formatv("c2tc_ptr_from_stack_array_owned<{0}>({1}())",
+                           ArrayElementType(literal->getType()),
+                           GlobalGetter(LiteralName(literal)))
+          .str();
     return StaticAddress(literal->getType(),
                          GlobalGetter(LiteralName(literal)) + "()");
   }
@@ -1230,8 +1295,9 @@ Emitter::CompoundPointer(const clang::CompoundLiteralExpr *literal,
   auto initial = CompoundInitialValue(literal, type, edits);
   if (!initial)
     return initial.takeError();
-  auto pointer = std::format("c2tc_compound_literal<{}>({}, &_Mut {})", type,
-                             *initial, LiteralName(literal));
+  auto pointer = llvm::formatv("c2tc_compound_literal<{0}>({1}, &_Mut {2})",
+                               type, *initial, LiteralName(literal))
+                     .str();
   return decay ? DecayPointer(literal->getType(), pointer) : pointer;
 }
 
@@ -1243,8 +1309,9 @@ std::string Emitter::DecayPointer(clang::QualType type,
   auto provider = HasAggregateByteRepr(element)
                       ? GetByteReprProvider(element)
                       : "C2TCScalarByteRepr<" + name + ">";
-  return std::format("c2tc_array_decay_with_repr<{}, {}>({})", name, provider,
-                     pointer);
+  return llvm::formatv("c2tc_array_decay_with_repr<{0}, {1}>({2})", name,
+                       provider, pointer)
+      .str();
 }
 
 llvm::Expected<std::pair<std::string, std::string>>
@@ -1295,9 +1362,11 @@ llvm::Expected<std::string> Emitter::Render(AccessInfo access,
   // Ptr/FixedArray/owned record 的目标 sizeof 不再是源 C 的指针步长。
   // 所有取址和数组退化统一在此记录，后续克隆、投影和擦除由运行时保留。
   if (OwnsValue(type) && !type->isIncompleteType())
-    return std::format("c2tc_ptr_with_source_size<{}>({}, {})",
-                       GetUnboxedTypeAsString(type), *result,
-                       names_.context().getTypeSizeInChars(type).getQuantity());
+    return llvm::formatv(
+               "c2tc_ptr_with_source_size<{0}>({1}, {2})",
+               GetUnboxedTypeAsString(type), *result,
+               names_.context().getTypeSizeInChars(type).getQuantity())
+        .str();
   return result;
 }
 
@@ -1325,15 +1394,17 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
       access.live_volatile_field ? type.getUnqualifiedType() : type);
   if (access.path == AccessPath::TemporaryObject) {
     support_.RequireHeader("expr.th");
-    place = std::format("c2tc_compound_literal<{}>({}, &_Mut {})",
-                        GetUnboxedTypeAsString(access.record), place,
-                        TemporaryName(access.base));
+    place = llvm::formatv("c2tc_compound_literal<{0}>({1}, &_Mut {2})",
+                          GetUnboxedTypeAsString(access.record), place,
+                          TemporaryName(access.base))
+                .str();
     access.path = AccessPath::CheckedPointer;
     access.receiver = AccessReceiver::Temporary;
   }
   if (access.union_member) {
     auto &ctx = names_.context();
-    auto union_type = ctx.getCanonicalTagType(access.union_member->getParent());
+    auto union_type =
+        llvm_compat::CanonicalTagType(ctx, access.union_member->getParent());
     if (access.path == AccessPath::UnionValue) {
       support_.RequireHeader("reinterpret.th");
       auto name = GetUnboxedTypeAsString(union_type);
@@ -1342,17 +1413,19 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
       if (type->isFunctionPointerType())
         return PointerCopyResult(
             value_type,
-            std::format(
-                "{} __c2tc_union = {}; c2tc_byte_repr_decode_into<{}>({}, "
+            llvm::formatv(
+                "{0} __c2tc_union = {1}; c2tc_byte_repr_decode_into<{2}>({3}, "
                 "__c2tc_union.__bytes.object_bytes(), &_Mut __c2tc_value); "
-                "c2tc_discard<{}>(__c2tc_union); ",
-                name, place, value_type, repr, name));
-      return std::format("({{ {} __c2tc_union = {}; {} __c2tc_value = "
-                         "c2tc_byte_repr_decode<{}>({}, "
-                         "__c2tc_union.__bytes.object_bytes().sub(0, {})); "
-                         "c2tc_discard<{}>(__c2tc_union); __c2tc_value; }})",
-                         name, place, value_type, value_type, repr,
-                         ctx.getTypeSizeInChars(type).getQuantity(), name);
+                "c2tc_discard<{4}>(__c2tc_union); ",
+                name, place, value_type, repr, name)
+                .str());
+      return llvm::formatv("({{ {0} __c2tc_union = {1}; {2} __c2tc_value = "
+                           "c2tc_byte_repr_decode<{3}>({4}, "
+                           "__c2tc_union.__bytes.object_bytes().sub(0, {5})); "
+                           "c2tc_discard<{6}>(__c2tc_union); __c2tc_value; })",
+                           name, place, value_type, value_type, repr,
+                           ctx.getTypeSizeInChars(type).getQuantity(), name)
+          .str();
     }
     if (access.kind == AccessKind::Read && !OwnsValue(type) &&
         access.projection.empty() && access.path == AccessPath::ManagedObject) {
@@ -1360,12 +1433,16 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
       if (type->isFunctionPointerType())
         return PointerCopyResult(
             value_type,
-            std::format("c2tc_union_read_into<{}, {}>(({}).clone(), {}, &_Mut "
-                        "__c2tc_value); ",
-                        GetUnboxedTypeAsString(union_type), value_type, place,
-                        BorrowByteRepr(ByteRepr(type))));
-      return std::format("c2tc_union_read<{}, {}>(({}).clone())",
-                         GetUnboxedTypeAsString(union_type), value_type, place);
+            llvm::formatv(
+                "c2tc_union_read_into<{0}, {1}>(({2}).clone(), {3}, &_Mut "
+                "__c2tc_value); ",
+                GetUnboxedTypeAsString(union_type), value_type, place,
+                BorrowByteRepr(ByteRepr(type)))
+                .str());
+      return llvm::formatv("c2tc_union_read<{0}, {1}>(({2}).clone())",
+                           GetUnboxedTypeAsString(union_type), value_type,
+                           place)
+          .str();
     }
     if (access.kind == AccessKind::Write && !access.result_used &&
         type->isRealType() && access.projection.empty() &&
@@ -1376,9 +1453,11 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
       if (!value)
         return value.takeError();
       support_.RequireHeader("reinterpret.th");
-      auto write = std::format("c2tc_union_write<{}, {}>(({}).clone(), {})",
-                               GetUnboxedTypeAsString(union_type), value_type,
-                               place, std::move(*value));
+      auto write =
+          llvm::formatv("c2tc_union_write<{0}, {1}>(({2}).clone(), {3})",
+                        GetUnboxedTypeAsString(union_type), value_type, place,
+                        std::move(*value))
+              .str();
       return access.standalone ? write + ";" : write;
     }
     place = UnionMemberPointer(access, union_type, std::move(place), index);
@@ -1402,24 +1481,27 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
   case AccessKind::Move:
     return std::move(place);
   case AccessKind::Borrow:
-    return std::format("(*({}).get({}))", place, index);
+    return llvm::formatv("(*({0}).get({1}))", place, index).str();
   case AccessKind::Address:
     support_.RequireHeader("rc.th");
     if (access.path == AccessPath::CheckedPointer)
       return OffsetPointer(place, value_type, index);
     if (access.path == AccessPath::StaticObject)
       return StaticAddress(type, place);
-    return std::format("Ptr<{}>::from_stack_single(&_Const ({}))", value_type,
-                       place);
+    return llvm::formatv("Ptr<{0}>::from_stack_single(&_Const ({1}))",
+                         value_type, place)
+        .str();
   case AccessKind::Decay: {
     support_.RequireHeader("rc.th");
     auto element = ArrayElementType(type);
     if (access.path == AccessPath::StaticObject)
-      return std::format("c2tc_ptr_from_stack_array_owned<{}>({})", element,
-                         place);
+      return llvm::formatv("c2tc_ptr_from_stack_array_owned<{0}>({1})", element,
+                           place)
+          .str();
     if (access.path == AccessPath::ManagedObject)
-      return std::format("c2tc_ptr_from_stack_array<{}>(&_Const ({}))", element,
-                         place);
+      return llvm::formatv("c2tc_ptr_from_stack_array<{0}>(&_Const ({1}))",
+                           element, place)
+          .str();
     return DecayPointer(type, OffsetPointer(place, value_type, index));
   }
   case AccessKind::IsNull:
@@ -1432,20 +1514,26 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
       auto field = "__c2tc_parent." + Name(member->getMemberDecl());
       auto value = access.live_volatile_field
                        ? ReadVolatileField(type, value_type, "&_Const " + field)
-                   : OwnsValue(type) ? std::format("c2tc_clone<{}>(&_Const {})",
-                                                   value_type, field)
-                                     : field;
-      return std::format("({{ {} __c2tc_parent = {}; {} __c2tc_value = {}; "
-                         "c2tc_discard<{}>(__c2tc_parent); __c2tc_value; }})",
-                         parent, place, value_type, value, parent);
+                       : OwnsValue(type)
+                             ? llvm::formatv("c2tc_clone<{0}>(&_Const {1})",
+                                             value_type, field)
+                                   .str()
+                             : field;
+      return llvm::formatv(
+                 "({{ {0} __c2tc_parent = {1}; {2} __c2tc_value = {3}; "
+                 "c2tc_discard<{4}>(__c2tc_parent); __c2tc_value; })",
+                 parent, place, value_type, value, parent)
+          .str();
     }
     if (access.pointer_step)
-      return std::format("({}).read_postfix({})", place,
-                         access.pointer_step->isIncrementOp() ? "true"
-                                                              : "false");
+      return llvm::formatv("({0}).read_postfix({1})", place,
+                           access.pointer_step->isIncrementOp() ? "true"
+                                                                : "false")
+          .str();
     if (access.path == AccessPath::IndirectPointerRead) {
-      return std::format("c2tc_ptr_indirect_read<{}>(&_Const ({}), 0)",
-                         value_type, place);
+      return llvm::formatv("c2tc_ptr_indirect_read<{0}>(&_Const ({1}), 0)",
+                           value_type, place)
+          .str();
     }
     if (!access.projection.empty())
       return ReadField(access, place, index, std::move(*field));
@@ -1454,22 +1542,28 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
     if (access.path == AccessPath::FixedArrayElement) {
       const bool copy = !OwnsValue(type);
       if (access.receiver == AccessReceiver::StaticSlot)
-        return std::format("c2tc_value_read_at_owned<{}>({}, {})", value_type,
-                           place, index);
+        return llvm::formatv("c2tc_value_read_at_owned<{0}>({1}, {2})",
+                             value_type, place, index)
+            .str();
       if (access.receiver == AccessReceiver::Local) {
-        auto element = std::format("({}).get({})", place, index);
+        auto element = llvm::formatv("({0}).get({1})", place, index).str();
         return copy ? "(*" + element + ")"
-                    : std::format("c2tc_clone<{}>({})", value_type, element);
+                    : llvm::formatv("c2tc_clone<{0}>({1})", value_type, element)
+                          .str();
       }
       if (!copy)
-        return std::format("c2tc_value_read_at_owned<{}>(({}).clone(), {})",
-                           value_type, place, index);
+        return llvm::formatv(
+                   "c2tc_value_read_at_owned<{0}>(({1}).clone(), {2})",
+                   value_type, place, index)
+            .str();
       support_.RequireHeader("libc2tc_macros.th");
       if (access.index->HasSideEffects(names_.context()))
-        return std::format("({{ size_t __c2tc_index = {}; "
-                           "C2TC_READ_VALUE_ELEM({}, get(__c2tc_index)); }})",
-                           index, place);
-      return std::format("C2TC_READ_VALUE_ELEM({}, get({}))", place, index);
+        return llvm::formatv("({{ size_t __c2tc_index = {0}; "
+                             "C2TC_READ_VALUE_ELEM({1}, get(__c2tc_index)); })",
+                             index, place)
+            .str();
+      return llvm::formatv("C2TC_READ_VALUE_ELEM({0}, get({1}))", place, index)
+          .str();
     }
     if (access.path == AccessPath::ManagedObject)
       return ReadValue(value_type, place);
@@ -1477,47 +1571,57 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
       return CopyPointer(std::move(place), type, AccessReceiver::StaticSlot);
     if (access.path == AccessPath::Direct) {
       if (type.isVolatileQualified() && IsCheckedHandle(types_.lookup(type)))
-        return std::format("c2tc_volatile_clone<{}>(&_Const ({}))",
-                           GetUnboxedTypeAsString(type.getUnqualifiedType()),
-                           place);
+        return llvm::formatv("c2tc_volatile_clone<{0}>(&_Const ({1}))",
+                             GetUnboxedTypeAsString(type.getUnqualifiedType()),
+                             place)
+            .str();
       // A method receiver containing an owning compound literal can be
       // expanded twice by TrustC. Pass its place once through the typed
       // helper.
       if (access.place->HasSideEffects(names_.context()))
-        return std::format("c2tc_clone<{}>(&_Const ({}))", value_type, place);
-      return std::format("({}).clone()", place);
+        return llvm::formatv("c2tc_clone<{0}>(&_Const ({1}))", value_type,
+                             place)
+            .str();
+      return llvm::formatv("({0}).clone()", place).str();
     }
     if (!index.empty()) {
       if (access.receiver == AccessReceiver::Local)
-        return std::format("({}).read_at({})", place, index);
+        return llvm::formatv("({0}).read_at({1})", place, index).str();
       // Keep scalar reads on the live slot when evaluating the index cannot
       // replace that pointer. Effectful indices still capture an owned Ptr
       // before the indexed access, without holding a slot borrow across them.
       if (type->isRealType() && !type.isVolatileQualified() &&
           !access.index->HasSideEffects(names_.context())) {
         if (access.receiver == AccessReceiver::Slot)
-          return std::format("c2tc_value_ptr_read_at<{}>(&_Const ({}), {})",
-                             value_type, place, index);
+          return llvm::formatv(
+                     "c2tc_value_ptr_read_at<{0}>(&_Const ({1}), {2})",
+                     value_type, place, index)
+              .str();
         if (access.receiver == AccessReceiver::StaticSlot)
-          return std::format("c2tc_value_ptr_read_at_owned<{}>({}, {})",
-                             value_type, place, index);
+          return llvm::formatv("c2tc_value_ptr_read_at_owned<{0}>({1}, {2})",
+                               value_type, place, index)
+              .str();
       }
       auto base =
           CopyPointer(place, "Ptr<" + value_type + ">", access.receiver);
-      return std::format("c2tc_ptr_read_at_owned<{}>({}, {})", value_type, base,
-                         index);
+      return llvm::formatv("c2tc_ptr_read_at_owned<{0}>({1}, {2})", value_type,
+                           base, index)
+          .str();
     }
     switch (access.receiver) {
     case AccessReceiver::Local:
-      return std::format("({}).read()", place);
+      return llvm::formatv("({0}).read()", place).str();
     case AccessReceiver::Slot:
-      return std::format("c2tc_value_ptr_read<{}>(&_Const ({}))", value_type,
-                         place);
+      return llvm::formatv("c2tc_value_ptr_read<{0}>(&_Const ({1}))",
+                           value_type, place)
+          .str();
     case AccessReceiver::StaticSlot:
-      return std::format("c2tc_value_ptr_read_owned<{}>({})", value_type,
-                         place);
+      return llvm::formatv("c2tc_value_ptr_read_owned<{0}>({1})", value_type,
+                           place)
+          .str();
     case AccessReceiver::Temporary:
-      return std::format("c2tc_ptr_read_owned<{}>({})", value_type, place);
+      return llvm::formatv("c2tc_ptr_read_owned<{0}>({1})", value_type, place)
+          .str();
     }
     llvm_unreachable("[C2TC-INTERNAL] unknown pointer receiver");
   case AccessKind::Write: {
@@ -1542,58 +1646,68 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
 std::string Emitter::PointerCopyResult(const std::string &type,
                                        std::string copy) {
   support_.RequireHeader("libc2tc_macros.th");
-  return std::format("({{ {0} __c2tc_result = nullptr; C2TC_EXPR_SCOPE {{ "
-                     "{0} __c2tc_value = nullptr; {1} "
-                     "__c2tc_result = __c2tc_value; }} __c2tc_result; }})",
-                     type, copy);
+  return llvm::formatv("({{ {0} __c2tc_result = nullptr; C2TC_EXPR_SCOPE {{ "
+                       "{0} __c2tc_value = nullptr; {1} "
+                       "__c2tc_result = __c2tc_value; } __c2tc_result; })",
+                       type, copy)
+      .str();
 }
 
 std::string Emitter::ReadBorrowedFunction(AccessInfo access, std::string place,
                                           const std::string &index,
                                           const std::string &type) {
   auto copy = [&](const std::string &source) {
-    return std::format("c2tc_pointer_copy_into<{}>({}, &_Mut __c2tc_value); ",
-                       type, source);
+    return llvm::formatv(
+               "c2tc_pointer_copy_into<{0}>({1}, &_Mut __c2tc_value); ", type,
+               source)
+        .str();
   };
   if (access.path == AccessPath::FixedArrayElement) {
     if (access.receiver == AccessReceiver::Local)
-      return PointerCopyResult(type,
-                               copy(std::format("({}).get({})", place, index)));
+      return PointerCopyResult(
+          type, copy(llvm::formatv("({0}).get({1})", place, index).str()));
     auto array = "FixedArray<" + type + ">";
     const bool stored = access.receiver == AccessReceiver::StaticSlot;
     return PointerCopyResult(
         type,
-        std::format(
-            "size_t __c2tc_index = {}; {}{{ "
-            "RefImmut<{}> __c2tc_guard = ({}).deref()->borrow_immut(); "
-            "{} }} {}",
+        llvm::formatv(
+            "size_t __c2tc_index = {0}; {1}{{ "
+            "RefImmut<{2}> __c2tc_guard = ({3}).deref()->borrow_immut(); "
+            "{4} } {5}",
             index,
-            stored ? std::format("Value<{}> __c2tc_array = {}; ", array, place)
-                   : std::string(),
+            stored
+                ? llvm::formatv("Value<{0}> __c2tc_array = {1}; ", array, place)
+                      .str()
+                : std::string(),
             array, stored ? "__c2tc_array" : place,
             copy("__c2tc_guard.deref()->get(__c2tc_index)"),
-            stored
-                ? std::format("c2tc_discard<Value<{}>>(__c2tc_array); ", array)
-                : std::string()));
+            stored ? llvm::formatv("c2tc_discard<Value<{0}>>(__c2tc_array); ",
+                                   array)
+                         .str()
+                   : std::string())
+            .str());
   }
   if (access.path == AccessPath::Direct)
     return PointerCopyResult(type, copy("&_Const (" + place + ")"));
   support_.RequireHeader("field.th");
   auto root = "Value<" + type + ">";
   if (access.path == AccessPath::ManagedObject)
-    place = std::format("({}).clone()", place);
+    place = llvm::formatv("({0}).clone()", place).str();
   else if (access.path == AccessPath::CheckedPointer) {
     root = "Ptr<" + type + ">";
     place = CopyPointer(std::move(place), root, access.receiver);
     if (!index.empty()) {
       root = "ElemPlace<" + type + ">";
-      place = std::format("c2tc_elem_place<{}>({}, {})", type, place, index);
+      place =
+          llvm::formatv("c2tc_elem_place<{0}>({1}, {2})", type, place, index)
+              .str();
     }
   }
   return PointerCopyResult(
-      type,
-      std::format("c2tc_place_read_pointer<{}, {}>({}, &_Mut __c2tc_value); ",
-                  root, type, place));
+      type, llvm::formatv(
+                "c2tc_place_read_pointer<{0}, {1}>({2}, &_Mut __c2tc_value); ",
+                root, type, place)
+                .str());
 }
 
 std::string Emitter::UnionMemberPointer(const AccessInfo &access,
@@ -1608,10 +1722,12 @@ std::string Emitter::UnionMemberPointer(const AccessInfo &access,
     place = ConvertFieldPointer(access, type, false, std::move(place), index);
   else if (access.path == AccessPath::ManagedObject)
     place =
-        std::format("Ptr<{}>::from_stack_single(&_Const ({}))", name, place);
+        llvm::formatv("Ptr<{0}>::from_stack_single(&_Const ({1}))", name, place)
+            .str();
   else if (access.path == AccessPath::StaticObject) {
     support_.RequireHeader("static_storage.th");
-    place = std::format("c2tc_ptr_from_value_owned<{}>({})", name, place);
+    place =
+        llvm::formatv("c2tc_ptr_from_value_owned<{0}>({1})", name, place).str();
   } else if (index.empty()) {
     receiver = access.receiver;
   } else {
@@ -1634,30 +1750,37 @@ std::string Emitter::ConvertFieldPointer(const AccessInfo &access,
   const auto offset = FieldOffset(access);
   const auto suffix = elements ? "array_field_ptr" : "field_ptr";
   if (access.path == AccessPath::ManagedObject)
-    return std::format("c2tc_value_{}<{}, {}>(&_Const ({}), {}, {})", suffix,
-                       root, element, place, layout, offset);
+    return llvm::formatv("c2tc_value_{0}<{1}, {2}>(&_Const ({3}), {4}, {5})",
+                         suffix, root, element, place, layout, offset)
+        .str();
   auto repr = HasAggregateByteRepr(projected)
                   ? BorrowByteRepr(ByteRepr(projected))
                   : "nullptr";
   if (access.path == AccessPath::CheckedPointer &&
       access.receiver == AccessReceiver::Local && index.empty()) {
     if (repr == "nullptr")
-      return std::format("c2tc_{}<{}, {}>(&_Const ({}), {}, {})", suffix, root,
-                         element, place, layout, offset);
-    return std::format(
-        "c2tc_project_record_field<{}, {}, {}>(&_Const ({}), {}, {}, {})", root,
-        element, elements ? "true" : "false", place, layout, offset, repr);
+      return llvm::formatv("c2tc_{0}<{1}, {2}>(&_Const ({3}), {4}, {5})",
+                           suffix, root, element, place, layout, offset)
+          .str();
+    return llvm::formatv("c2tc_project_record_field<{0}, {1}, {2}>(&_Const "
+                         "({3}), {4}, {5}, {6})",
+                         root, element, elements ? "true" : "false", place,
+                         layout, offset, repr)
+        .str();
   }
   if (access.path == AccessPath::StaticObject) {
     support_.RequireHeader("static_storage.th");
-    place = std::format("c2tc_ptr_from_value_owned<{}>({})", root, place);
+    place =
+        llvm::formatv("c2tc_ptr_from_value_owned<{0}>({1})", root, place).str();
   } else {
     place =
         IndexedRecordPointer(access.receiver, root, std::move(place), index);
   }
-  return std::format(
-      "c2tc_project_owned_record_field<{}, {}, {}>({}, {}, {}, {})", root,
-      element, elements ? "true" : "false", place, layout, offset, repr);
+  return llvm::formatv("c2tc_project_owned_record_field<{0}, {1}, {2}>({3}, "
+                       "{4}, {5}, {6})",
+                       root, element, elements ? "true" : "false", place,
+                       layout, offset, repr)
+      .str();
 }
 
 std::string Emitter::IndexedRecordPointer(AccessReceiver receiver,
@@ -1665,7 +1788,7 @@ std::string Emitter::IndexedRecordPointer(AccessReceiver receiver,
                                           std::string place,
                                           const std::string &index) {
   if (receiver == AccessReceiver::Local && !index.empty())
-    return std::format("({}).offset_by({})", place, index);
+    return llvm::formatv("({0}).offset_by({1})", place, index).str();
   auto pointer = CopyPointer(std::move(place), "Ptr<" + record + ">", receiver);
   return index.empty() ? pointer : OffsetPointer(pointer, record, index);
 }
@@ -1673,22 +1796,27 @@ std::string Emitter::IndexedRecordPointer(AccessReceiver receiver,
 std::string Emitter::ReadVolatileField(clang::QualType type,
                                        const std::string &name,
                                        const std::string &position) {
-  auto setup = std::format("const volatile {} *_Borrow __c2tc_volatile_slot = "
-                           "c2tc_volatile_ref<{}>({}); ",
-                           name, name, position);
+  auto setup =
+      llvm::formatv("const volatile {0} *_Borrow __c2tc_volatile_slot = "
+                    "c2tc_volatile_ref<{1}>({2}); ",
+                    name, name, position)
+          .str();
   if (type->isFunctionPointerType())
     return PointerCopyResult(name,
                              setup + "__c2tc_value = *__c2tc_volatile_slot; ");
-  return std::format("({{ {} {} __c2tc_value = *__c2tc_volatile_slot; "
-                     "__c2tc_value; }})",
-                     setup, name);
+  return llvm::formatv("({{ {0} {1} __c2tc_value = *__c2tc_volatile_slot; "
+                       "__c2tc_value; })",
+                       setup, name)
+      .str();
 }
 
 std::string Emitter::ReadField(const AccessInfo &access, std::string place,
                                const std::string &index, FieldSelection field) {
   if (access.follow_pointer_field) {
     support_.RequireHeader("libc2tc_macros.th");
-    return std::format("C2TC_READ_VALUE_FIELD_PTR({}, {})", place, field.path);
+    return llvm::formatv("C2TC_READ_VALUE_FIELD_PTR({0}, {1})", place,
+                         field.path)
+        .str();
   }
   if (access.UsesFieldHelper(types_)) {
     auto helper = FieldHelper(access);
@@ -1696,12 +1824,13 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
     if (access.path == AccessPath::ManagedObject ||
         (access.path == AccessPath::CheckedPointer &&
          access.receiver == AccessReceiver::Local && index.empty()))
-      return std::format("{}_{}(&_Const ({}))", helper, action, place);
+      return llvm::formatv("{0}_{1}(&_Const ({2}))", helper, action, place)
+          .str();
     if (access.path == AccessPath::CheckedPointer)
       place = IndexedRecordPointer(access.receiver,
                                    GetUnboxedTypeAsString(access.record),
                                    std::move(place), index);
-    return std::format("{}_{}_value({})", helper, action, place);
+    return llvm::formatv("{0}_{1}_value({2})", helper, action, place).str();
   }
   auto type = access.place->getType();
   const bool live = access.live_volatile_field;
@@ -1711,8 +1840,9 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
   auto evaluate = [&](std::string value) {
     if (field.setup.empty())
       return value;
-    return std::format("({{ {}{} __c2tc_value = {}; __c2tc_value; }})",
-                       field.setup, name, value);
+    return llvm::formatv("({{ {0}{1} __c2tc_value = {2}; __c2tc_value; })",
+                         field.setup, name, value)
+        .str();
   };
   if (access.path == AccessPath::CheckedPointer &&
       access.receiver == AccessReceiver::Local &&
@@ -1720,20 +1850,24 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
       !borrowed_copy) {
     support_.RequireHeader("field.th");
     return evaluate(
-        std::format("c2tc_ptr_index_read<{}, {}>(&_Const ({}), {}, {})",
-                    GetUnboxedTypeAsString(access.record), name, place,
-                    index.empty() ? "0" : index, field.last_index));
+        llvm::formatv("c2tc_ptr_index_read<{0}, {1}>(&_Const ({2}), {3}, {4})",
+                      GetUnboxedTypeAsString(access.record), name, place,
+                      index.empty() ? "0" : index, field.last_index)
+            .str());
   }
   auto read = [&](const std::string &base) {
     if (live)
       return ReadVolatileField(type, name, field.Slot(base, false));
     if (OwnsValue(type))
-      return std::format("c2tc_clone<{}>({})", name, field.Slot(base, false));
+      return llvm::formatv("c2tc_clone<{0}>({1})", name,
+                           field.Slot(base, false))
+          .str();
     if (borrowed_copy)
       return PointerCopyResult(
-          name,
-          std::format("c2tc_pointer_copy_into<{}>({}, &_Mut __c2tc_value); ",
-                      name, field.Slot(base, false)));
+          name, llvm::formatv(
+                    "c2tc_pointer_copy_into<{0}>({1}, &_Mut __c2tc_value); ",
+                    name, field.Slot(base, false))
+                    .str());
     auto selected = base + field.path;
     return field.element ? "(*" + selected + ")" : selected;
   };
@@ -1743,20 +1877,23 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
     auto offset = index;
     if (access.index->HasSideEffects(names_.context()) ||
         !field.setup.empty()) {
-      field.setup.insert(0, std::format("size_t __c2tc_index = {}; ", index));
+      field.setup.insert(
+          0, llvm::formatv("size_t __c2tc_index = {0}; ", index).str());
       offset = "__c2tc_index";
     }
-    return evaluate(read(std::format("({}).get({})->", place, offset)));
+    return evaluate(
+        read(llvm::formatv("({0}).get({1})->", place, offset).str()));
   }
   if (access.path == AccessPath::ManagedObject && !OwnsValue(type) &&
       !borrowed_copy && !live && !access.bit_field) {
     support_.RequireHeader("libc2tc_macros.th");
-    auto value = evaluate(std::format("C2TC_READ_VALUE_{}({}, {})",
-                                      field.element ? "ELEM" : "FIELD", place,
-                                      field.path));
+    auto value = evaluate(llvm::formatv("C2TC_READ_VALUE_{0}({1}, {2})",
+                                        field.element ? "ELEM" : "FIELD", place,
+                                        field.path)
+                              .str());
     // Materialize the enum before a surrounding conditional uses it.
     if (type->isEnumeralType())
-      return std::format("(({})({}))", name, value);
+      return llvm::formatv("(({0})({1}))", name, value).str();
     return value;
   }
   auto root = GetUnboxedTypeAsString(access.record);
@@ -1764,40 +1901,51 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
   std::string cleanup;
   if (access.path == AccessPath::CheckedPointer) {
     if (access.receiver != AccessReceiver::Local) {
-      field.setup += std::format(
-          "Ptr<{}> __c2tc_target = {}; ", root,
-          CopyPointer(std::move(place), "Ptr<" + root + ">", access.receiver));
-      cleanup = std::format("c2tc_discard<Ptr<{}>>(__c2tc_target); ", root);
+      field.setup +=
+          llvm::formatv("Ptr<{0}> __c2tc_target = {1}; ", root,
+                        CopyPointer(std::move(place), "Ptr<" + root + ">",
+                                    access.receiver))
+              .str();
+      cleanup =
+          llvm::formatv("c2tc_discard<Ptr<{0}>>(__c2tc_target); ", root).str();
       place = "__c2tc_target";
     }
     if (!borrowed_copy) {
-      field.setup += std::format(
-          "{}(({}), &_Const ({}), ({}), __c2tc_record, {{ {} }}); ",
-          live ? "C2TC_WITH_LIVE_READ_AT" : "C2TC_WITH_READ_AT", root, place,
-          index.empty() ? "0" : index,
-          CaptureResult(type, name, true, read("__c2tc_record->")) + ";");
+      field.setup +=
+          llvm::formatv(
+              "{0}(({1}), &_Const ({2}), ({3}), __c2tc_record, {{ {4} }); ",
+              live ? "C2TC_WITH_LIVE_READ_AT" : "C2TC_WITH_READ_AT", root,
+              place, index.empty() ? "0" : index,
+              CaptureResult(type, name, true, read("__c2tc_record->")) + ";")
+              .str();
       return ScopedResult("{ " + field.setup + cleanup + " }", name, type,
                           true);
     }
     auto upgrade = index.empty() ? "upgrade()" : "upgrade_at(" + index + ")";
-    field.setup += std::format("StrongPtr<{}> __c2tc_root = ({}).{}; ", root,
-                               place, upgrade);
+    field.setup += llvm::formatv("StrongPtr<{0}> __c2tc_root = ({1}).{2}; ",
+                                 root, place, upgrade)
+                       .str();
     cleanup.insert(
-        0, std::format("c2tc_discard<StrongPtr<{}>>(__c2tc_root); ", root));
+        0, llvm::formatv("c2tc_discard<StrongPtr<{0}>>(__c2tc_root); ", root)
+               .str());
     guard = "BorrowRef<" + root + ">";
     place = live ? "__c2tc_root.borrow_live()" : "__c2tc_root.borrow()";
   } else {
     if (access.path == AccessPath::StaticObject) {
-      field.setup += std::format("Value<{}> __c2tc_target = {}; ", root, place);
-      cleanup = std::format("c2tc_discard<Value<{}>>(__c2tc_target); ", root);
+      field.setup +=
+          llvm::formatv("Value<{0}> __c2tc_target = {1}; ", root, place).str();
+      cleanup = llvm::formatv("c2tc_discard<Value<{0}>>(__c2tc_target); ", root)
+                    .str();
       place = "__c2tc_target";
     }
     place = "(" + place + ").deref()->borrow_immut()";
   }
-  field.setup += std::format(
-      "{} __c2tc_guard = {}; {} __c2tc_field_value = {}; "
-      "c2tc_discard<{}>(__c2tc_guard); {}",
-      guard, place, name, read("__c2tc_guard.deref()->"), guard, cleanup);
+  field.setup +=
+      llvm::formatv("{0} __c2tc_guard = {1}; {2} __c2tc_field_value = {3}; "
+                    "c2tc_discard<{4}>(__c2tc_guard); {5}",
+                    guard, place, name, read("__c2tc_guard.deref()->"), guard,
+                    cleanup)
+          .str();
   return evaluate("__c2tc_field_value");
 }
 
@@ -1805,11 +1953,12 @@ std::string Emitter::PointerOffset(const clang::Expr &expr, std::string value,
                                    bool negate, bool check) {
   const auto sign = negate ? "-" : "";
   if (!check)
-    return std::format("{}(ptrdiff_t)({})", sign, value);
+    return llvm::formatv("{0}(ptrdiff_t)({1})", sign, value).str();
   support_.RequireHeader("rc.th");
-  return std::format("c2tc_checked_offset<{}, {}>({})",
-                     GetUnboxedTypeAsString(expr.getType()), negate,
-                     std::move(value));
+  return llvm::formatv("c2tc_checked_offset<{0}, {1}>({2})",
+                       GetUnboxedTypeAsString(expr.getType()), negate,
+                       std::move(value))
+      .str();
 }
 
 std::string Emitter::OffsetPointer(const std::string &pointer,
@@ -1817,8 +1966,9 @@ std::string Emitter::OffsetPointer(const std::string &pointer,
                                    const std::string &index) {
   if (index.empty())
     return "(" + pointer + ")";
-  return std::format("c2tc_ptr_offset_by_owned<{}>({}, {})", type, pointer,
-                     index);
+  return llvm::formatv("c2tc_ptr_offset_by_owned<{0}>({1}, {2})", type, pointer,
+                       index)
+      .str();
 }
 
 std::string Emitter::WithPointerSlot(AccessReceiver receiver,
@@ -1827,9 +1977,11 @@ std::string Emitter::WithPointerSlot(AccessReceiver receiver,
                                      std::string body) {
   support_.RequireHeader("libc2tc_macros.th");
   const bool stored = receiver == AccessReceiver::StaticSlot;
-  return std::format("C2TC_WITH_VALUE_PTR{}(({}), {}, __c2tc_ptr, {{ {} }}); ",
-                     stored ? "_OWNED" : "", type,
-                     stored ? place : "&_Const (" + place + ")", body);
+  return llvm::formatv(
+             "C2TC_WITH_VALUE_PTR{0}(({1}), {2}, __c2tc_ptr, {{ {3} }); ",
+             stored ? "_OWNED" : "", type,
+             stored ? place : "&_Const (" + place + ")", body)
+      .str();
 }
 
 // 先取得可借用的指针句柄；临时句柄在操作完成后释放。
@@ -1842,9 +1994,9 @@ std::string Emitter::WithBorrowedPointer(AccessReceiver receiver,
     return WithPointerSlot(receiver, type, place, use("__c2tc_ptr"));
   if (receiver == AccessReceiver::Local)
     return use("&_Const (" + place + ")");
-  return std::format("Ptr<{}> __c2tc_target = {}; ", type, place) +
+  return llvm::formatv("Ptr<{0}> __c2tc_target = {1}; ", type, place).str() +
          use("&_Const __c2tc_target") +
-         std::format("c2tc_discard<Ptr<{}>>(__c2tc_target); ", type);
+         llvm::formatv("c2tc_discard<Ptr<{0}>>(__c2tc_target); ", type).str();
 }
 
 std::string Emitter::WithPointerMutation(AccessReceiver receiver,
@@ -1856,15 +2008,18 @@ std::string Emitter::WithPointerMutation(AccessReceiver receiver,
   support_.RequireHeader("libc2tc_macros.th");
   std::string setup;
   if (!index.empty())
-    setup = std::format("ptrdiff_t __c2tc_index = {}; ", index);
+    setup = llvm::formatv("ptrdiff_t __c2tc_index = {0}; ", index).str();
   auto mutate = [&](const std::string &pointer) {
     if (live)
-      return std::format("C2TC_WITH_LIVE_MUT_AT(({}), {}, {}, {}, {{ {} }}); ",
-                         type, pointer, index.empty() ? "0" : "__c2tc_index",
-                         name, body);
-    return std::format("C2TC_WITH_MUT{}(({}), {}, {}{}, {{ {} }}); ",
-                       index.empty() ? "" : "_AT", type, pointer,
-                       index.empty() ? "" : "__c2tc_index, ", name, body);
+      return llvm::formatv(
+                 "C2TC_WITH_LIVE_MUT_AT(({0}), {1}, {2}, {3}, {{ {4} }); ",
+                 type, pointer, index.empty() ? "0" : "__c2tc_index", name,
+                 body)
+          .str();
+    return llvm::formatv("C2TC_WITH_MUT{0}(({1}), {2}, {3}{4}, {{ {5} }); ",
+                         index.empty() ? "" : "_AT", type, pointer,
+                         index.empty() ? "" : "__c2tc_index, ", name, body)
+        .str();
   };
   return setup + WithBorrowedPointer(receiver, type, place, mutate);
 }
@@ -1883,8 +2038,9 @@ std::string Emitter::ScopedWrite(AccessInfo access, std::string initial,
                                  std::string body, const std::string &type) {
   if (access.result_used && OwnsValue(access.place->getType())) {
     support_.RequireHeader("libc2tc_macros.th");
-    return std::format("({{ {} C2TC_EXPR_SCOPE {{ {} }} __c2tc_rhs; }})",
-                       initial, body);
+    return llvm::formatv("({{ {0} C2TC_EXPR_SCOPE {{ {1} } __c2tc_rhs; })",
+                         initial, body)
+        .str();
   }
   return ScopedAccess(access, initial + body + WriteResult(access, type), type);
 }
@@ -1898,13 +2054,15 @@ std::string Emitter::ScopedResult(const std::string &block,
     return "({ " + scope + " })";
   if (OwnsValue(source_type)) {
     support_.RequireHeader("expr.th");
-    return std::format("option_unwrap<{}>(({{ Option<{}> __c2tc_result = "
-                       "Option<{}>::None(); "
-                       "{} __c2tc_result; }}))",
-                       type, type, type, scope);
+    return llvm::formatv("option_unwrap<{0}>(({{ Option<{1}> __c2tc_result = "
+                         "Option<{2}>::None(); "
+                         "{3} __c2tc_result; }))",
+                         type, type, type, scope)
+        .str();
   }
-  return std::format("({{ {} __c2tc_result = {}; {} __c2tc_result; }})", type,
-                     GetDefaultAsString(source_type, type), scope);
+  return llvm::formatv("({{ {0} __c2tc_result = {1}; {2} __c2tc_result; })",
+                       type, GetDefaultAsString(source_type, type), scope)
+      .str();
 }
 
 std::string Emitter::TemporaryName(const clang::Expr *value) {
@@ -1925,8 +2083,10 @@ llvm::Expected<std::string> Emitter::Render(const TemporaryStorage &storage,
   std::string setup;
   for (auto *object : storage.values) {
     auto type = GetUnboxedTypeAsString(object->getType());
-    setup += std::format("Option<Value<{}>> {} = Option<Value<{}>>::None(); ",
-                         type, TemporaryName(object), type);
+    setup +=
+        llvm::formatv("Option<Value<{0}>> {1} = Option<Value<{2}>>::None(); ",
+                      type, TemporaryName(object), type)
+            .str();
   }
   auto source_type = storage.expression->getType();
   auto type = GetUnboxedTypeAsString(source_type);
@@ -1939,8 +2099,9 @@ llvm::Expected<std::string> Emitter::Render(const TemporaryStorage &storage,
   // TrustC may otherwise defer a GNU-expression local's implicit cleanup.
   for (auto *object : llvm::reverse(storage.values)) {
     auto type = GetUnboxedTypeAsString(object->getType());
-    setup += std::format("c2tc_discard<Option<Value<{}>>>({}); ", type,
-                         TemporaryName(object));
+    setup += llvm::formatv("c2tc_discard<Option<Value<{0}>>>({1}); ", type,
+                           TemporaryName(object))
+                 .str();
   }
   return ScopedResult("{ " + setup + " }", type, source_type,
                       storage.result_used);
@@ -1950,9 +2111,12 @@ std::string Emitter::CaptureResult(clang::QualType source_type,
                                    const std::string &type, bool used,
                                    std::string expression) const {
   if (OwnsValue(source_type))
-    return used ? std::format("c2tc_option_insert<{}>(&_Mut __c2tc_result, {})",
-                              type, expression)
-                : std::format("c2tc_discard<{}>({})", type, expression);
+    return used ? llvm::formatv(
+                      "c2tc_option_insert<{0}>(&_Mut __c2tc_result, {1})", type,
+                      expression)
+                      .str()
+                : llvm::formatv("c2tc_discard<{0}>({1})", type, expression)
+                      .str();
   return used ? "__c2tc_result = " + expression : expression;
 }
 
@@ -1967,9 +2131,10 @@ llvm::Expected<std::string> Emitter::Render(const clang::BinaryOperator *comma,
     return rhs.takeError();
   // Materialize the owning result in a typed slot so TrustC can resolve
   // generic calls in the second operand.
-  return std::format("({{ {}; {} __c2tc_comma_result = {}; "
-                     "__c2tc_comma_result; }})",
-                     *lhs, GetUnboxedTypeAsString(comma->getType()), *rhs);
+  return llvm::formatv("({{ {0}; {1} __c2tc_comma_result = {2}; "
+                       "__c2tc_comma_result; })",
+                       *lhs, GetUnboxedTypeAsString(comma->getType()), *rhs)
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(StatementExpression expr,
@@ -2029,28 +2194,31 @@ std::string Emitter::Write(AccessInfo access, const std::string &place,
       (slot && !index.empty()) ||
       (effects && access.path == AccessPath::CheckedPointer &&
        access.receiver == AccessReceiver::Local)) {
-    initial = std::format("{} __c2tc_rhs = {}; ", type, rhs);
+    initial = llvm::formatv("{0} __c2tc_rhs = {1}; ", type, rhs).str();
     rhs = "__c2tc_rhs";
   }
   if (keep_result && OwnsValue(access.place->getType()))
-    rhs = std::format("c2tc_clone<{}>(&_Const __c2tc_rhs)", type);
+    rhs = llvm::formatv("c2tc_clone<{0}>(&_Const __c2tc_rhs)", type).str();
   if (!index.empty())
-    setup += std::format("ptrdiff_t __c2tc_index = {}; ", index);
+    setup += llvm::formatv("ptrdiff_t __c2tc_index = {0}; ", index).str();
   if (temporary) {
     auto pointer = "Ptr<" + type + ">";
-    setup += std::format("{} __c2tc_target = {}; ", pointer, place);
+    setup += llvm::formatv("{0} __c2tc_target = {1}; ", pointer, place).str();
     target = "__c2tc_target";
     if (!access.standalone)
-      finish = std::format("c2tc_discard<{}>(__c2tc_target); ", pointer);
+      finish =
+          llvm::formatv("c2tc_discard<{0}>(__c2tc_target); ", pointer).str();
   } else if (stored) {
-    setup += std::format("Value<{}> __c2tc_target = {}; ", type, place);
+    setup +=
+        llvm::formatv("Value<{0}> __c2tc_target = {1}; ", type, place).str();
     target = "__c2tc_target";
     if (!access.standalone)
-      finish = std::format("c2tc_discard<Value<{}>>(__c2tc_target); ", type);
+      finish = llvm::formatv("c2tc_discard<Value<{0}>>(__c2tc_target); ", type)
+                   .str();
   }
   std::string write;
   if (access.path == AccessPath::Direct)
-    write = std::format("{} = {}", target, rhs);
+    write = llvm::formatv("{0} = {1}", target, rhs).str();
   else if (access.path == AccessPath::ManagedObject || stored)
     write = WriteValue(type, target, rhs);
   else if (slot) {
@@ -2060,19 +2228,23 @@ std::string Emitter::Write(AccessInfo access, const std::string &place,
           setup +
               WithPointerSlot(
                   access.receiver, type, target,
-                  std::format("__c2tc_ptr->write_at(__c2tc_index, {});", rhs)),
+                  llvm::formatv("__c2tc_ptr->write_at(__c2tc_index, {0});", rhs)
+                      .str()),
           type);
     support_.RequireHeader("libc2tc_macros.th");
     write = access.receiver == AccessReceiver::StaticSlot
-                ? std::format("C2TC_WRITE_VALUE_PTR_OWNED(({}), {}, {})", type,
-                              target, rhs)
-                : std::format("C2TC_WRITE_VALUE_PTR(({}), "
-                              "&_Const ({}), {})",
-                              type, target, rhs);
+                ? llvm::formatv("C2TC_WRITE_VALUE_PTR_OWNED(({0}), {1}, {2})",
+                                type, target, rhs)
+                      .str()
+                : llvm::formatv("C2TC_WRITE_VALUE_PTR(({0}), "
+                                "&_Const ({1}), {2})",
+                                type, target, rhs)
+                      .str();
   } else
-    write = index.empty()
-                ? std::format("({}).write({})", target, rhs)
-                : std::format("({}).write_at(__c2tc_index, {})", target, rhs);
+    write = index.empty() ? llvm::formatv("({0}).write({1})", target, rhs).str()
+                          : llvm::formatv("({0}).write_at(__c2tc_index, {1})",
+                                          target, rhs)
+                                .str();
   if (initial.empty() && setup.empty() && !slot)
     return access.standalone ? write + ";" : write;
   return ScopedWrite(access, initial, setup + write + "; " + finish, type);
@@ -2082,7 +2254,7 @@ std::string
 Emitter::WriteProjection(AccessInfo access, const std::string &place,
                          const std::string &type, const std::string &index,
                          const FieldSelection &field, std::string rhs) {
-  auto initial = std::format("{} __c2tc_rhs = {}; ", type, rhs);
+  auto initial = llvm::formatv("{0} __c2tc_rhs = {1}; ", type, rhs).str();
   std::string setup;
   if (access.UsesFieldWrite(types_)) {
     support_.RequireHeader("field.th");
@@ -2092,11 +2264,12 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
     std::string coordinate;
     if (access.WritesIntegerField()) {
       operation = "c2tc_field_write_at";
-      coordinate = std::format("{}, ", FieldOffset(access));
+      coordinate = llvm::formatv("{0}, ", FieldOffset(access)).str();
     }
     auto write = [&](const std::string &pointer, const std::string &value) {
-      return std::format("{}<{}, {}>({}, {}{}, {})", operation, root, type,
-                         pointer, coordinate, getter, value);
+      return llvm::formatv("{0}<{1}, {2}>({3}, {4}{5}, {6})", operation, root,
+                           type, pointer, coordinate, getter, value)
+          .str();
     };
     auto *assignment = clang::cast<clang::BinaryOperator>(access.operation);
     // Convert the RHS before acquiring the parent's mutable borrow.
@@ -2107,9 +2280,10 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
       return access.standalone ? expression + ";" : expression;
     }
     // The field receives a clone when the assignment result owns a handle.
-    auto next = access.result_used && OwnsValue(access.place->getType())
-                    ? std::format("c2tc_clone<{}>(&_Const __c2tc_rhs)", type)
-                    : "__c2tc_rhs";
+    auto next =
+        access.result_used && OwnsValue(access.place->getType())
+            ? llvm::formatv("c2tc_clone<{0}>(&_Const __c2tc_rhs)", type).str()
+            : "__c2tc_rhs";
     auto borrow = [&](const std::string &pointer) {
       return write(pointer, next) + "; ";
     };
@@ -2132,12 +2306,13 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
     const bool owned = access.receiver == AccessReceiver::StaticSlot;
     return ScopedAccess(
         access,
-        initial + std::format("size_t __c2tc_index = {}; {}<{}>({}, "
-                              "__c2tc_index, __c2tc_rhs);",
-                              index,
-                              owned ? "c2tc_value_write_at_owned"
-                                    : "c2tc_value_write_at",
-                              type, owned ? place : "&_Const (" + place + ")"),
+        initial + llvm::formatv("size_t __c2tc_index = {0}; {1}<{2}>({3}, "
+                                "__c2tc_index, __c2tc_rhs);",
+                                index,
+                                owned ? "c2tc_value_write_at_owned"
+                                      : "c2tc_value_write_at",
+                                type, owned ? place : "&_Const (" + place + ")")
+                      .str(),
         type);
   }
   if (!access.result_used && !field.path.empty() && !field.element &&
@@ -2149,9 +2324,11 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
       // Preserve the destination conversion before the macro deduces its RHS.
       if (access.place->getType()->isArithmeticType() ||
           access.place->getType()->isEnumeralType())
-        rhs = std::format("({})({})", type, rhs);
-      auto write = std::format("C2TC_WRITE_VALUE_FIELD_OWNED(({}), {}, ({}));",
-                               place, field.path, rhs);
+        rhs = llvm::formatv("({0})({1})", type, rhs).str();
+      auto write =
+          llvm::formatv("C2TC_WRITE_VALUE_FIELD_OWNED(({0}), {1}, ({2}));",
+                        place, field.path, rhs)
+              .str();
       return access.standalone ? write
                                : ScopedAccess(access, std::move(write), type);
     }
@@ -2159,11 +2336,12 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
       support_.RequireHeader("libc2tc_macros.th");
       return ScopedAccess(access,
                           initial + field.setup +
-                              std::format("{}({}, {}, "
-                                          "__c2tc_rhs);",
-                                          replace ? "C2TC_REPLACE_VALUE_FIELD"
-                                                  : "C2TC_WRITE_VALUE_FIELD",
-                                          place, field.path),
+                              llvm::formatv("{0}({1}, {2}, "
+                                            "__c2tc_rhs);",
+                                            replace ? "C2TC_REPLACE_VALUE_FIELD"
+                                                    : "C2TC_WRITE_VALUE_FIELD",
+                                            place, field.path)
+                                  .str(),
                           type);
     }
     if (access.path == AccessPath::StaticObject && field.setup.empty() &&
@@ -2173,11 +2351,12 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
       return ScopedAccess(
           access,
           initial +
-              std::format(
-                  "Value<{}> __c2tc_target = {}; "
-                  "C2TC_REPLACE_VALUE_FIELD(__c2tc_target, {}, __c2tc_rhs); "
-                  "c2tc_discard<Value<{}>>(__c2tc_target);",
-                  root, place, field.path, root),
+              llvm::formatv(
+                  "Value<{0}> __c2tc_target = {1}; "
+                  "C2TC_REPLACE_VALUE_FIELD(__c2tc_target, {2}, __c2tc_rhs); "
+                  "c2tc_discard<Value<{3}>>(__c2tc_target);",
+                  root, place, field.path, root)
+                  .str(),
           type);
     }
   }
@@ -2187,25 +2366,29 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
     if (access.projection.empty() && access.path == AccessPath::CheckedPointer)
       return WriteBorrowedFunctionPointer(access, place, type, index,
                                           initial + setup);
-    write = std::format("c2tc_pointer_copy_into<{}>(&_Const __c2tc_rhs, "
-                        "__c2tc_slot);",
-                        type);
+    write = llvm::formatv("c2tc_pointer_copy_into<{0}>(&_Const __c2tc_rhs, "
+                          "__c2tc_slot);",
+                          type)
+                .str();
   } else if (OwnsValue(access.place->getType())) {
     auto replacement = "__c2tc_rhs";
     if (access.result_used) {
-      setup += std::format(
-          "{} __c2tc_next = c2tc_clone<{}>(&_Const __c2tc_rhs); ", type, type);
+      setup += llvm::formatv(
+                   "{0} __c2tc_next = c2tc_clone<{1}>(&_Const __c2tc_rhs); ",
+                   type, type)
+                   .str();
       replacement = "__c2tc_next";
     }
     const bool direct_statement =
         access.path == AccessPath::DirectProjection && access.standalone;
     auto slot =
         direct_statement ? field.Slot(place + ".", true) : "__c2tc_slot";
-    write =
-        std::format("safe_swap<{}>({}, &_Mut {});", type, slot, replacement);
+    write = llvm::formatv("safe_swap<{0}>({1}, &_Mut {2});", type, slot,
+                          replacement)
+                .str();
     if (direct_statement)
       return ScopedAccess(access, initial + setup + field.setup + write, type);
-    write += std::format(" c2tc_discard<{}>({});", type, replacement);
+    write += llvm::formatv(" c2tc_discard<{0}>({1});", type, replacement).str();
   }
   auto mutate = WithPositionMutation(access, place, type, index, field, write);
   return ScopedWrite(access, initial, setup + mutate, type);
@@ -2227,8 +2410,9 @@ Emitter::WriteBitField(AccessInfo access, const std::string &place,
     auto value = Operand(rhs, edits);
     if (!value)
       return value.takeError();
-    setup = std::format("{} __c2tc_rhs = {}; ",
-                        GetUnboxedTypeAsString(rhs->getType()), *value);
+    setup = llvm::formatv("{0} __c2tc_rhs = {1}; ",
+                          GetUnboxedTypeAsString(rhs->getType()), *value)
+                .str();
     operation = " " + assignment->getOpcodeStr().str() + " __c2tc_rhs";
   } else {
     operation = clang::UnaryOperator::getOpcodeStr(update->getOpcode()).str();
@@ -2284,15 +2468,17 @@ std::string Emitter::WriteBorrowedFunctionPointer(AccessInfo access,
                                                   const std::string &index,
                                                   std::string setup) {
   if (access.result_used)
-    setup += std::format("{} __c2tc_next = __c2tc_rhs; ", type);
+    setup += llvm::formatv("{0} __c2tc_next = __c2tc_rhs; ", type).str();
   if (!index.empty())
-    setup += std::format("ptrdiff_t __c2tc_index = {}; ", index);
+    setup += llvm::formatv("ptrdiff_t __c2tc_index = {0}; ", index).str();
   auto write = [&](const std::string &pointer) {
-    return std::format("c2tc_ptr_with_mut{}<{}, void, {}>({}, {}safe_swap<{}>, "
-                       "&_Mut {}); ",
-                       index.empty() ? "" : "_at", type, type, pointer,
-                       index.empty() ? "" : "__c2tc_index, ", type,
-                       access.result_used ? "__c2tc_next" : "__c2tc_rhs");
+    return llvm::formatv(
+               "c2tc_ptr_with_mut{0}<{1}, void, {2}>({3}, {4}safe_swap<{5}>, "
+               "&_Mut {6}); ",
+               index.empty() ? "" : "_at", type, type, pointer,
+               index.empty() ? "" : "__c2tc_index, ", type,
+               access.result_used ? "__c2tc_next" : "__c2tc_rhs")
+        .str();
   };
   setup += WithBorrowedPointer(access.receiver, type, place, write);
   return ScopedAccess(access, setup + WriteResult(access, type), type);
@@ -2303,11 +2489,13 @@ std::string Emitter::WithArrayElement(AccessInfo access,
                                       const std::string &type,
                                       const std::string &index,
                                       std::string body) {
-  auto setup = std::format("size_t __c2tc_index = {}; ", index);
+  auto setup = llvm::formatv("size_t __c2tc_index = {0}; ", index).str();
   auto select = ".get_mut(__c2tc_index)";
   if (access.receiver == AccessReceiver::Local)
-    return setup + std::format("{{ {} *_Borrow __c2tc_slot = ({}){}; {} }} ",
-                               type, place, select, body);
+    return setup +
+           llvm::formatv("{{ {0} *_Borrow __c2tc_slot = ({1}){2}; {3} } ", type,
+                         place, select, body)
+               .str();
   auto root = "FixedArray<" + type + ">";
   return setup +
          WithValueMutation(root, place, type,
@@ -2324,26 +2512,29 @@ std::string Emitter::WithField(AccessInfo access, const std::string &place,
   auto slot_at = [&](const std::string &base) {
     auto slot = field.Slot(base, true);
     return access.live_volatile_field
-               ? std::format("c2tc_volatile_mut<{}>({})", type, slot)
+               ? llvm::formatv("c2tc_volatile_mut<{0}>({1})", type, slot).str()
                : slot;
   };
   if (access.path == AccessPath::DirectProjection)
-    return field.setup + std::format("{{ {} *_Borrow __c2tc_slot = {}; {} }} ",
-                                     slot_type, slot_at("(" + place + ")."),
-                                     body);
+    return field.setup +
+           llvm::formatv("{{ {0} *_Borrow __c2tc_slot = {1}; {2} } ", slot_type,
+                         slot_at("(" + place + ")."), body)
+               .str();
   auto root = GetUnboxedTypeAsString(access.record);
   if (access.path == AccessPath::FixedArrayElement)
-    return std::format("{{ size_t __c2tc_index = {}; {}{} *_Borrow __c2tc_slot "
-                       "= {}; {} }} ",
-                       index, field.setup, slot_type,
-                       slot_at("(" + place + ").get_mut(__c2tc_index)->"),
-                       body);
+    return llvm::formatv(
+               "{{ size_t __c2tc_index = {0}; {1}{2} *_Borrow __c2tc_slot "
+               "= {3}; {4} } ",
+               index, field.setup, slot_type,
+               slot_at("(" + place + ").get_mut(__c2tc_index)->"), body)
+        .str();
   if (access.path == AccessPath::CheckedPointer)
     return field.setup +
            WithPointerMutation(
                access.receiver, root, place, index, "__c2tc_record",
-               std::format("{} *_Borrow __c2tc_slot = {}; {}", slot_type,
-                           slot_at("__c2tc_record->"), body),
+               llvm::formatv("{0} *_Borrow __c2tc_slot = {1}; {2}", slot_type,
+                             slot_at("__c2tc_record->"), body)
+                   .str(),
                access.live_volatile_field);
   return field.setup +
          WithValueMutation(root, place, slot_type,
@@ -2356,16 +2547,19 @@ std::string Emitter::WithValueMutation(const std::string &root,
                                        const std::string &type,
                                        const std::string &slot,
                                        const std::string &body, bool stored) {
-  auto text = stored
-                  ? std::format("Value<{}> __c2tc_target = {}; ", root, place)
-                  : std::string();
-  text += std::format("RefMut<{}> __c2tc_guard = ({}).deref()->borrow_mut(); "
-                      "{{ {} *_Borrow __c2tc_slot = {}; {} }} "
-                      "c2tc_discard<RefMut<{}>>(__c2tc_guard); ",
-                      root, stored ? "__c2tc_target" : place, type, slot, body,
-                      root);
+  auto text =
+      stored
+          ? llvm::formatv("Value<{0}> __c2tc_target = {1}; ", root, place).str()
+          : std::string();
+  text += llvm::formatv(
+              "RefMut<{0}> __c2tc_guard = ({1}).deref()->borrow_mut(); "
+              "{{ {2} *_Borrow __c2tc_slot = {3}; {4} } "
+              "c2tc_discard<RefMut<{5}>>(__c2tc_guard); ",
+              root, stored ? "__c2tc_target" : place, type, slot, body, root)
+              .str();
   if (stored)
-    text += std::format("c2tc_discard<Value<{}>>(__c2tc_target); ", root);
+    text +=
+        llvm::formatv("c2tc_discard<Value<{0}>>(__c2tc_target); ", root).str();
   return text;
 }
 
@@ -2386,21 +2580,23 @@ std::string Emitter::UpdateValue(AccessInfo access, const std::string &lhs,
     auto inc = update->isIncrementOp();
     if (value_type.isVolatileQualified() && value_type->isRealType()) {
       if (!access.result_used)
-        return std::format("{}({})", inc ? "++" : "--", lhs);
+        return llvm::formatv("{0}({1})", inc ? "++" : "--", lhs).str();
       auto scalar = GetUnboxedTypeAsString(value_type.getUnqualifiedType());
-      auto next =
-          ConvertScalarCast(std::format("__c2tc_old {} 1", inc ? "+" : "-"),
-                            value_type.getUnqualifiedType(), value_type);
-      return std::format("({{ {} __c2tc_old = ({}); {} __c2tc_next = {}; "
-                         "({}) = __c2tc_next; {}; }})",
-                         scalar, lhs, scalar, next, lhs,
-                         update->isPostfix() ? "__c2tc_old" : "__c2tc_next");
+      auto next = ConvertScalarCast(
+          llvm::formatv("__c2tc_old {0} 1", inc ? "+" : "-").str(),
+          value_type.getUnqualifiedType(), value_type);
+      return llvm::formatv("({{ {0} __c2tc_old = ({1}); {2} __c2tc_next = {3}; "
+                           "({4}) = __c2tc_next; {5}; })",
+                           scalar, lhs, scalar, next, lhs,
+                           update->isPostfix() ? "__c2tc_old" : "__c2tc_next")
+          .str();
     }
     if (!value_type->isBooleanType() && !value_type->isEnumeralType()) {
       support_.RequireHeader(inc ? "inc.th" : "dec.th");
-      return std::format("c2tc_{}_{}<{}>(&_Mut ({}))",
-                         update->isPostfix() ? "postfix" : "prefix",
-                         inc ? "inc" : "dec", type, lhs);
+      return llvm::formatv("c2tc_{0}_{1}<{2}>(&_Mut ({3}))",
+                           update->isPostfix() ? "postfix" : "prefix",
+                           inc ? "inc" : "dec", type, lhs)
+          .str();
     }
     auto promoted = value_type->isEnumeralType()
                         ? value_type->castAs<clang::EnumType>()
@@ -2408,13 +2604,16 @@ std::string Emitter::UpdateValue(AccessInfo access, const std::string &lhs,
                               ->getPromotionType()
                         : names_.context().IntTy;
     auto result = ConvertScalarCast(
-        std::format("{} {} 1", ConvertScalarCast(lhs, promoted, value_type),
-                    inc ? "+" : "-"),
+        llvm::formatv("{0} {1} 1", ConvertScalarCast(lhs, promoted, value_type),
+                      inc ? "+" : "-")
+            .str(),
         value_type, promoted);
     if (update->isPostfix() && access.result_used)
-      return std::format("({{ {} __c2tc_old = ({}); ({}) = {}; __c2tc_old; }})",
-                         type, lhs, lhs, result);
-    return std::format("(({}) = {})", lhs, result);
+      return llvm::formatv(
+                 "({{ {0} __c2tc_old = ({1}); ({2}) = {3}; __c2tc_old; })",
+                 type, lhs, lhs, result)
+          .str();
+    return llvm::formatv("(({0}) = {1})", lhs, result).str();
   }
   auto *update = clang::cast<clang::CompoundAssignOperator>(access.operation);
   auto &ctx = names_.context();
@@ -2423,18 +2622,23 @@ std::string Emitter::UpdateValue(AccessInfo access, const std::string &lhs,
       ctx.hasSameUnqualifiedType(value_type,
                                  update->getComputationResultType()) &&
       ctx.hasSameUnqualifiedType(value_type, update->getRHS()->getType()))
-    return std::format("({} {} ({}))", lhs, update->getOpcodeStr().str(), rhs);
-  auto value = std::format(
-      "{} {} ({})",
-      ConvertScalarCast(lhs, update->getComputationLHSType(), value_type),
-      clang::BinaryOperator::getOpcodeStr(
-          clang::BinaryOperator::getOpForCompoundAssignment(
-              update->getOpcode()))
-          .str(),
-      rhs);
-  return std::format("(({}) = {})", lhs,
-                     ConvertScalarCast(std::move(value), value_type,
-                                       update->getComputationResultType()));
+    return llvm::formatv("({0} {1} ({2}))", lhs, update->getOpcodeStr().str(),
+                         rhs)
+        .str();
+  auto value =
+      llvm::formatv(
+          "{0} {1} ({2})",
+          ConvertScalarCast(lhs, update->getComputationLHSType(), value_type),
+          clang::BinaryOperator::getOpcodeStr(
+              clang::BinaryOperator::getOpForCompoundAssignment(
+                  update->getOpcode()))
+              .str(),
+          rhs)
+          .str();
+  return llvm::formatv("(({0}) = {1})", lhs,
+                       ConvertScalarCast(std::move(value), value_type,
+                                         update->getComputationResultType()))
+      .str();
 }
 
 llvm::Expected<std::string>
@@ -2460,15 +2664,16 @@ Emitter::Update(AccessInfo access, const std::string &place,
     auto method = std::string(step->isPostfix() ? "postfix_" : "prefix_") +
                   (step->isIncrementOp() ? "inc" : "dec");
     if (access.path == AccessPath::Direct)
-      return std::format("({}).{}()", place, method);
+      return llvm::formatv("({0}).{1}()", place, method).str();
     if (access.path == AccessPath::ManagedObject ||
         access.path == AccessPath::StaticObject) {
       support_.RequireHeader("rc.th");
       const bool owned = access.path == AccessPath::StaticObject;
-      return std::format("c2tc_value_{}{}<{}>({})", method,
-                         owned ? "_owned" : "",
-                         ConvertPointeeType(access.place->getType()),
-                         owned ? place : "&_Const (" + place + ")");
+      return llvm::formatv("c2tc_value_{0}{1}<{2}>({3})", method,
+                           owned ? "_owned" : "",
+                           ConvertPointeeType(access.place->getType()),
+                           owned ? place : "&_Const (" + place + ")")
+          .str();
     }
   }
   if (auto *compound =
@@ -2485,11 +2690,12 @@ Emitter::Update(AccessInfo access, const std::string &place,
     if (access.path != AccessPath::Direct || bind_native ||
         (pointer_update && (amount->HasSideEffects(names_.context()) ||
                             ReferToCommonVar(access.place, amount)))) {
-      setup = std::format("{} __c2tc_rhs = {}; ",
-                          pointer_update
-                              ? "ptrdiff_t"
-                              : GetUnboxedTypeAsString(amount->getType()),
-                          rhs);
+      setup = llvm::formatv("{0} __c2tc_rhs = {1}; ",
+                            pointer_update
+                                ? "ptrdiff_t"
+                                : GetUnboxedTypeAsString(amount->getType()),
+                            rhs)
+                  .str();
       rhs = "__c2tc_rhs";
     }
   }
@@ -2503,17 +2709,19 @@ Emitter::Update(AccessInfo access, const std::string &place,
             clang::dyn_cast<clang::UnaryOperator>(access.operation))
       delta = step->isIncrementOp() ? "1" : "-1";
     const bool owned = access.path == AccessPath::StaticObject;
-    auto call = std::format("c2tc_value_ptr_advance{}<{}>({}, {})",
-                            owned ? "_owned" : "",
-                            ConvertPointeeType(access.place->getType()),
-                            owned ? place : "&_Const (" + place + ")", delta);
+    auto call = llvm::formatv("c2tc_value_ptr_advance{0}<{1}>({2}, {3})",
+                              owned ? "_owned" : "",
+                              ConvertPointeeType(access.place->getType()),
+                              owned ? place : "&_Const (" + place + ")", delta)
+                    .str();
     if (setup.empty())
       return access.standalone ? call + ";" : call;
     return ScopedAccess(access, setup + call + ";", type);
   }
   if (bind_native) {
-    auto slot = std::format("{}{} *_Borrow __c2tc_slot = &_Mut ({}); ", setup,
-                            type, place);
+    auto slot = llvm::formatv("{0}{1} *_Borrow __c2tc_slot = &_Mut ({2}); ",
+                              setup, type, place)
+                    .str();
     if (pointer_update)
       return ScopedAccess(
           access, slot + PointerMutation(access, "*__c2tc_slot", rhs, type),
@@ -2549,19 +2757,22 @@ std::string Emitter::PointerMutation(AccessInfo access,
                                      const std::string &type) {
   auto receiver = "(" + place + ")";
   auto result = [&](const std::string &value) {
-    return std::format("c2tc_option_insert<{}>(&_Mut __c2tc_result, {});", type,
-                       value);
+    return llvm::formatv("c2tc_option_insert<{0}>(&_Mut __c2tc_result, {1});",
+                         type, value)
+        .str();
   };
   if (const auto *op =
           clang::dyn_cast<clang::UnaryOperator>(access.operation)) {
     if (!access.result_used)
-      return std::format("{}.advance({});", receiver,
-                         op->isIncrementOp() ? 1 : -1);
-    return result(std::format("{}.{}_{}()", receiver,
-                              op->isPostfix() ? "postfix" : "prefix",
-                              op->isIncrementOp() ? "inc" : "dec"));
+      return llvm::formatv("{0}.advance({1});", receiver,
+                           op->isIncrementOp() ? 1 : -1)
+          .str();
+    return result(llvm::formatv("{0}.{1}_{2}()", receiver,
+                                op->isPostfix() ? "postfix" : "prefix",
+                                op->isIncrementOp() ? "inc" : "dec")
+                      .str());
   }
-  auto update = std::format("{}.advance({});", receiver, delta);
+  auto update = llvm::formatv("{0}.advance({1});", receiver, delta).str();
   if (access.result_used)
     update += " " + result(receiver + ".clone()");
   return update;

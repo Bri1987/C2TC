@@ -1,5 +1,4 @@
 #include "converter2/analysis.h"
-
 #include <clang/AST/ParentMapContext.h>
 #include <clang/Basic/Builtins.h>
 #include <clang/Basic/SourceManager.h>
@@ -15,9 +14,34 @@
 #include "converter2/rules/registry.h"
 #include "converter2/source.h"
 #include "rule_call.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2 {
 namespace {
+
+bool IsFlexibleArrayMember(const clang::MemberExpr &member,
+                           const clang::ASTContext &ctx) {
+#if LLVM_VERSION_MAJOR == 15
+  auto *field = clang::cast<clang::FieldDecl>(member.getMemberDecl());
+  if (const auto *array = ctx.getAsConstantArrayType(member.getType())) {
+    const unsigned level = ctx.getLangOpts().StrictFlexArrays;
+    if (level >= 3)
+      return false;
+    if (array->getSize().isZero())
+      return true;
+    if (level == 2 || (level == 1 && array->getSize().ugt(1)))
+      return false;
+  } else if (!ctx.getAsIncompleteArrayType(member.getType())) {
+    return false;
+  }
+  auto field_it = clang::RecordDecl::field_iterator(
+      clang::DeclContext::decl_iterator(field));
+  return ++field_it == field->getParent()->field_end();
+#else
+  return member.isFlexibleArrayMemberLike(
+      ctx, ctx.getLangOpts().getStrictFlexArraysLevel());
+#endif
+}
 
 // The pragma stays in the source, so its implicit visibility attribute
 // does not require a separate declaration rewrite.
@@ -242,8 +266,8 @@ public:
         Fail(tag->getLocation(), "[C2TC-UNSUPPORTED] this record kind or "
                                  "attribute is not supported");
       else if (tag->isCompleteDefinition())
-        Value(rules_.context().getCanonicalTagType(tag), tag->getLocation(),
-              value);
+        Value(llvm_compat::CanonicalTagType(rules_.context(), tag),
+              tag->getLocation(), value);
     } else {
       Fail(decl->getLocation(),
            "[C2TC-UNSUPPORTED] this declaration is not implemented");
@@ -264,7 +288,7 @@ private:
   // 记下第一个不支持的位置。调用方拿到 Error 时不会同时拿到半份分析结果。
   bool Fail(clang::SourceLocation loc, const char *message) {
     error_ = llvm::createStringError(
-        "%s: %s",
+        llvm::inconvertibleErrorCode(), "%s: %s",
         loc.printToString(rules_.context().getSourceManager()).c_str(),
         message);
     return false;
@@ -318,7 +342,7 @@ private:
                   "[C2TC-UNSUPPORTED] this use requires a complete C record "
                   "with supported attributes");
     auto &ctx = rules_.context();
-    const auto canonical = ctx.getCanonicalTagType(definition);
+    const auto canonical = llvm_compat::CanonicalTagType(ctx, definition);
     if (auto known = types_.find(canonical); known != types_.end()) {
       value = known->second;
       types_.try_emplace(type, value);
@@ -639,7 +663,7 @@ private:
          !decl->isStaticLocal() && !external))
       return Fail(decl->getLocation(), "[C2TC-UNSUPPORTED] expected ordinary "
                                        "automatic or static object storage");
-    if (external && !globals_.contains(decl->getCanonicalDecl()))
+    if (external && !globals_.count(decl->getCanonicalDecl()))
       return Fail(decl->getLocation(),
                   "[C2TC-UNSUPPORTED] extern must be defined in this input");
     // A previous file-scope declaration in the combined AST can end up
@@ -740,8 +764,7 @@ private:
                  array_decl &&
                  (array_decl->getType()->isConstantArrayType() ||
                   array_decl->getType()->isVariableArrayType()) &&
-                 (object ||
-                  globals_.contains(array_decl->getCanonicalDecl()))) {
+                 (object || globals_.count(array_decl->getCanonicalDecl()))) {
         access.path = AccessPath::FixedArrayElement;
         access.base = array_ref;
         access.index = index->getIdx();
@@ -765,7 +788,7 @@ private:
       auto *field = clang::cast<clang::FieldDecl>(member->getMemberDecl());
       const bool native_place = CanUseNativePlace(member);
       const auto record =
-          rules_.context().getCanonicalTagType(field->getParent());
+          llvm_compat::CanonicalTagType(rules_.context(), field->getParent());
       const auto representation = types_.lookup(record);
       auto field_type = field->getType();
       access.live_volatile_field =
@@ -833,7 +856,7 @@ private:
           access.path = AccessPath::ManagedObject;
         else if (info.storage == ObjectStorage::Static)
           access.path = AccessPath::StaticObject;
-      } else if (decl && globals_.contains(decl->getCanonicalDecl())) {
+      } else if (decl && globals_.count(decl->getCanonicalDecl())) {
         if (!decl->getType()->isAtomicType())
           access.path = AccessPath::StaticObject;
       } else if (const auto *rule = rules_.GetExprRule(ref);
@@ -966,8 +989,8 @@ private:
       expr = parent->IgnoreParens();
     if (auto *ref = clang::dyn_cast<clang::DeclRefExpr>(expr)) {
       auto *object = clang::dyn_cast<clang::VarDecl>(ref->getDecl());
-      return objects_.contains(object) ||
-             (object && globals_.contains(object->getCanonicalDecl()));
+      return objects_.count(object) ||
+             (object && globals_.count(object->getCanonicalDecl()));
     }
     auto *member = clang::dyn_cast<clang::MemberExpr>(expr);
     if (!member || !member->isArrow())
@@ -1037,9 +1060,7 @@ private:
       return true;
     if (!OwnsRecordArrayField(*member))
       return false;
-    if (CanUseNativePlace(member) ||
-        !member->isFlexibleArrayMemberLike(
-            ctx, ctx.getLangOpts().getStrictFlexArraysLevel()))
+    if (CanUseNativePlace(member) || !IsFlexibleArrayMember(*member, ctx))
       return true;
     // A flexible tail reached through a pointer can span more than the
     // declared header. Keep the allocation-backed decay unless the source
@@ -1170,7 +1191,7 @@ private:
           else
             return Fail(place.getExprLoc(),
                         "checked field has no managed storage");
-        } else if (var && globals_.contains(var->getCanonicalDecl())) {
+        } else if (var && globals_.count(var->getCanonicalDecl())) {
           access.path = AccessPath::StaticObject;
         } else {
           return Fail(place.getExprLoc(),
@@ -1270,8 +1291,9 @@ private:
   }
 
   bool OwnsRecordArrayField(const clang::MemberExpr &member) const {
-    const auto *field = clang::cast<clang::FieldDecl>(member.getMemberDecl());
-    auto record = rules_.context().getCanonicalTagType(field->getParent());
+    auto *field = clang::cast<clang::FieldDecl>(member.getMemberDecl());
+    auto record =
+        llvm_compat::CanonicalTagType(rules_.context(), field->getParent());
     return types_.lookup(record) == ValueRepresentation::OwnedRecord;
   }
 
@@ -1297,7 +1319,7 @@ private:
         result_.objects[object->second].uses.push_back(ref);
         return true;
       }
-      if (decl && globals_.contains(decl->getCanonicalDecl()))
+      if (decl && globals_.count(decl->getCanonicalDecl()))
         return true;
     }
     return Fail(
@@ -1518,7 +1540,7 @@ private:
         decl->getType().isVolatileQualified())
       return Expression(expr, true);
     auto found = objects_.find(decl);
-    if (allow_static_slot && globals_.contains(decl->getCanonicalDecl())) {
+    if (allow_static_slot && globals_.count(decl->getCanonicalDecl())) {
       receiver = AccessReceiver::StaticSlot;
       StaticUse(ref);
       return Spelled(expr) && Spelled(ref);
@@ -1688,11 +1710,11 @@ private:
     if (expr->getType()->isPointerType() ||
         types_.lookup(expr->getType()) == ValueRepresentation::OwnedRecord ||
         result_.literal_slots.size() != literal_count ||
-        std::ranges::any_of(result_.objects | std::views::drop(object_count),
-                            [&](const auto &object) {
-                              return object.OwnsStorage(
-                                  types_.lookup(object.decl->getType()));
-                            }))
+        llvm::any_of(llvm::drop_begin(result_.objects, object_count),
+                     [&](const auto &object) {
+                       return object.OwnsStorage(
+                           types_.lookup(object.decl->getType()));
+                     }))
       result_.expressions.statement_expressions.push_back({expr, value});
     return true;
   }
@@ -2099,8 +2121,8 @@ private:
         clang::dyn_cast<clang::EnumConstantDecl>(flag->getDecl());
     const auto *table = clang::dyn_cast<clang::UnaryOperator>(
         entry->getBase()->IgnoreParenImpCasts());
-    if (!mask || !mask->getName().starts_with("_IS") || !table ||
-        table->getOpcode() != clang::UO_Deref)
+    if (!mask || !std::string_view(mask->getName()).starts_with("_IS") ||
+        !table || table->getOpcode() != clang::UO_Deref)
       return std::nullopt;
     const auto *call = clang::dyn_cast<clang::CallExpr>(
         table->getSubExpr()->IgnoreParenImpCasts());
@@ -2652,7 +2674,8 @@ void PlanStaticInitializers(GlobalObjects &objects) {
     if (auto it = ready.find(key); it != ready.end())
       return it->second;
     ready.try_emplace(key, false);
-    for (const auto &access : objects.at(key).initializer.accesses) {
+    for (const auto &access :
+         llvm_compat::DenseMapAt(objects, key).initializer.accesses) {
       if (access.path != AccessPath::StaticObject)
         continue;
       const auto *root = access.base ? access.base : access.place;
@@ -2687,7 +2710,8 @@ Analysis::Analyze(const clang::FunctionDecl &function) const {
 llvm::Expected<UnitAnalysis> Analysis::AnalyzeUnit(clang::FileID input) const {
   auto &ctx = rules_.context();
   if (ctx.getLangOpts().CPlusPlus || ctx.getDiagnostics().hasErrorOccurred())
-    return llvm::createStringError("expected a successfully parsed C input");
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "expected a successfully parsed C input");
   UnitAnalysis unit;
   unit.input = input;
   std::vector<const clang::Decl *> declarations;
@@ -2708,6 +2732,7 @@ llvm::Expected<UnitAnalysis> Analysis::AnalyzeUnit(clang::FileID input) const {
       if (!definition ||
           ctx.getSourceManager().getFileID(definition->getLocation()) != input)
         return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
             "%s: [C2TC-UNSUPPORTED] global '%s' must be defined in this input",
             var->getLocation().printToString(ctx.getSourceManager()).c_str(),
             var->getNameAsString().c_str());
@@ -2717,7 +2742,8 @@ llvm::Expected<UnitAnalysis> Analysis::AnalyzeUnit(clang::FileID input) const {
   }
   for (const auto *decl : declarations) {
     if (const auto *var = clang::dyn_cast<clang::VarDecl>(decl)) {
-      auto &object = unit.globals.at(var->getCanonicalDecl());
+      auto &object =
+          llvm_compat::DenseMapAt(unit.globals, var->getCanonicalDecl());
       if (object.definition == var) {
         auto initializer =
             FunctionAnalyzer(rules_, boxed_, unit.types, unit.globals)

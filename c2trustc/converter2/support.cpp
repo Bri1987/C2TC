@@ -2,7 +2,6 @@
 // Distributed under the MIT license that can be found in the LICENSE file.
 
 #include "converter2/support.h"
-
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/Builtins.h>
 #include <clang/Basic/SourceManager.h>
@@ -13,6 +12,7 @@
 #include <ranges>
 
 #include "converter2/ast_helpers.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2 {
 namespace {
@@ -381,7 +381,7 @@ std::string Names::ScopedName(const clang::NamedDecl *decl, std::string name) {
 std::string Names::AnonymousName(const clang::TagDecl *decl) {
   if (auto *alias = decl->getTypedefNameForAnonDecl())
     return GetName(alias);
-  const auto type = ctx_.getCanonicalTagType(decl);
+  const auto type = llvm_compat::CanonicalTagType(ctx_, decl);
   for (const auto *candidate : declarations_)
     if (const auto *value = clang::dyn_cast<clang::ValueDecl>(candidate)) {
       auto stored = ctx_.getBaseElementType(value->getType());
@@ -504,7 +504,7 @@ std::string Names::ComputeName(const clang::NamedDecl *decl) {
         continue;
       if (const auto *alias = clang::dyn_cast<clang::TypedefNameDecl>(other);
           alias && ctx_.hasSameType(alias->getUnderlyingType(),
-                                    ctx_.getCanonicalTagType(tag)))
+                                    llvm_compat::CanonicalTagType(ctx_, tag)))
         continue;
       return ScopedName(tag, name + '_' + tag->getKindName().str());
     }
@@ -525,8 +525,7 @@ std::string Names::ComputeName(const clang::NamedDecl *decl) {
   }
   auto name = decl->getNameAsString();
   if (const auto *fn = clang::dyn_cast<clang::FunctionDecl>(decl);
-      fn && !ctx_.getLangOpts().CPlusPlus &&
-      fn->getFormalLinkage() == clang::Linkage::External &&
+      fn && !ctx_.getLangOpts().CPlusPlus && fn->hasExternalFormalLinkage() &&
       IsUserDefinedDecl(fn) &&
       (clang::Builtin::Context::isBuiltinFunc(fn->getName()) ||
        ctx_.getSourceManager().isInSystemHeader(fn->getLocation())))

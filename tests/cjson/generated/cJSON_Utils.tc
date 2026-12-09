@@ -83,7 +83,7 @@ _Safe static int cjson_utils_compare_strings(
   }
 
   for (; refcount_tolower(((int)((string1).read()))) == refcount_tolower(((int)((string2).read())));
-      (void)(string1).advance(1), (string2).advance(1)) {
+       (void)(string1).advance(1), (string2).advance(1)) {
     if (((int)((string1).read())) == '\0') {
       int __c2tc_return_4 = 0;
       return __c2tc_return_4;
@@ -110,7 +110,7 @@ _Safe static int cjson_utils_compare_pointers(
   }
 
   for (; (((int)((name).read())) != '\0') && (((int)((pointer).read())) != '\0') && (((int)((pointer).read())) != '/');
-      (void)(name).advance(1), (pointer).advance(1)) /* compare until next '/' */
+       (void)(name).advance(1), (pointer).advance(1)) /* compare until next '/' */
   {
     if (((int)((pointer).read())) == '~') {
       /* check for escaped '~' (~0) and '/' (~1) */
@@ -319,7 +319,7 @@ _Safe static int cjson_utils_decode_array_index_from_pointer(
 
   for (position = 0; (((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) >= '0') &&
                      (((int)((pointer).read_at((ptrdiff_t)(0)))) <= '9');
-      position++) {
+       position++) {
     parsed_index = (10 * parsed_index) +
                    (size_t)(((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) - '0');
   }
@@ -796,18 +796,18 @@ _Safe static int cjson_utils_compare_json(Ptr<cJSON> a, Ptr<cJSON> b, const int 
              }
            }
          });
-        ((!((a).is_null()))) && ((!((b).is_null()))); ({
-          C2TC_EXPR_SCOPE {
-            {
-              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a));
-              a = __c2tc_rhs;
-            }
-            {
-              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b));
-              b = __c2tc_rhs;
-            }
-          }
-        })) {
+         ((!((a).is_null()))) && ((!((b).is_null()))); ({
+           C2TC_EXPR_SCOPE {
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a));
+               a = __c2tc_rhs;
+             }
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b));
+               b = __c2tc_rhs;
+             }
+           }
+         })) {
       cJSON_bool identical = cjson_utils_compare_json((a).clone(), (b).clone(), case_sensitive);
       if (!identical) {
         int __c2tc_return_6 = ((cJSON_bool)0);
@@ -839,18 +839,18 @@ _Safe static int cjson_utils_compare_json(Ptr<cJSON> a, Ptr<cJSON> b, const int 
              }
            }
          });
-        ((!((a).is_null()))) && ((!((b).is_null()))); ({
-          C2TC_EXPR_SCOPE {
-            {
-              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a));
-              a = __c2tc_rhs;
-            }
-            {
-              Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b));
-              b = __c2tc_rhs;
-            }
-          }
-        })) {
+         ((!((a).is_null()))) && ((!((b).is_null()))); ({
+           C2TC_EXPR_SCOPE {
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(a));
+               a = __c2tc_rhs;
+             }
+             {
+               Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(b));
+               b = __c2tc_rhs;
+             }
+           }
+         })) {
       cJSON_bool identical = ((cJSON_bool)0);
       /* compare object keys */
       if (cjson_utils_compare_strings(
@@ -1562,7 +1562,7 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
              to_child = __c2tc_rhs;
            }
          })),
-        index++) {
+         index++) {
       cjson_utils_compose_patch((patches).clone(),
           c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "add")), (path).clone(),
           c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "-")), (to_child).clone());

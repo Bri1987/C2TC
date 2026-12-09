@@ -35,21 +35,26 @@ ParseBodyFragmentsJSON(const llvm::json::Array &arr) {
   for (auto &frag : arr) {
     auto *frag_obj = frag.getAsObject();
     if (!frag_obj)
-      return llvm::createStringError("expected a rule body fragment object");
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "expected a rule body fragment object");
     if (auto str = frag_obj->getString("text")) {
       result.push_back(TextFragment{str->str()});
     } else if (auto *ph = frag_obj->getObject("placeholder")) {
       const auto index = ph->getInteger("arg");
       if (!index || !std::in_range<unsigned>(*index))
-        return llvm::createStringError("invalid rule argument index");
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "invalid rule argument index");
       // Previously generated TrustC rules wrote "access": "move".
-      if (ph->get("access") && ph->getString("access") != "move")
-        return llvm::createStringError("unsupported rule argument access");
+      const auto access = ph->getString("access");
+      if (ph->get("access") && (!access || *access != "move"))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "unsupported rule argument access");
       result.push_back(PlaceholderFragment{static_cast<unsigned>(*index)});
     } else if (frag_obj->get("va_args")) {
       result.push_back(VaArgsFragment{});
     } else {
-      return llvm::createStringError("unsupported rule body fragment: %s",
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "unsupported rule body fragment: %s",
                                      llvm::formatv("{0}", frag).str().c_str());
     }
   }
@@ -136,9 +141,10 @@ llvm::Expected<ExprRule> ParseExprRuleJSON(const llvm::json::Object &obj) {
   if (ir.returns_place &&
       (ir.is_extern || ir.is_unsafe_call ||
        !ir.return_type.is_refcount_pointer ||
-       !llvm::StringRef(ir.return_type.type).starts_with("Ptr<") ||
+       !std::string_view(ir.return_type.type).starts_with("Ptr<") ||
        !ir.params.empty() || !ir.canCallDirectly(0)))
-    return llvm::createStringError("invalid place rule");
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "invalid place rule");
   if (const auto *array = obj.getObject("array_borrow")) {
     auto function = array->getString("function");
     const auto *params = array->getArray("params");
@@ -147,7 +153,8 @@ llvm::Expected<ExprRule> ParseExprRuleJSON(const llvm::json::Object &obj) {
         ir.is_unsafe_call || params->size() != ir.params.size() ||
         !ir.canCallDirectly(params->size()) ||
         (*discard && !ir.return_type.is_refcount_pointer))
-      return llvm::createStringError("invalid array borrow rule");
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "invalid array borrow rule");
     ArrayBorrow borrow{function->str(), {}, *discard};
     for (const auto &param : *params) {
       auto mode = llvm::StringSwitch<std::optional<ArrayArgument>>(
@@ -157,13 +164,15 @@ llvm::Expected<ExprRule> ParseExprRuleJSON(const llvm::json::Object &obj) {
                       .Case("write", ArrayArgument::Write)
                       .Default(std::nullopt);
       if (!mode)
-        return llvm::createStringError("invalid array borrow argument mode");
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "invalid array borrow argument mode");
       borrow.params.push_back(*mode);
     }
     if (std::ranges::all_of(borrow.params, [](auto mode) {
           return mode == ArrayArgument::Value;
         }))
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "array borrow rule needs a borrowed argument");
     ir.array_borrow = std::move(borrow);
   }

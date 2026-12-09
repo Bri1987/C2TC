@@ -21,6 +21,7 @@
 #include <mach-o/dyld.h>
 #endif
 
+#include <llvm/Config/llvm-config.h>
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/Error.h>
 
@@ -298,8 +299,13 @@ static bool WriteOutput(const fs::path &path, std::string code, bool format,
   if (format) {
     auto style = clang::format::getLLVMStyle();
     style.ColumnLimit = 120;
+#if LLVM_VERSION_MAJOR == 15
+    style.AlignAfterOpenBracket = clang::format::FormatStyle::BAS_DontAlign;
+    style.SortIncludes = clang::format::FormatStyle::SI_Never;
+#else
     style.AlignAfterOpenBracket = false;
     style.SortIncludes.Enabled = false;
+#endif
     // Expression scopes expand to if (1), including inside GNU expressions.
     style.IfMacros.push_back("C2TC_EXPR_SCOPE");
     auto replacements = clang::format::reformat(

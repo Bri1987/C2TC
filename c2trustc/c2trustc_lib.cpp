@@ -3,7 +3,13 @@
 
 #include "c2trustc_lib.h"
 
+#include <llvm/Config/llvm-config.h>
+
+#if LLVM_VERSION_MAJOR == 15
+#include <clang/Driver/Options.h>
+#else
 #include <clang/Options/Options.h>
+#endif
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/CompilationDatabase.h>
 #include <clang/Tooling/Syntax/Tokens.h>
@@ -38,6 +44,13 @@ std::filesystem::path TargetRulesDirectory(const std::string &rules_dir) {
 
 namespace c2 = converter2;
 using TokenCollector = clang::syntax::TokenCollector;
+#if LLVM_VERSION_MAJOR == 15
+using clang::driver::getDriverOptTable;
+namespace driver_options = clang::driver::options;
+#else
+using clang::getDriverOptTable;
+namespace driver_options = clang::options;
+#endif
 
 c2::TokenDigest TokenDigest(const clang::syntax::TokenBuffer &tokens) {
   return c2::ExpandedTokenDigest(tokens, c2::RulesLoader::kRuleBufferName);
@@ -71,10 +84,11 @@ void ReplayFeatureTestMacros(clang::CompilerInstance &ci,
     if (!macro || macro->isFunctionLike())
       continue;
     auto location = macro->getDefinitionLoc();
-    const auto [file, offset] = sm.getDecomposedLoc(location);
+    const auto decomposed = sm.getDecomposedLoc(location);
     const bool source_defined =
         std::ranges::any_of(inputs, [&](const auto &input) {
-          return input.file == file && offset < input.original.size();
+          return input.file == decomposed.first &&
+                 decomposed.second < input.original.size();
         });
     if (!source_defined &&
         !(replay_command_line && sm.isWrittenInCommandLineFile(location)))
@@ -121,12 +135,14 @@ Converter2Frontend(c2::RuleCatalog &catalog, ProcessInput process,
           auto convert = [&]() -> llvm::Error {
             if (ci.getLangOpts().CPlusPlus)
               return llvm::createStringError(
+                  llvm::inconvertibleErrorCode(),
                   "[C2TC-UNSUPPORTED] Input must be C source.");
             c2::Source source(ci.getSourceManager(), ci.getLangOpts(),
                               source_line_marker, origins);
             for (const auto &input : inputs) {
               if (input.pragma_operator.isValid())
                 return llvm::createStringError(
+                    llvm::inconvertibleErrorCode(),
                     "%s: [C2TC-UNSUPPORTED] pragma operator cannot be "
                     "normalized",
                     input.pragma_operator.printToString(ci.getSourceManager())
@@ -189,11 +205,13 @@ ReadOriginalC(const clang::tooling::CompilationDatabase &database) {
   const auto commands = database.getAllCompileCommands();
   if (commands.size() != 1)
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "converter2 unsafe can copy one C source to --o; build multi-file C "
         "inputs with their original compilation database");
   auto path = AbsoluteInput(commands.front());
   if (!path.ends_with(".c"))
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "[C2TC-UNSUPPORTED] Input must be C source.");
   auto source = llvm::MemoryBuffer::getFile(path);
   if (!source)
@@ -226,8 +244,8 @@ CompositionDriverOptions(const clang::tooling::CommandLineArguments &args,
     argv.push_back(arg.c_str());
   unsigned missing_index, missing_count;
   const auto parsed =
-      clang::getDriverOptTable().ParseArgs(argv, missing_index, missing_count);
-  using namespace clang::options;
+      getDriverOptTable().ParseArgs(argv, missing_index, missing_count);
+  using namespace driver_options;
   std::vector<bool> removed(args.size());
   if (strip_pic) {
     for (const auto *arg :
@@ -248,9 +266,9 @@ CompositionDriverOptions(const clang::tooling::CommandLineArguments &args,
       removed[index] = true;
   }
   clang::tooling::CommandLineArguments result;
-  for (const auto &[index, arg] : llvm::enumerate(args))
-    if (!removed[index])
-      result.push_back(arg);
+  for (const auto &arg : llvm::enumerate(args))
+    if (!removed[arg.index()])
+      result.push_back(arg.value());
   return result;
 }
 
@@ -267,16 +285,16 @@ ComparableOptions(const clang::tooling::CompileCommand &command,
     for (const auto &arg : llvm::drop_begin(args))
       argv.push_back(arg.c_str());
     unsigned missing_index, missing_count;
-    const auto parsed = clang::getDriverOptTable().ParseArgs(
-        argv, missing_index, missing_count);
-    for (const auto *input : parsed.filtered(clang::options::OPT_INPUT))
+    const auto parsed =
+        getDriverOptTable().ParseArgs(argv, missing_index, missing_count);
+    for (const auto *input : parsed.filtered(driver_options::OPT_INPUT))
       if ((directory / input->getValue()).lexically_normal() == absolute)
         source_arguments[input->getIndex() + 1] = true;
   }
   std::vector<std::string> options;
-  for (const auto &[index, arg] : llvm::enumerate(args))
-    if (!source_arguments[index] && arg != "-c")
-      options.push_back(arg);
+  for (const auto &arg : llvm::enumerate(args))
+    if (!source_arguments[arg.index()] && arg.value() != "-c")
+      options.push_back(arg.value());
   // The combined parse can use any TU's working directory when its include
   // search paths resolve to the same locations.
   for (size_t i = 0; i < options.size(); ++i) {
@@ -301,7 +319,8 @@ WithoutUserIncludeOptions(const clang::tooling::CommandLineArguments &args,
     llvm::StringRef arg = args[i];
     if (arg == "-I" && i + 1 < args.size()) {
       arg = args[++i];
-    } else if (arg == "-I-" || !arg.starts_with("-I") || arg == "-I") {
+    } else if (arg == "-I-" || !std::string_view(arg).starts_with("-I") ||
+               arg == "-I") {
       result.push_back(arg.str());
       continue;
     } else {
@@ -322,7 +341,8 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
                   SourceLineFiles *source_lines) {
   const auto commands = database.getAllCompileCommands();
   if (commands.empty())
-    return llvm::createStringError("compilation database has no inputs");
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "compilation database has no inputs");
   std::vector<std::string> files;
   std::vector<std::string> first_includes, shared_includes;
   const auto options = WithoutUserIncludeOptions(
@@ -344,6 +364,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
     const auto comparable = CompositionDriverOptions(unit_options, true, &pic);
     if (!file.ends_with(".c") || WithoutMacroOptions(comparable, {}) != shared)
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "combined conversion requires C files with common language, target "
           "and system include options");
     different_macros |= comparable != first_options;
@@ -371,6 +392,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
   std::ranges::sort(files);
   if (std::adjacent_find(files.begin(), files.end()) != files.end())
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "combined conversion needs one command per file");
   struct Input {
     std::string normalized;
@@ -405,13 +427,15 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
         auto unit = index(ci, main);
         if (unit == std::ssize(files))
           return llvm::createStringError(
+              llvm::inconvertibleErrorCode(),
               "cannot identify input in compilation database");
         for (const auto &input : inputs) {
           if (auto entry = sm.getFileEntryRefForID(input.file)) {
             auto [snapshot, fresh] = snapshots.try_emplace(
                 input_path(ci, *entry), input.original.str());
             if (!fresh && snapshot->second != input.original)
-              return llvm::createStringError("source changed while collecting "
+              return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                             "source changed while collecting "
                                              "inputs: %s (%zu and %zu bytes)",
                                              snapshot->first.c_str(),
                                              snapshot->second.size(),
@@ -438,12 +462,14 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
     clang::tooling::ClangTool collect(database, {file});
     ConfigureDirectoryTool(collect);
     if (collect.run(&read))
-      return llvm::createStringError("failed to collect C translation units");
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "failed to collect C translation units");
   }
   for (const auto &[path, snapshot] : snapshots) {
     auto current = llvm::MemoryBuffer::getFile(path);
     if (!current || (*current)->getBuffer() != snapshot)
-      return llvm::createStringError("source changed between parses: %s",
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "source changed between parses: %s",
                                      path.c_str());
   }
   composition.PrepareNames();
@@ -456,7 +482,8 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
         auto main = ci.getSourceManager().getMainFileID();
         auto unit = index(ci, main);
         if (unit == std::ssize(files))
-          return llvm::createStringError("[C2TC-INTERNAL] cannot identify the "
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "[C2TC-INTERNAL] cannot identify the "
                                          "translation unit being composed");
         // Every normalized unit must replay under the same search paths as
         // the final parse. A shared path can otherwise shadow a retained
@@ -464,6 +491,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
         if (inputs.size() != 1 || TokenDigest(std::move(collector).consume()) !=
                                       captured[unit].tokens)
           return llvm::createStringError(
+              llvm::inconvertibleErrorCode(),
               different_includes
                   ? "[C2TC-UNSUPPORTED] shared -I paths change header lookup "
                     "or "
@@ -499,7 +527,8 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
     ConfigureDirectoryTool(compose, true);
     compose.mapVirtualFile(files[i], captured[i].normalized);
     if (compose.run(&rewrite))
-      return llvm::createStringError("failed to compose C translation units");
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "failed to compose C translation units");
   }
   std::string combined;
   std::vector<c2::SourceLine> combined_lines;
@@ -546,7 +575,8 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
       source_lines ? llvm::StringRef(source_lines->marker) : llvm::StringRef(),
       layout ? &layout->lines() : &combined_lines);
   if (emit.run(&finish))
-    return llvm::createStringError("failed to convert combined C source");
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "failed to convert combined C source");
   return llvm::Error::success();
 }
 
@@ -597,6 +627,7 @@ std::string TranspileSrc(std::string_view cc_code, Model model,
         if (error)
           return error;
         return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
             "preprocessor normalization left an external user input");
       }
       llvm::consumeError(std::move(error));
@@ -613,6 +644,7 @@ std::string TranspileSrc(std::string_view cc_code, Model model,
     if (expected_tokens &&
         TokenDigest(std::move(collector).consume()) != *expected_tokens)
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "preprocessed tokens changed on the second parse");
     return EmitConverter2(ci, source, catalog, rs_code);
   };
@@ -641,7 +673,8 @@ LoadDatabase(std::string_view build_dir) {
   auto db =
       clang::tooling::CompilationDatabase::loadFromDirectory(build_dir, error);
   if (!db)
-    return llvm::createStringError("%s", error.c_str());
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   error.c_str());
   return db;
 }
 

@@ -15,12 +15,12 @@
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/ErrorHandling.h>
+#include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 
 #include <cassert>
 #include <filesystem>
-#include <format>
 #include <ranges>
 #include <string>
 #include <unordered_set>
@@ -30,6 +30,7 @@
 #include "converter2/rules/decls.h"
 #include "converter2/rules/registry.h"
 #include "logging.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2::RulesLoader {
 
@@ -147,11 +148,16 @@ private:
     if (!ctx_.getLangOpts().CPlusPlus)
       if (const auto *value = llvm::dyn_cast<clang::EnumConstantDecl>(decl)) {
         auto *owner = clang::cast<clang::EnumDecl>(value->getDeclContext());
-        AddType(owner->getTypedefNameForAnonDecl()
-                    ? ctx_.getTypedefType(clang::ElaboratedTypeKeyword::None,
-                                          {},
-                                          owner->getTypedefNameForAnonDecl())
-                    : ctx_.getCanonicalTagType(owner));
+        if (const auto *alias = owner->getTypedefNameForAnonDecl()) {
+#if LLVM_VERSION_MAJOR == 15
+          AddType(ctx_.getTypedefType(alias));
+#else
+          AddType(ctx_.getTypedefType(clang::ElaboratedTypeKeyword::None, {},
+                                      alias));
+#endif
+        } else {
+          AddType(llvm_compat::CanonicalTagType(ctx_, owner));
+        }
       }
     if (const auto *fn = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
       for (const auto *redecl : fn->redecls()) {
@@ -209,8 +215,8 @@ private:
       }
       return;
     }
-    if (const auto *enum_decl = type->getAsEnumDecl()) {
-      return AddType(enum_decl->getIntegerType());
+    if (const auto *enumeration = type->getAs<clang::EnumType>()) {
+      return AddType(enumeration->getDecl()->getIntegerType());
     }
     if (type->isRecordType()) {
       if (auto *record = type->getAsCXXRecordDecl()) {
@@ -267,8 +273,12 @@ private:
         clang::TemplateArgumentLoc(clang::TemplateArgument(type),
                                    ctx_.getTrivialTypeSourceInfo(type, loc)));
     auto instance = sema_.CheckTemplateIdType(
+#if LLVM_VERSION_MAJOR == 15
+        clang::TemplateName(traits), loc, args);
+#else
         clang::ElaboratedTypeKeyword::None, clang::TemplateName(traits), loc,
         args, /*Scope=*/nullptr, /*ForNestedNameSpecifier=*/false);
+#endif
     if (instance.isNull() || !sema_.isCompleteType(loc, instance) ||
         trial.failed()) {
       return;
@@ -297,7 +307,9 @@ private:
       case clang::TemplateArgument::Integral:
       case clang::TemplateArgument::NullPtr:
       case clang::TemplateArgument::Declaration:
+#if LLVM_VERSION_MAJOR != 15
       case clang::TemplateArgument::StructuralValue:
+#endif
       case clang::TemplateArgument::Expression:
       case clang::TemplateArgument::Template:
         break;
@@ -318,21 +330,29 @@ std::string WrapRule(const llvm::json::Object &rule, bool is_cxx) {
   auto dir = rule.getString("dir")->str();
   auto text = rule.getString("text")->str();
   if (!is_cxx) {
-    return std::format("#define {0} cpp2rust_rules_{1}_{0}\n{2}#undef {0}\n",
-                       rule.getString("name")->str(), dir, text);
+    return llvm::formatv("#define {0} cpp2rust_rules_{1}_{0}\n{2}#undef {0}\n",
+                         rule.getString("name")->str(), dir, text)
+        .str();
   }
-  return std::format(
-      "namespace cpp2rust_rules {{\nnamespace cpp2rust_rules_{} {{\n{}}}\n}}\n",
-      dir, text);
+  return llvm::formatv("namespace cpp2rust_rules {{\nnamespace "
+                       "cpp2rust_rules_{0} {{\n{1}}\n}\n",
+                       dir, text)
+      .str();
 }
 
 unsigned CxxStandard(const clang::LangOptions &opts) {
+#if LLVM_VERSION_MAJOR == 15
+  if (opts.CPlusPlus2b) {
+    return 23;
+  }
+#else
   if (opts.CPlusPlus26) {
     return 26;
   }
   if (opts.CPlusPlus23) {
     return 23;
   }
+#endif
   if (opts.CPlusPlus20) {
     return 20;
   }
@@ -401,7 +421,7 @@ static std::string NameKey(const clang::NamedDecl *decl) {
     }
   }
   std::string key;
-  for (const auto &scope : scopes | std::views::reverse) {
+  for (const auto &scope : llvm::reverse(scopes)) {
     key += scope + '/';
   }
   return key + decl->getNameAsString();
@@ -535,9 +555,11 @@ std::string TypeKey(clang::QualType type) {
       alias && !type.getCanonicalType()->getAsTagDecl()) {
     return DeclKey(alias->getDecl());
   }
+#if LLVM_VERSION_MAJOR != 15
   if (auto sugar = type->getAs<clang::PredefinedSugarType>()) {
     return sugar->getIdentifier()->getName().str();
   }
+#endif
   if (auto builtin = type->getAs<clang::BuiltinType>()) {
     return builtin->getName(clang::PrintingPolicy(clang::LangOptions())).str();
   }
@@ -600,9 +622,10 @@ void PragmaHandler::HandlePragma(clang::Preprocessor &PP,
   std::ranges::sort(user_macros);
   std::string prefix;
   for (const auto &name : user_macros)
-    prefix += std::format("#pragma push_macro(\"{0}\")\n#undef {0}\n", name);
-  for (const auto &name : user_macros | std::views::reverse)
-    text += std::format("#pragma pop_macro(\"{}\")\n", name);
+    prefix +=
+        llvm::formatv("#pragma push_macro(\"{0}\")\n#undef {0}\n", name).str();
+  for (const auto &name : llvm::reverse(user_macros))
+    text += llvm::formatv("#pragma pop_macro(\"{0}\")\n", name).str();
   text.insert(0, prefix);
   log() << "rules loaded for this translation unit:\n" << text;
   auto rules_file = src_mgr.createFileID(

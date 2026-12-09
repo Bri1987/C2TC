@@ -43,7 +43,7 @@ def check(rules_dir):
             assert 'function' not in rule, 'obsolete function-only target binding'
             origin, line = rule['_origin'].rsplit(':', 1)
             declaration = (ROOT.parent / origin).read_text().splitlines()[int(line) - 1]
-            binding = ROOT / path.parent.name / f'bindings_{path.stem.removeprefix("ir_")}.tc'
+            binding = ROOT / path.parent.name / f'bindings_{path.stem[len("ir_"):]}.tc'
             # 真实编译已校验该 include；允许直接依赖原生系统头，不强制另建转发 .th。
             assert rule['include'] == binding_header(binding), (path, name)
             assert ROOT.parent / origin == binding, (path, name, origin)

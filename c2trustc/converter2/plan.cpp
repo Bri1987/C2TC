@@ -1,5 +1,4 @@
 #include "converter2/plan.h"
-
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Lex/Lexer.h>
@@ -12,6 +11,7 @@
 
 #include "converter2/ast_helpers.h"
 #include "converter2/source.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2 {
 namespace {
@@ -20,7 +20,7 @@ bool EndsWithReturn(const clang::Stmt *statement,
   if (statement == lowered)
     return false;
   if (auto *body = clang::dyn_cast<clang::CompoundStmt>(statement)) {
-    for (auto *tail : std::views::reverse(body->body()))
+    for (auto *tail : llvm::reverse(body->body()))
       if (!clang::isa<clang::NullStmt>(tail))
         return EndsWithReturn(tail, lowered);
     return false;
@@ -316,7 +316,7 @@ public:
       auto parents = ctx_.getParents(loc);
       while (parents.size() == 1) {
         if (auto *field = parents[0].get<clang::FieldDecl>()) {
-          if (records_.contains(field->getParent()) &&
+          if (records_.count(field->getParent()) &&
               field->getParent()->getParentFunctionOrMethod())
             return Add(Tokens(loc.getSourceRange()),
                        loc.getType().getCanonicalType(), 1);
@@ -333,13 +333,28 @@ public:
     auto *decl = loc.getDecl();
     return !decl->getIdentifier() || Name(decl, loc.getNameLoc());
   }
+#if LLVM_VERSION_MAJOR == 15
+  bool TraverseElaboratedTypeLoc(clang::ElaboratedTypeLoc loc) {
+    auto record = loc.getNamedTypeLoc().getAs<clang::RecordTypeLoc>();
+    if (record && !record.isDefinition() &&
+        loc.getElaboratedKeywordLoc().isValid() &&
+        !ctx_.getSourceManager().isInSystemHeader(
+            record.getDecl()->getLocation()) &&
+        OwnedRecord(*record.getDecl()))
+      return Add(Tokens(loc.getSourceRange()), loc.getType(), 1);
+    return RecursiveASTVisitor::TraverseElaboratedTypeLoc(loc);
+  }
+#endif
+
   bool VisitRecordTypeLoc(clang::RecordTypeLoc loc) {
     auto *decl = loc.getDecl();
     if (ctx_.getSourceManager().isInSystemHeader(decl->getLocation()))
       return true;
+#if LLVM_VERSION_MAJOR != 15
     if (OwnedRecord(*decl) && !loc.isDefinition() &&
         loc.getElaboratedKeywordLoc().isValid())
       return Add(Tokens(loc.getLocalSourceRange()), loc.getType(), 1);
+#endif
     return !decl->getIdentifier() || Name(decl, loc.getNameLoc());
   }
   bool VisitRecordDecl(clang::RecordDecl *decl) {
@@ -455,6 +470,10 @@ public:
   }
   bool VisitTypeLoc(clang::TypeLoc loc) {
     auto type = loc.getType();
+#if LLVM_VERSION_MAJOR == 15
+    if (auto elaborated = loc.getAs<clang::ElaboratedTypeLoc>())
+      type = elaborated.getNamedTypeLoc().getType();
+#endif
     if (!clang::isa<clang::BuiltinType, clang::TypedefType, clang::EnumType,
                     clang::PointerType, clang::FunctionProtoType,
                     clang::FunctionNoProtoType, clang::AtomicType,
@@ -554,10 +573,10 @@ private:
         require_variadic(op.cursor.operation->getType());
     for (const auto &call : expressions.function_calls)
       if (call.fixed_count &&
-          !unit_.native_format_types.contains(call.callee->getType()
-                                                  ->getPointeeType()
-                                                  .getCanonicalType()
-                                                  .getTypePtrOrNull()))
+          !unit_.native_format_types.count(call.callee->getType()
+                                               ->getPointeeType()
+                                               .getCanonicalType()
+                                               .getTypePtrOrNull()))
         for (auto *arg :
              llvm::drop_begin(call.operation->arguments(), *call.fixed_count))
           require_variadic(arg->getType());
@@ -594,7 +613,7 @@ private:
   }
 
   bool OwnedRecord(const clang::RecordDecl &decl) const {
-    return unit_.types.lookup(ctx_.getCanonicalTagType(&decl)) ==
+    return unit_.types.lookup(llvm_compat::CanonicalTagType(ctx_, &decl)) ==
            ValueRepresentation::OwnedRecord;
   }
   struct Entry {
@@ -1289,10 +1308,11 @@ private:
       ids.try_emplace(label, static_cast<unsigned>(ids.size() + 1));
     }
     for (const auto *jump : facts.jumps)
-      regions[blocks.at(jump->getLabel())].push_back(jump);
+      regions[llvm_compat::DenseMapAt(blocks, jump->getLabel())].push_back(
+          jump);
 
     for (const auto *label : lifted) {
-      auto *block = blocks.at(label);
+      auto *block = llvm_compat::DenseMapAt(blocks, label);
       auto *child = ChildIn(*label->getStmt(), *block);
       if (!child ||
           !KeepsOwners(facts, child->getBeginLoc(), label->getLocation()))
@@ -1335,7 +1355,7 @@ private:
       const auto *label = jump->getLabel();
       if (targets.insert(label).second && lifted.contains(label)) {
         const auto *child = ChildIn(*label->getStmt(), block);
-        entries[child].push_back({ids.at(label), label});
+        entries[child].push_back({llvm_compat::DenseMapAt(ids, label), label});
         first = std::min(
             first, std::find(block.body_begin(), block.body_end(), child));
       }
@@ -1390,7 +1410,8 @@ private:
           if (auto *label = clang::dyn_cast<clang::LabelStmt>(head)) {
             if (targets.contains(label->getDecl()) &&
                 !lifted.contains(label->getDecl())) {
-              arm.labels.push_back(ids.at(label->getDecl()));
+              arm.labels.push_back(
+                  llvm_compat::DenseMapAt(ids, label->getDecl()));
               ++matched;
             }
             head = label->getSubStmt();
@@ -1427,7 +1448,7 @@ private:
     finish_arm(end);
     for (auto *jump : jumps)
       if (!Add(clang::tooling::getExtendedRange(*jump, clang::tok::semi, ctx_),
-               JumpTo{ids.at(jump->getLabel()),
+               JumpTo{llvm_compat::DenseMapAt(ids, jump->getLabel()),
                       lifted.contains(jump->getLabel())},
                0))
         return false;
@@ -1466,7 +1487,8 @@ private:
       if (!var || var->isImplicit() ||
           ctx_.getSourceManager().getFileID(var->getLocation()) != unit_.input)
         continue;
-      const auto &object = unit_.globals.at(var->getCanonicalDecl());
+      const auto &object =
+          llvm_compat::DenseMapAt(unit_.globals, var->getCanonicalDecl());
       const bool define = var == object.definition;
       if (define && !Expressions(object.initializer))
         return false;
@@ -1737,7 +1759,8 @@ private:
   }
   bool Fail(clang::SourceLocation loc, const char *message) {
     error_ = llvm::createStringError(
-        "%s: %s", loc.printToString(ctx_.getSourceManager()).c_str(), message);
+        llvm::inconvertibleErrorCode(), "%s: %s",
+        loc.printToString(ctx_.getSourceManager()).c_str(), message);
     return false;
   }
   bool Name(const clang::NamedDecl *decl, clang::SourceLocation loc) {
@@ -1771,7 +1794,7 @@ private:
     if (!located) {
       auto detail = llvm::toString(located.takeError());
       error_ = llvm::createStringError(
-          "%s: %s",
+          llvm::inconvertibleErrorCode(), "%s: %s",
           range.getBegin().printToString(ctx_.getSourceManager()).c_str(),
           detail.c_str());
       return false;

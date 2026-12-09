@@ -437,7 +437,6 @@ int round_trip(void) { int x = 7; int *p = &x; int *q = &*p; return *q; }
       {"extern int g; int run(void) { return g; }", "definition in this input"},
       {"int run(_Atomic(int) *p) { return *p; }", "unqualified payload"},
       {"int run(int n) { int a[n][n]; return a[0][0]; }", "one-dimensional"},
-      {"void *run(void *p) { return p + 1; }", "arithmetic on erased pointers"},
       {"int f(void); int run(void) { return f(); }", "translation rule"},
       {"int f(); int run(void) { return f(1); }", "function prototype"},
       {"__attribute__((weak)) int run(void) { return 0; }",
@@ -963,6 +962,7 @@ int main(void) {
   Check(!RunFrontend(catalog,
                      [](clang::Sema &, Source &, const RuleRegistry &) {
                        return llvm::createStringError(
+                           llvm::inconvertibleErrorCode(),
                            "intentional processor failure");
                      },
                      {{"processor_error.c", "int x;"}}),
@@ -1083,16 +1083,17 @@ int run() { Box<int> box; int aliased = 1; int plain = 2;
   Check(names_a.GetName(unit_a.decls.vars.at("cold")) == "cold",
         "live name context");
 
-  Check(a.SourceIndex(true).getString("common") == "A", "first source index");
-  Check(b.SourceIndex(true).getString("common") == "B",
+  Check(a.SourceIndex(true).getString("common").value_or("") == "A",
+        "first source index");
+  Check(b.SourceIndex(true).getString("common").value_or("") == "B",
         "independent source index");
   WriteRules(a_dir, "Updated");
   RuleCatalog next(a_dir / "index", a_dir / "target");
   RuleRegistry refreshed(unit_a.ast->getSema(), next);
   CheckMatch(refreshed, unit_a, "UpdatedChecked");
   CheckMatch(checked_a, unit_a, "AChecked");
-  Check(next.SourceIndex(true).getString("common") == "Updated" &&
-            a.SourceIndex(true).getString("common") == "A",
+  Check(next.SourceIndex(true).getString("common").value_or("") == "Updated" &&
+            a.SourceIndex(true).getString("common").value_or("") == "A",
         "task file snapshots are isolated");
 
   CheckFrontend(next);

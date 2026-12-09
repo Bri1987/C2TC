@@ -13,6 +13,7 @@ llvm::Expected<Result> Convert(const RuleRegistry &rules, const Source &source,
                                clang::FileID input, Names &names, Emit emit) {
   if (&rules.context() != &names.context())
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "[C2TC-INTERNAL] conversion requires a single AST context");
   auto unit = Analysis(rules).AnalyzeUnit(input);
   if (!unit)

@@ -1,8 +1,9 @@
-#include <format>
+#include <llvm/Support/FormatVariadic.h>
 
 #include "converter2/ast_helpers.h"
 #include "converter2/emit/emitter.h"
 #include "converter2/rules/registry.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2::emit {
 std::string Emitter::GetUnboxedTypeAsString(clang::QualType type) {
@@ -28,8 +29,9 @@ std::string Emitter::GetUnboxedTypeAsString(clang::QualType type) {
     return ConvertFunctionPointerType(type);
   if (const auto *array = names_.context().getAsArrayType(type)) {
     support_.RequireHeader("rc.th");
-    return std::format("FixedArray<{}>",
-                       GetUnboxedTypeAsString(array->getElementType()));
+    return llvm::formatv("FixedArray<{0}>",
+                         GetUnboxedTypeAsString(array->getElementType()))
+        .str();
   }
   if (type->isPointerType()) {
     if (type->isVoidPointerType()) {
@@ -37,8 +39,9 @@ std::string Emitter::GetUnboxedTypeAsString(clang::QualType type) {
       return "AnyPtr";
     }
     support_.RequireHeader("rc.th");
-    return std::format("Ptr<{}>",
-                       GetUnboxedTypeAsString(type->getPointeeType()));
+    return llvm::formatv("Ptr<{0}>",
+                         GetUnboxedTypeAsString(type->getPointeeType()))
+        .str();
   }
   if (type->isBooleanType())
     return "_Bool";
@@ -95,14 +98,17 @@ void Emitter::ForwardSignatureType(clang::QualType type) {
     return ForwardSignatureType(type->getPointeeType());
   if (auto *record = type->getAsRecordDecl()) {
     auto name = Name(record->getCanonicalDecl());
-    support_.AddFunctionTypeForward(std::format(
-        "{}{} {};\n", OwnedRecord(type) ? "_Owned " : "",
-        record->isUnion() && !OwnedRecord(type) ? "union" : "struct", name));
+    support_.AddFunctionTypeForward(
+        llvm::formatv(
+            "{0}{1} {2};\n", OwnedRecord(type) ? "_Owned " : "",
+            record->isUnion() && !OwnedRecord(type) ? "union" : "struct", name)
+            .str());
   } else if (auto *enumeration = type->getAs<clang::EnumType>()) {
     auto *decl = enumeration->getDecl();
     support_.AddFunctionTypeForward(
-        std::format("enum {}: {};\n", EnumName(decl),
-                    GetUnboxedTypeAsString(decl->getIntegerType())));
+        llvm::formatv("enum {0}: {1};\n", EnumName(decl),
+                      GetUnboxedTypeAsString(decl->getIntegerType()))
+            .str());
   }
 }
 
@@ -119,7 +125,9 @@ std::string Emitter::ConvertFunctionPointerType(clang::QualType type) {
       canonical->getPointeeType()->castAs<clang::FunctionProtoType>();
   auto native = native_format_types_.find(prototype);
   std::string parameters;
-  for (auto [i, parameter] : llvm::enumerate(prototype->param_types())) {
+  for (const auto &param : llvm::enumerate(prototype->param_types())) {
+    const auto i = param.index();
+    const auto parameter = param.value();
     ForwardSignatureType(parameter);
     if (!parameters.empty())
       parameters += ", ";
@@ -137,20 +145,22 @@ std::string Emitter::ConvertFunctionPointerType(clang::QualType type) {
   ForwardSignatureType(result);
   std::string attribute;
   if (native != native_format_types_.end())
-    attribute = std::format("__attribute__((format(printf, {}, {}))) ",
-                            native->second + 1, native->second + 2);
+    attribute = llvm::formatv("__attribute__((format(printf, {0}, {1}))) ",
+                              native->second + 1, native->second + 2)
+                    .str();
   support_.AddFunctionTypedef(
-      std::format("typedef {}_Safe {} (*{})({});\n", attribute,
-                  GetUnboxedTypeAsString(result), name,
-                  parameters.empty() ? "void" : parameters));
+      llvm::formatv("typedef {0}_Safe {1} (*{2})({3});\n", attribute,
+                    GetUnboxedTypeAsString(result), name,
+                    parameters.empty() ? "void" : parameters)
+          .str());
   return name;
 }
 
 bool Emitter::OwnedRecord(clang::QualType type) const {
   const auto *record = type->getAsRecordDecl();
-  return record &&
-         types_.lookup(names_.context().getCanonicalTagType(record)) ==
-             ValueRepresentation::OwnedRecord;
+  return record && types_.lookup(llvm_compat::CanonicalTagType(names_.context(),
+                                                               record)) ==
+                       ValueRepresentation::OwnedRecord;
 }
 
 bool Emitter::OwnsValue(clang::QualType type) const {
@@ -277,19 +287,23 @@ std::string Emitter::PointerReprProvider(clang::QualType pointee,
   ForwardSignatureType(pointee);
   const auto name = RecordReprName(*record) + "_pointer";
   const auto guard = "__C2TC_DEFINED_" + name;
-  const auto signature = std::format(
-      "_Safe C2TCByteRepr<Ptr<{}>> {}::ops(const This *_Borrow this)", element,
-      name);
+  const auto signature =
+      llvm::formatv(
+          "_Safe C2TCByteRepr<Ptr<{0}>> {1}::ops(const This *_Borrow this)",
+          element, name)
+          .str();
   auto declaration =
-      std::format("#ifndef {0}\n#define {0}\ntypedef struct {1} {{ unsigned "
-                  "char unused; }} {1};\n{2};\n#endif\n",
-                  guard, name, signature);
+      llvm::formatv("#ifndef {0}\n#define {0}\ntypedef struct {1} {{ unsigned "
+                    "char unused; } {1};\n{2};\n#endif\n",
+                    guard, name, signature)
+          .str();
   support_.AddPrivateReprDeclaration(declaration);
   private_reprs_->providers[*owner].try_emplace(
       name, PrivatePointerReprs::Provider{
                 std::move(declaration),
-                std::format("{} {{ return c2tc_byte_repr_ops<{}>(); }}\n",
-                            signature, direct)});
+                llvm::formatv("{0} {{ return c2tc_byte_repr_ops<{1}>(); }\n",
+                              signature, direct)
+                    .str()});
   return name;
 }
 
@@ -305,8 +319,9 @@ std::string Emitter::GetByteReprProvider(clang::QualType type,
     auto element = ConvertPointeeType(type);
     return PointerReprProvider(
         pointee, element,
-        std::format("C2TCPointerByteRepr<{}, {}>", element,
-                    GetByteReprProvider(pointee, element)));
+        llvm::formatv("C2TCPointerByteRepr<{0}, {1}>", element,
+                      GetByteReprProvider(pointee, element))
+            .str());
   }
   if (auto *array = names_.context().getAsIncompleteArrayType(type))
     return "C2TCIncompleteArrayByteRepr<" +
@@ -316,9 +331,10 @@ std::string Emitter::GetByteReprProvider(clang::QualType type,
     auto size = names_.context().getTypeSizeInChars(type).getQuantity();
     support_.RequireByteSize(size);
     auto element = array->getElementType();
-    return std::format("C2TCArrayByteRepr<{}, {}, __c2tc_ByteSize_{}>",
-                       GetUnboxedTypeAsString(element),
-                       GetByteReprProvider(element), size);
+    return llvm::formatv("C2TCArrayByteRepr<{0}, {1}, __c2tc_ByteSize_{2}>",
+                         GetUnboxedTypeAsString(element),
+                         GetByteReprProvider(element), size)
+        .str();
   }
   if (auto *record = type->getAsRecordDecl()) {
     if (const auto *rule = rules_.GetByteReprRule(type)) {
@@ -349,7 +365,7 @@ std::string Emitter::BorrowByteRepr(const std::string &repr) {
 
 std::string Emitter::LayoutType(const clang::RecordDecl &record) {
   auto *decl = record.getCanonicalDecl();
-  auto type = names_.context().getCanonicalTagType(decl);
+  auto type = llvm_compat::CanonicalTagType(names_.context(), decl);
   auto name = Name(decl);
   if (const auto *rule = rules_.GetNativeRecordRule(type))
     return rule->type_info.type;
@@ -417,7 +433,8 @@ llvm::Expected<std::string> Emitter::Render(CTypeTest test,
   if (!index)
     return index.takeError();
   support_.RequireHeader("cctype/cctype.th");
-  return std::format("refcount_ctype_test({}, {})", *index, test.mask);
+  return llvm::formatv("refcount_ctype_test({0}, {1})", *index, test.mask)
+      .str();
 }
 
 llvm::Expected<std::string> Emitter::Render(DeducedType deduced,
@@ -450,9 +467,10 @@ llvm::Expected<std::string> Emitter::Render(const PointerTypedefs &group,
       continue;
     if (!text.empty())
       text += "; ";
-    text +=
-        std::format("typedef {}{} {}", type.isConstQualified() ? "const " : "",
-                    GetUnboxedTypeAsString(type), Name(alias));
+    text += llvm::formatv("typedef {0}{1} {2}",
+                          type.isConstQualified() ? "const " : "",
+                          GetUnboxedTypeAsString(type), Name(alias))
+                .str();
   }
   return text;
 }

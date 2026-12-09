@@ -8,12 +8,16 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/Basic/OperatorKinds.h>
 #include <clang/Lex/Lexer.h>
-#include <clang/Sema/EnterExpressionEvaluationContext.h>
 #include <clang/Sema/Overload.h>
 #include <clang/Sema/Template.h>
 #include <clang/Sema/TemplateDeduction.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallBitVector.h>
+#include <llvm/Config/llvm-config.h>
+
+#if LLVM_VERSION_MAJOR != 15
+#include <clang/Sema/EnterExpressionEvaluationContext.h>
+#endif
 
 #include <cassert>
 #include <compare>
@@ -210,14 +214,22 @@ clang::FunctionDecl *deduce(clang::Sema &sema,
   SemaTrial trial(sema);
   clang::FunctionDecl *specialization = nullptr;
   clang::sema::TemplateDeductionInfo info(rule->getLocation());
-  auto result = sema.DeduceTemplateArguments(
-      rule, explicit_args.size() ? &explicit_args : nullptr, operands,
-      specialization, info, false, false, false, clang::QualType(),
-      clang::Expr::Classification(), false,
-      [](llvm::ArrayRef<clang::QualType>, bool) { return false; });
-  return result == clang::TemplateDeductionResult::Success && !trial.failed()
-             ? specialization
-             : nullptr;
+  auto *explicit_list = explicit_args.size() ? &explicit_args : nullptr;
+#if LLVM_VERSION_MAJOR == 15
+  const bool success = sema.DeduceTemplateArguments(
+                           rule, explicit_list, operands, specialization, info,
+                           false, [](llvm::ArrayRef<clang::QualType>) {
+                             return false;
+                           }) == clang::Sema::TDK_Success;
+#else
+  const bool success =
+      sema.DeduceTemplateArguments(
+          rule, explicit_list, operands, specialization, info, false, false,
+          false, clang::QualType(), clang::Expr::Classification(), false,
+          [](llvm::ArrayRef<clang::QualType>, bool) { return false; }) ==
+      clang::TemplateDeductionResult::Success;
+#endif
+  return success && !trial.failed() ? specialization : nullptr;
 }
 
 const clang::Expr *
@@ -421,13 +433,20 @@ const clang::NamedDecl *MoreSpecialized(clang::Sema &sema,
     return a_tmpl && !b_tmpl ? b : nullptr;
   }
   SemaTrial trial(sema);
-  auto better = sema.getMoreSpecializedTemplate(
-      a_tmpl, b_tmpl, use->getBeginLoc(), clang::TPOC_Call,
-      getOperands(sema.Context, use).size());
-  if (!better) {
-    better = sema.getMoreSpecializedTemplate(a_tmpl, b_tmpl, use->getBeginLoc(),
-                                             clang::TPOC_Conversion, 0);
-  }
+  auto order = [&](clang::TemplatePartialOrderingContext context,
+                   unsigned argument_count) {
+#if LLVM_VERSION_MAJOR == 15
+    return sema.getMoreSpecializedTemplate(a_tmpl, b_tmpl, use->getBeginLoc(),
+                                           context, argument_count,
+                                           argument_count);
+#else
+    return sema.getMoreSpecializedTemplate(a_tmpl, b_tmpl, use->getBeginLoc(),
+                                           context, argument_count);
+#endif
+  };
+  auto better = order(clang::TPOC_Call, getOperands(sema.Context, use).size());
+  if (!better)
+    better = order(clang::TPOC_Conversion, 0);
   if (better == a_tmpl) {
     return a;
   }

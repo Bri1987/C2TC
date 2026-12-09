@@ -2,7 +2,7 @@
 // Distributed under the MIT license that can be found in the LICENSE file.
 
 #include "converter2/ast_helpers.h"
-
+#include "llvm_compat.h"
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclFriend.h>
@@ -24,8 +24,9 @@ bool SupportsBitFieldBytes(const clang::FieldDecl &field) {
   const auto &ctx = field.getASTContext();
   return field.isBitField() && field.getIdentifier() &&
          !field.getType().isVolatileQualified() &&
-         field.getBitWidthValue() != 0 &&
-         field.getBitWidthValue() <= ctx.getTypeSize(ctx.UnsignedLongLongTy);
+         llvm_compat::BitWidth(field) != 0 &&
+         llvm_compat::BitWidth(field) <=
+             ctx.getTypeSize(ctx.UnsignedLongLongTy);
 }
 
 std::optional<clang::CharUnits>
@@ -423,7 +424,11 @@ void DefineImplicitMembers(clang::Sema &sema, clang::CXXRecordDecl *decl) {
     clang::DiagnosticErrorTrap errors(sema.getDiagnostics());
     {
       clang::Sema::GlobalEagerInstantiationScope instantiations(
+#if LLVM_VERSION_MAJOR == 15
+          sema, /*Enabled=*/true);
+#else
           sema, /*Enabled=*/true, /*AtEndOfTU=*/false);
+#endif
       definer();
       instantiations.perform();
     }

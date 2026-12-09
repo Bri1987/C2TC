@@ -4,12 +4,12 @@
 #include <clang/Tooling/Syntax/Tokens.h>
 #include <clang/Tooling/Transformer/SourceCode.h>
 #include <llvm/ADT/STLExtras.h>
+#include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/SHA256.h>
 
 #include <algorithm>
 #include <filesystem>
-#include <format>
 #include <system_error>
 #include <vector>
 
@@ -126,7 +126,7 @@ Source::AddFile(clang::FileID file, llvm::StringRef original,
       clang::SrcMgr::C_User)
     return Error("system and injected rule buffers are not user input");
   auto buffer = sm_.getBufferDataOrNone(file);
-  if (!buffer || !buffer->starts_with(original))
+  if (!buffer || !std::string_view(*buffer).starts_with(original))
     return Error("[C2TC-INTERNAL] original input does not match the parsed "
                  "buffer prefix");
   auto [it, inserted] = originals_.try_emplace(
@@ -206,8 +206,9 @@ std::string Source::WithOriginalLine(clang::SourceLocation loc,
   }
   // Keep these comments through formatting. The writer sets the final file
   // and line for the reset once the generated layout is known.
-  return std::format("\n{}{} {}\n{}\n{}end\n", line_marker_.str(),
-                     position.line, position.file, text, line_marker_.str());
+  return llvm::formatv("\n{0}{1} {2}\n{3}\n{4}end\n", line_marker_.str(),
+                       position.line, position.file, text, line_marker_.str())
+      .str();
 }
 
 llvm::Error Source::CheckPlainInput(clang::FileID file) const {
@@ -217,6 +218,7 @@ llvm::Error Source::CheckPlainInput(clang::FileID file) const {
         "[C2TC-INTERNAL] source file has no registered original input");
   if (auto macro = original->second.first_macro; macro.isValid())
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "%s: [C2TC-UNSUPPORTED] macro expansion in the input is not supported",
         macro.printToString(sm_).c_str());
   const auto &system_includes = original->second.system_includes;
@@ -226,7 +228,8 @@ llvm::Error Source::CheckPlainInput(clang::FileID file) const {
                           &SystemInclude::hash) == system_includes.end() &&
         !(directive.Preserve() &&
           llvm::is_contained(original->second.active_pragmas, directive.hash)))
-      return llvm::createStringError("%s: [C2TC-UNSUPPORTED] user preprocessor "
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "%s: [C2TC-UNSUPPORTED] user preprocessor "
                                      "directives are not supported",
                                      directive.hash.printToString(sm_).c_str());
   return llvm::Error::success();
@@ -248,7 +251,7 @@ Source::NormalizePreprocessor(clang::FileID file,
     unsigned begin;
     unsigned end;
     clang::FileID content;
-    clang::OptionalFileEntryRef skipped;
+    std::optional<clang::FileEntryRef> skipped;
   };
   const auto start = sm_.getLocForStartOfFile(file);
   std::vector<SourceEdit> edits;
@@ -320,6 +323,7 @@ Source::NormalizePreprocessor(clang::FileID file,
         directive.pragma == Pragma::Message)
       continue;
     return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
         "%s: [C2TC-UNSUPPORTED] preprocessor directive cannot be normalized",
         directive.hash.printToString(sm_).c_str());
   }
@@ -351,9 +355,10 @@ Source::NormalizePreprocessor(clang::FileID file,
     if (!text)
       return text.takeError();
     if (includes) {
-      auto entry = include.skipped ? include.skipped
-                                   : sm_.getFileEntryRefForID(include.content);
-      llvm::SmallString<256> path(entry->getName());
+      const auto entry = include.skipped
+                             ? *include.skipped
+                             : *sm_.getFileEntryRefForID(include.content);
+      llvm::SmallString<256> path(entry.getName());
       sm_.getFileManager().makeAbsolutePath(path);
       starts.push_back(
           {include.begin,
@@ -449,6 +454,7 @@ Source::IsolatePragmas(clang::FileID file, std::string text,
     else if (directive.action == "pop") {
       if (depth == 0)
         return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
             "%s: [C2TC-UNSUPPORTED] unmatched pragma pop cannot be isolated "
             "across translation units",
             directive.hash.printToString(sm_).c_str());

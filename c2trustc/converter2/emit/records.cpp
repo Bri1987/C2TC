@@ -1,12 +1,12 @@
 #include <clang/AST/RecordLayout.h>
 #include <clang/Basic/TargetInfo.h>
-
-#include <format>
+#include <llvm/Support/FormatVariadic.h>
 
 #include "converter2/ast_helpers.h"
 #include "converter2/emit/emitter.h"
 #include "converter2/rules/registry.h"
 #include "generator/record.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2::emit {
 // FieldPath 只处理字段链；SelectField 负责嵌套下标的单次求值。
@@ -24,8 +24,8 @@ std::string Emitter::FieldPath(const AccessInfo &access) {
 }
 
 bool Emitter::HasFieldName(const clang::FieldDecl &field) const {
-  return field.getIdentifier() ||
-         OwnedRecord(names_.context().getCanonicalTagType(field.getParent()));
+  return field.getIdentifier() || OwnedRecord(llvm_compat::CanonicalTagType(
+                                      names_.context(), field.getParent()));
 }
 
 llvm::Expected<Emitter::FieldSelection>
@@ -39,8 +39,8 @@ Emitter::SelectField(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
   bool native_array = false;
   for (const auto &step : access.projection) {
     if (auto *part = std::get_if<const clang::FieldDecl *>(&step)) {
-      native_array = !OwnedRecord(
-          names_.context().getCanonicalTagType((*part)->getParent()));
+      native_array = !OwnedRecord(llvm_compat::CanonicalTagType(
+          names_.context(), (*part)->getParent()));
       if (HasFieldName(**part)) {
         if (!selection.path.empty())
           selection.path += selection.element ? "->" : ".";
@@ -58,7 +58,8 @@ Emitter::SelectField(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
     clang::Expr::EvalResult constant;
     if (!index->EvaluateAsInt(constant, names_.context())) {
       auto name = "__c2tc_field_index_" + std::to_string(next++);
-      selection.setup += std::format("size_t {} = {}; ", name, offset);
+      selection.setup +=
+          llvm::formatv("size_t {0} = {1}; ", name, offset).str();
       offset = std::move(name);
     }
     const bool write = access.kind != AccessKind::Read;
@@ -68,17 +69,21 @@ Emitter::SelectField(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
           sub->getBase()->IgnoreParenImpCasts()->getType());
       if (!array)
         return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
             "[C2TC-UNSUPPORTED] native projection needs a fixed array");
       support_.RequireHeader("libc2tc_macros.th");
-      selection.path += std::format("[C2TC_NATIVE_ARRAY_INDEX({}, {})]",
-                                    array->getSize().getLimitedValue(), offset);
+      selection.path +=
+          llvm::formatv("[C2TC_NATIVE_ARRAY_INDEX({0}, {1})]",
+                        array->getSize().getLimitedValue(), offset)
+              .str();
       selection.element = false;
     } else {
-      selection.path += std::format("{}{}({})",
-                                    selection.path.empty() ? ""
-                                    : selection.element    ? "->"
-                                                           : ".",
-                                    write ? "get_mut" : "get", offset);
+      selection.path +=
+          llvm::formatv("{0}{1}({2})",
+                        selection.path.empty() ? ""
+                                               : selection.element ? "->" : ".",
+                        write ? "get_mut" : "get", offset)
+              .str();
       selection.element = true;
     }
   }
@@ -127,7 +132,7 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
     auto definition = Render(record, range, edits);
     if (!definition)
       return definition.takeError();
-    auto type = names_.context().getCanonicalTagType(record.decl);
+    auto type = llvm_compat::CanonicalTagType(names_.context(), record.decl);
     auto &definitions = fn ? local_records_[fn] : embedded_records_;
     definitions += *definition + "\n";
     return embedded ? GetUnboxedTypeAsString(type) : std::string();
@@ -146,8 +151,8 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
     if (!original)
       return original.takeError();
     if (packed)
-      original->insert(0, GetUnboxedTypeAsString(
-                              names_.context().getCanonicalTagType(decl)) +
+      original->insert(0, GetUnboxedTypeAsString(llvm_compat::CanonicalTagType(
+                              names_.context(), decl)) +
                               " ");
     if (!packed && !decl->getIdentifier() &&
         moved_records_.contains(decl->getCanonicalDecl())) {
@@ -193,12 +198,14 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
   const auto &layout = names_.context().getASTRecordLayout(decl);
   if (decl->isUnion()) {
     support_.RequireHeader("va_args.th");
-    text += std::format("FixedArray<unsigned char> __bytes;\n"
-                        "~{}({} this) {{}}\n}};\n",
-                        name, name);
+    text += llvm::formatv("FixedArray<unsigned char> __bytes;\n"
+                          "~{0}({1} this) {{}\n};\n",
+                          name, name)
+                .str();
     return text + DeclareByteRepr(*decl, record.owned) +
-           std::format("C2TC_DERIVE_UNION_NAMED({}, {}, {})\n", name,
-                       layout.getSize().getQuantity(), RecordReprName(*decl));
+           llvm::formatv("C2TC_DERIVE_UNION_NAMED({0}, {1}, {2})\n", name,
+                         layout.getSize().getQuantity(), RecordReprName(*decl))
+               .str();
   }
   const auto char_width = names_.context().getCharWidth();
   bool overwrite_byte = true;
@@ -224,6 +231,7 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
     const bool bit_field = field->isBitField();
     if (bit_field && record.byte_repr && !SupportsBitFieldBytes(*field))
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "[C2TC-UNSUPPORTED] byte representation requires named non-volatile "
           "bit-fields of supported width");
     if (!record.owned)
@@ -250,6 +258,7 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
         record.owned && source_type.isVolatileQualified();
     if (volatile_field && record.byte_repr)
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "[C2TC-UNSUPPORTED] volatile record fields require live storage");
     // Qualify the generated source lvalue accesses, not the storage
     // moved internally by Rc and RefCell.
@@ -259,17 +268,19 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
     if (record.owned) {
       text += type + " " + member;
       if (bit_field)
-        text += " : " + std::to_string(field->getBitWidthValue());
+        text += " : " + std::to_string(llvm_compat::BitWidth(*field));
       text += ";\n";
     }
     auto initial = ConvertFieldInit(storage_type, nullptr, {});
     if (!initial)
       return initial.takeError();
-    auto copy =
-        source_type->isIncompleteArrayType() ? *initial
-        : OwnsValue(source_type)
-            ? std::format("c2tc_clone<{}>(&_Const this->{})", type, member)
-            : "this->" + member;
+    auto copy = source_type->isIncompleteArrayType()
+                    ? *initial
+                    : OwnsValue(source_type)
+                          ? llvm::formatv("c2tc_clone<{0}>(&_Const this->{1})",
+                                          type, member)
+                                .str()
+                          : "this->" + member;
     auto width =
         names_.context().getTypeSizeInChars(storage_type).getQuantity();
     auto kind = bit_field                     ? "BitField"
@@ -284,10 +295,11 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
     std::string repr;
     if (record.byte_repr) {
       if (bit_field)
-        repr = std::format("(struct C2TCBitFieldLayout){{{}, {}, {}, {}}}",
-                           bit_offset, field->getBitWidthValue(),
-                           names_.context().getTargetInfo().isBigEndian(),
-                           source_type->isSignedIntegerOrEnumerationType());
+        repr = llvm::formatv("(struct C2TCBitFieldLayout){{{0}, {1}, {2}, {3}}",
+                             bit_offset, llvm_compat::BitWidth(*field),
+                             names_.context().getTargetInfo().isBigEndian(),
+                             source_type->isSignedIntegerOrEnumerationType())
+                   .str();
       else
         repr = ByteRepr(storage_type);
     }
@@ -296,28 +308,32 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
                       std::move(copy), kind, std::move(repr)});
   }
   if (record.owned)
-    text += std::format("~{}({} this) {{}}\n}};\n", name, name);
+    text += llvm::formatv("~{0}({1} this) {{}\n};\n", name, name).str();
   if (record.byte_repr)
     text += DeclareByteRepr(*decl, record.owned);
   text += macros::EmitFields(name, fields);
   if (record.owned)
-    text += std::format("C2TC_DEFINE_DEFAULT(({}), __c2tc_{}_fields)\n"
-                        "C2TC_DEFINE_CLONE(({}), __c2tc_{}_fields)\n",
-                        name, name, name, name);
+    text += llvm::formatv("C2TC_DEFINE_DEFAULT(({0}), __c2tc_{1}_fields)\n"
+                          "C2TC_DEFINE_CLONE(({2}), __c2tc_{3}_fields)\n",
+                          name, name, name, name)
+                .str();
   if (record.layout) {
     if (native_arrays)
       text += NativeRecordLayout(*decl);
     else
-      text += std::format("C2TC_DEFINE_RECORD(({}), {}, __c2tc_{}_fields{})\n",
-                          name, layout.getSize().getQuantity(), name,
-                          fields.size() < 2 ? "" : "_search");
+      text += llvm::formatv(
+                  "C2TC_DEFINE_RECORD(({0}), {1}, __c2tc_{2}_fields{3})\n",
+                  name, layout.getSize().getQuantity(), name,
+                  fields.size() < 2 ? "" : "_search")
+                  .str();
   }
   if (record.byte_repr)
-    text += std::format("C2TC_DEFINE_BYTE_REPR(({}), {}, __c2tc_{}_fields{})\n"
-                        "C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED({}, {})\n",
-                        name, layout.getSize().getQuantity(), name,
-                        overwrite_byte ? ", true" : "", name,
-                        RecordReprName(*decl));
+    text += llvm::formatv(
+                "C2TC_DEFINE_BYTE_REPR(({0}), {1}, __c2tc_{2}_fields{3})\n"
+                "C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED({4}, {5})\n",
+                name, layout.getSize().getQuantity(), name,
+                overwrite_byte ? ", true" : "", name, RecordReprName(*decl))
+                .str();
   if (record.variadic)
     text += VariadicRecord(*decl, true);
   return text;
@@ -330,13 +346,15 @@ std::string Emitter::VariadicRecord(const clang::RecordDecl &decl,
   auto name = LayoutType(decl);
   std::string text;
   if (!has_alias)
-    text = std::format(
-        "\ntypedef {} {};\n",
-        GetUnboxedTypeAsString(names_.context().getCanonicalTagType(&decl)),
-        name);
+    text = llvm::formatv("\ntypedef {0} {1};\n",
+                         GetUnboxedTypeAsString(llvm_compat::CanonicalTagType(
+                             names_.context(), &decl)),
+                         name)
+               .str();
   return text +
-         std::format("\nC2TC_DEFINE_VA_ARG_ATTR(__attribute__((weak)), {})\n",
-                     name);
+         llvm::formatv(
+             "\nC2TC_DEFINE_VA_ARG_ATTR(__attribute__((weak)), {0})\n", name)
+             .str();
 }
 
 std::string Emitter::DeclareByteRepr(const clang::RecordDecl &decl,
@@ -344,15 +362,17 @@ std::string Emitter::DeclareByteRepr(const clang::RecordDecl &decl,
   support_.RequireHeader("libc2tc_macros.th");
   auto name = LayoutType(decl);
   auto guard = "__C2TC_REPR_DECLARE_" + name;
-  auto text = std::format("\n#ifndef {}\n#define {}\n", guard, guard);
+  auto text = llvm::formatv("\n#ifndef {0}\n#define {1}\n", guard, guard).str();
   if (!owned)
-    text += std::format(
-        "typedef {} {};\n",
-        GetUnboxedTypeAsString(names_.context().getCanonicalTagType(&decl)),
-        name);
-  return text +
-         std::format("C2TC_DECLARE_RECORD_BYTE_REPR_NAMED({}, {})\n#endif\n",
-                     name, RecordReprName(decl));
+    text += llvm::formatv("typedef {0} {1};\n",
+                          GetUnboxedTypeAsString(llvm_compat::CanonicalTagType(
+                              names_.context(), &decl)),
+                          name)
+                .str();
+  return text + llvm::formatv(
+                    "C2TC_DECLARE_RECORD_BYTE_REPR_NAMED({0}, {1})\n#endif\n",
+                    name, RecordReprName(decl))
+                    .str();
 }
 
 uint64_t Emitter::FieldOffset(const clang::FieldDecl &field) const {
@@ -385,7 +405,11 @@ Emitter::GetFixedFieldType(const clang::FieldDecl &field) const {
   auto width = ctx.getTypeSizeInChars(element).getQuantity();
   return ctx.getConstantArrayType(
       element, llvm::APInt(64, width ? available / width : 0), nullptr,
+#if LLVM_VERSION_MAJOR == 15
+      clang::ArrayType::Normal, 0);
+#else
       clang::ArraySizeModifier::Normal, 0);
+#endif
 }
 
 std::string Emitter::NativeRecordLayout(const clang::RecordDecl &record) {
@@ -396,9 +420,11 @@ std::string Emitter::NativeRecordLayout(const clang::RecordDecl &record) {
   auto fields =
       names_.Helper(name + "_layout_fields",
                     "native-fields:" + names_.GetID(record.getCanonicalDecl()));
-  auto text = std::format(
-      "\ntypedef {} {};\n#define {}(F, C)",
-      GetUnboxedTypeAsString(ctx.getCanonicalTagType(&record)), name, fields);
+  auto text = llvm::formatv("\ntypedef {0} {1};\n#define {2}(F, C)",
+                            GetUnboxedTypeAsString(
+                                llvm_compat::CanonicalTagType(ctx, &record)),
+                            name, fields)
+                  .str();
   auto append = [&](auto &&self, const clang::RecordDecl &parent,
                     uint64_t base) -> void {
     for (auto *field : parent.fields()) {
@@ -414,18 +440,20 @@ std::string Emitter::NativeRecordLayout(const clang::RecordDecl &record) {
       auto kind = type->isArrayType()    ? "CArray"
                   : type->isRecordType() ? "Record"
                                          : "Value";
-      text += std::format(" F(C, {}, ({}), {}, {}, {})", kind,
-                          type->isArrayType() ? ArrayElementType(type)
-                                              : GetUnboxedTypeAsString(type),
-                          Name(field), offset,
-                          ctx.getTypeSizeInChars(type).getQuantity());
+      text += llvm::formatv(" F(C, {0}, ({1}), {2}, {3}, {4})", kind,
+                            type->isArrayType() ? ArrayElementType(type)
+                                                : GetUnboxedTypeAsString(type),
+                            Name(field), offset,
+                            ctx.getTypeSizeInChars(type).getQuantity())
+                  .str();
     }
   };
   append(append, record, 0);
   return text +
-         std::format("\nC2TC_DEFINE_NATIVE_RECORD({}, {}, {})\n", name,
-                     ctx.getASTRecordLayout(&record).getSize().getQuantity(),
-                     fields);
+         llvm::formatv("\nC2TC_DEFINE_NATIVE_RECORD({0}, {1}, {2})\n", name,
+                       ctx.getASTRecordLayout(&record).getSize().getQuantity(),
+                       fields)
+             .str();
 }
 
 llvm::Expected<std::string>
@@ -456,7 +484,7 @@ Emitter::ConvertFieldInit(clang::QualType type, const clang::Expr *init,
                                      !OwnedRecord(type));
         if (!item)
           return item.takeError();
-        members += std::format(".{} = {}, ", Name(field), *item);
+        members += llvm::formatv(".{0} = {1}, ", Name(field), *item).str();
       }
       return "((" + name + "){" + members + "})";
     }
@@ -475,12 +503,15 @@ llvm::Expected<std::string> Emitter::Render(const RecordFields &group,
     auto type = field->getType();
     auto name = Name(field);
     if (auto *array = names_.context().getAsConstantArrayType(type))
-      text += std::format("{} {}[{}]",
-                          GetUnboxedTypeAsString(array->getElementType()), name,
-                          array->getSize().getLimitedValue());
+      text += llvm::formatv("{0} {1}[{2}]",
+                            GetUnboxedTypeAsString(array->getElementType()),
+                            name, array->getSize().getLimitedValue())
+                  .str();
     else
-      text += std::format("{}{} {}", type.isConstQualified() ? "const " : "",
-                          GetUnboxedTypeAsString(type), name);
+      text +=
+          llvm::formatv("{0}{1} {2}", type.isConstQualified() ? "const " : "",
+                        GetUnboxedTypeAsString(type), name)
+              .str();
   }
   return text;
 }

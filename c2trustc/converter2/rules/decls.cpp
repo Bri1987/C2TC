@@ -8,6 +8,7 @@
 #include <clang/Sema/Template.h>
 #include <clang/Sema/TemplateDeduction.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/Config/llvm-config.h>
 
 #include <cassert>
 #include <optional>
@@ -64,6 +65,54 @@ std::optional<std::vector<clang::TemplateArgument>>
 DeduceFromType(clang::Sema &sema, clang::TemplateParameterList *params,
                clang::QualType pattern, clang::QualType actual) {
   SemaTrial trial(sema);
+#if LLVM_VERSION_MAJOR == 15
+  auto &ctx = sema.Context;
+  if (!pattern->isDependentType()) {
+    if (!ctx.hasSameType(pattern, actual))
+      return std::nullopt;
+    return std::vector<clang::TemplateArgument>(params->size());
+  }
+
+  // Clang 15 exposes deduction from a type through partial specializations.
+  // Model template<class> struct Matcher and Matcher<Pattern> off the AST.
+  auto loc = params->getTemplateLoc();
+  auto *scope = ctx.getTranslationUnitDecl();
+  clang::LocalInstantiationScope instantiation(sema);
+  const clang::MultiLevelTemplateArgumentList substitutions;
+  auto *copied = sema.SubstTemplateParams(params, scope, substitutions);
+  if (!copied || trial.failed())
+    return std::nullopt;
+  constexpr auto tag = clang::TTK_Struct;
+  auto *name = &ctx.Idents.get("__c2tc_type_pattern");
+  auto *record = clang::CXXRecordDecl::Create(ctx, tag, scope, loc, loc, name);
+  clang::NamedDecl *param = clang::TemplateTypeParmDecl::Create(
+      ctx, record, loc, loc, 0, 0, nullptr, true, false);
+  auto *primary_params =
+      clang::TemplateParameterList::Create(ctx, loc, loc, param, loc, nullptr);
+  auto *primary = clang::ClassTemplateDecl::Create(ctx, scope, loc, name,
+                                                   primary_params, record);
+  record->setDescribedClassTemplate(primary);
+
+  const clang::TemplateArgument argument(pattern.getCanonicalType());
+  clang::TemplateArgumentListInfo written(loc, loc);
+  written.addArgument({clang::TemplateArgument(pattern),
+                       ctx.getTrivialTypeSourceInfo(pattern, loc)});
+  const auto injected = ctx.getCanonicalTemplateSpecializationType(
+      clang::TemplateName(primary), argument);
+  auto *partial = clang::ClassTemplatePartialSpecializationDecl::Create(
+      ctx, tag, scope, loc, loc, copied, primary, argument, written, injected,
+      nullptr);
+  const clang::TemplateArgument target(actual.getCanonicalType());
+  const clang::TemplateArgumentList arguments(
+      clang::TemplateArgumentList::OnStack, target);
+  clang::sema::TemplateDeductionInfo info(loc);
+  if (sema.DeduceTemplateArguments(partial, arguments, info) !=
+          clang::Sema::TDK_Success ||
+      trial.failed())
+    return std::nullopt;
+  const auto deduced = info.take()->asArray();
+  return std::vector<clang::TemplateArgument>(deduced.begin(), deduced.end());
+#else
   llvm::SmallVector<clang::DeducedTemplateArgument, 4> deduced(params->size());
   clang::sema::TemplateDeductionInfo info(params->getTemplateLoc());
   if (sema.DeduceTemplateArguments(params, clang::TemplateArgument(pattern),
@@ -84,6 +133,7 @@ DeduceFromType(clang::Sema &sema, clang::TemplateParameterList *params,
     }
   }
   return std::vector<clang::TemplateArgument>(deduced.begin(), deduced.end());
+#endif
 }
 
 bool IsInternal(const clang::NamedDecl *decl) {
@@ -110,9 +160,16 @@ bool IsInternal(const clang::NamedDecl *decl) {
   return false;
 }
 
+static bool IsRuleSugar(const clang::Type *type) {
+#if LLVM_VERSION_MAJOR == 15
+  return llvm::isa<clang::TypedefType>(type);
+#else
+  return llvm::isa<clang::TypedefType, clang::PredefinedSugarType>(type);
+#endif
+}
+
 clang::QualType PeelSugar(clang::ASTContext &ctx, clang::QualType type) {
-  while (!llvm::isa<clang::TypedefType, clang::PredefinedSugarType>(
-             type.getTypePtr()) &&
+  while (!IsRuleSugar(type.getTypePtr()) &&
          type != type.getSingleStepDesugaredType(ctx)) {
     type = type.getSingleStepDesugaredType(ctx);
   }
@@ -124,8 +181,7 @@ const clang::Type *GetSugar(clang::QualType type) {
           llvm::dyn_cast<clang::TypeOfExprType>(type.getTypePtr())) {
     type = typeof_type->getUnderlyingExpr()->getType();
   }
-  if (llvm::isa<clang::TypedefType, clang::PredefinedSugarType>(
-          type.getTypePtr())) {
+  if (IsRuleSugar(type.getTypePtr())) {
     return type.getTypePtr();
   }
   return nullptr;

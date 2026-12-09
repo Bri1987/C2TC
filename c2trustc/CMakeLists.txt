@@ -1,3 +1,16 @@
+# TrustC generates these AST nodes, but its SDK does not export ENABLE_TC.
+foreach(clang_include_dir IN LISTS CLANG_INCLUDE_DIRS)
+  set(clang_type_nodes "${clang_include_dir}/clang/AST/TypeNodes.inc")
+  if(EXISTS "${clang_type_nodes}")
+    file(STRINGS "${clang_type_nodes}" clang_trustc_nodes
+         REGEX "TYPE\\(InjectedTraitName," LIMIT_COUNT 1)
+    if(clang_trustc_nodes)
+      add_compile_definitions("$<$<COMPILE_LANGUAGE:CXX>:ENABLE_TC=1>")
+    endif()
+    break()
+  endif()
+endforeach()
+
 set(PROTOCOL_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/protocols/emit.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/protocols/handle.cpp"
@@ -20,7 +33,17 @@ separate_arguments(llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_compile_options(c2trustc_core PUBLIC ${llvm_definitions})
 target_compile_definitions(c2trustc_core PUBLIC "-DCLANG_C_COMPILER=\"${CMAKE_C_COMPILER}\"")
 target_compile_definitions(c2trustc_core PUBLIC "-DCLANG_CXX_COMPILER=\"${CMAKE_CXX_COMPILER}\"")
-target_compile_definitions(c2trustc_core PUBLIC "-DCLANG_RESOURCE_DIR=\"${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}\"")
+set(clang_resource_dir "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}")
+set(clang_driver "${LLVM_TOOLS_BINARY_DIR}/clang${CMAKE_EXECUTABLE_SUFFIX}")
+if(EXISTS "${clang_driver}")
+  execute_process(
+    COMMAND "${clang_driver}" -print-resource-dir
+    OUTPUT_VARIABLE clang_resource_dir
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY
+  )
+endif()
+target_compile_definitions(c2trustc_core PUBLIC "-DCLANG_RESOURCE_DIR=\"${clang_resource_dir}\"")
 target_compile_definitions(c2trustc_core PUBLIC "-DCOMPAT_INCLUDE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/compat\"")
 target_compile_definitions(c2trustc_core PUBLIC "-DRULES_IR_DIR=\"${CMAKE_BINARY_DIR}/rules_trustc\"")
 

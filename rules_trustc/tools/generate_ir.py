@@ -10,6 +10,13 @@ PREFIX = '__c2tc_rule_'
 CHECKED_POINTER = re.compile(r'(?:Ptr|ScalarPtr|SlotPtr|ArrayPtr|RecordPtr)<.*>')
 
 
+def relative_name(path, root, fallback):
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return fallback
+
+
 def binding_header(source):
     # 绑定的第一个目标头同时是生成代码的依赖，不再额外维护模块/头映射。
     root = Path(__file__).resolve().parents[1]
@@ -17,7 +24,7 @@ def binding_header(source):
         if header == 'common/bindings.th':
             continue
         local = source.parent / header
-        return local.relative_to(root).as_posix() if local.is_file() and local.is_relative_to(root) else header
+        return relative_name(local, root, header) if local.is_file() else header
     raise ValueError(f'no target header in {source}')
 
 
@@ -106,7 +113,9 @@ def expression_body(function, data, offset):
             continue
         statements.append(node)
     returned = len(statements) == 1 and statements[0]['kind'] == 'ReturnStmt'
-    body = body.rstrip().removesuffix(';').rstrip()
+    body = body.rstrip()
+    if body.endswith(';'):
+        body = body[:-1].rstrip()
     end = begin + len(body.encode())
     params = {n['id']: i for i, n in enumerate(n for n in function['inner'] if n['kind'] == 'ParmVarDecl')}
     uses, pending = {}, list(statements)
@@ -155,24 +164,25 @@ def extract(text, source, header, safety=None):
     result = {}
     data = source.read_bytes()
     root = Path(__file__).resolve().parents[2]
-    origin = source.relative_to(root).as_posix() if source.is_relative_to(root) else str(source)
+    origin = relative_name(source, root, str(source))
     nodes = list(declarations(text))
     functions = {n['name']: n for n in nodes if n['kind'] == 'FunctionDecl'}
-    borrowed = {n['name'].removeprefix(PREFIX + 'borrowed_'): n
+    borrowed = {n['name'][len(PREFIX) + len('borrowed_'):]: n
                 for n in nodes if n['name'].startswith(PREFIX + 'borrowed_')}
-    array_borrows = {n['name'].removeprefix(PREFIX + 'array_borrow_'): n
+    array_borrows = {n['name'][len(PREFIX) + len('array_borrow_'):]: n
                      for n in nodes if n['name'].startswith(PREFIX + 'array_borrow_')}
-    byte_reprs = {n['name'].removeprefix(PREFIX + 'byte_repr_'): n['type']['qualType']
+    byte_reprs = {n['name'][len(PREFIX) + len('byte_repr_'):]: n['type']['qualType']
                   for n in nodes if n['name'].startswith(PREFIX + 'byte_repr_')}
     for node in (n for n in nodes if n['kind'] == 'TypedefDecl'):
-        name = node['name'].removeprefix(PREFIX)
+        name = node['name'][len(PREFIX):]
         if name.startswith(('borrowed_', 'array_borrow_', 'byte_repr_')):
             continue
         category = 'function'
         if name.startswith(('type_', 'value_', 'typedvalue_', 'place_', 'variadic_', 'template_', 'expr_')):
             category, name = name.split('_', 1)
         native = name.startswith('extern_')
-        name = name.removeprefix('extern_')
+        if native:
+            name = name[len('extern_'):]
         if not re.fullmatch(r't\d+' if category == 'type' else r'f\d+', name) or name in result:
             raise ValueError(f'invalid or duplicate rule binding: {name}')
         location = node['loc'].get('expansionLoc', node['loc'])

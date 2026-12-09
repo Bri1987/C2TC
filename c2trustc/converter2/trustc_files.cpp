@@ -96,6 +96,7 @@ llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
         }
       }
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "header has different translated contents across inputs: %s",
           frame.path.string().c_str());
     }
@@ -115,6 +116,7 @@ llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
     while (declaration != declarations.end() && declaration->begin < end) {
       if (declaration->begin < start || declaration->end > end)
         return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
             "a declaration crosses a source boundary");
       append_text(start, declaration->begin);
       auto spelling = text.slice(declaration->begin, declaration->end).str();
@@ -309,19 +311,22 @@ llvm::Error TrustCFiles::Compose() {
   for (const auto &[path, parts] : inputs_) {
     if (path.root_path() != root_.root_path())
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "project files have no common source directory");
     while (*path.lexically_relative(root_).begin() == "..")
       root_ = root_.parent_path();
     for (const auto &part : parts)
       if (auto *child = std::get_if<fs::path>(&part);
           child && !inputs_.contains(*child))
-        return llvm::createStringError("missing source for included file: %s",
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "missing source for included file: %s",
                                        child->string().c_str());
   }
   std::set<fs::path> targets;
   for (const auto &[path, _] : inputs_)
     if (!targets.insert(Target(path)).second)
       return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
           "file names map to the same TrustC output: %s",
           Target(path).string().c_str());
   for (const auto &unit : units_)

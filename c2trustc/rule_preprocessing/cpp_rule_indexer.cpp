@@ -2,6 +2,8 @@
 // Distributed under the MIT license that can be found in the LICENSE file.
 
 #include <clang/AST/ASTContext.h>
+
+#include "llvm_compat.h"
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/ExprCXX.h>
@@ -13,6 +15,7 @@
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Support/CommandLine.h>
+#include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
@@ -20,7 +23,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
-#include <format>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -45,9 +47,9 @@ std::string ClassOf(clang::QualType type) {
     return {};
   }
   if (auto name = type->getAs<clang::DependentNameType>()) {
-    auto qualifier = name->getQualifier();
-    if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type) {
-      return ClassOf(clang::QualType(qualifier.getAsType(), 0));
+    if (const auto *qualifier =
+            llvm_compat::QualifierType(name->getQualifier())) {
+      return ClassOf(clang::QualType(qualifier, 0));
     }
   }
   if (auto tag = type->getAsTagDecl()) {
@@ -77,9 +79,9 @@ void AddRequiredClasses(clang::QualType type,
     return;
   }
   if (auto name = type->getAs<clang::DependentNameType>()) {
-    auto qualifier = name->getQualifier();
-    if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type) {
-      AddRequiredClasses(clang::QualType(qualifier.getAsType(), 0), required);
+    if (const auto *qualifier =
+            llvm_compat::QualifierType(name->getQualifier())) {
+      AddRequiredClasses(clang::QualType(qualifier, 0), required);
     }
     return;
   }
@@ -175,10 +177,10 @@ std::string DependentExprKey(const clang::Expr *expr) {
           (*overloads->decls_begin())->getUnderlyingDecl());
     }
     if (auto ref = llvm::dyn_cast<clang::DependentScopeDeclRefExpr>(callee)) {
-      auto qualifier = ref->getQualifier();
-      if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type) {
+      if (const auto *qualifier =
+              llvm_compat::QualifierType(ref->getQualifier())) {
         return RulesLoader::MemberKey(
-            ClassOf(clang::QualType(qualifier.getAsType(), 0)),
+            ClassOf(clang::QualType(qualifier, 0)),
             RulesLoader::MemberName(ref->getDeclName()));
       }
     }
@@ -399,7 +401,7 @@ void IndexDir(const fs::path &rule_dir, const fs::path &out) {
     auto range = RuleFileStandards(src_path);
     llvm::json::Object rules;
     Index(src_path, /*is_c=*/false, dir_name,
-          {std::format("-std=c++{}", range.since)}, rules);
+          {llvm::formatv("-std=c++{0}", range.since).str()}, rules);
     for (auto &[key, entries] : rules) {
       for (auto &entry : *entries.getAsArray()) {
         auto &rule = *entry.getAsObject();
@@ -427,7 +429,7 @@ void MergeIndexes(const std::vector<std::string> &parts,
   }
   std::string common;
   for (const auto &header : common_headers) {
-    common += std::format("#include \"{}\"\n", header);
+    common += llvm::formatv("#include \"{0}\"\n", header).str();
   }
   fs::create_directories(index_dir);
   WriteJson(index_dir / "c.json",

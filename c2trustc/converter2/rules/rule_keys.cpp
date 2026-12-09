@@ -2,7 +2,6 @@
 // Distributed under the MIT license that can be found in the LICENSE file.
 
 #include "converter2/rules/rule_keys.h"
-
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/ExprCXX.h>
@@ -19,6 +18,7 @@
 
 #include "converter2/ast_helpers.h"
 #include "converter2/rules/decls.h"
+#include "llvm_compat.h"
 
 namespace cpp2rust::converter2::RuleKeys {
 
@@ -53,7 +53,8 @@ const clang::Decl *getParent(clang::QualType type) {
 const clang::Decl *getParent(const clang::Decl *decl) {
   if (auto record =
           llvm::dyn_cast<clang::CXXRecordDecl>(decl->getDeclContext())) {
-    return getParent(decl->getASTContext().getCanonicalTagType(record));
+    return getParent(
+        llvm_compat::CanonicalTagType(decl->getASTContext(), record));
   }
   return nullptr;
 }
@@ -67,10 +68,17 @@ matchingDefinitions(clang::Sema &sema, clang::ClassTemplateDecl *tmpl,
   for (auto partial : partials) {
     SemaTrial trial(sema);
     clang::sema::TemplateDeductionInfo info(partial->getLocation());
-    if (sema.DeduceTemplateArguments(partial, spec->template_arguments(),
-                                     info) ==
-            clang::TemplateDeductionResult::Success &&
-        !trial.failed()) {
+#if LLVM_VERSION_MAJOR == 15
+    const clang::TemplateArgumentList args(clang::TemplateArgumentList::OnStack,
+                                           spec->template_arguments());
+    const bool matched = sema.DeduceTemplateArguments(partial, args, info) ==
+                         clang::Sema::TDK_Success;
+#else
+    const bool matched = sema.DeduceTemplateArguments(
+                             partial, spec->template_arguments(), info) ==
+                         clang::TemplateDeductionResult::Success;
+#endif
+    if (matched && !trial.failed()) {
       records.push_back(partial);
     }
   }
@@ -86,7 +94,7 @@ std::vector<clang::QualType> resolveMemberType(clang::Sema &sema,
   if (!member) {
     return {type};
   }
-  auto qualifier = member->getQualifier().getAsType();
+  auto qualifier = llvm_compat::QualifierType(member->getQualifier());
   assert(qualifier && "member type is not qualified by a type");
   std::vector<clang::QualType> resolved;
   for (auto owner : resolveMemberType(sema, clang::QualType(qualifier, 0))) {
@@ -280,7 +288,7 @@ std::vector<TypeKey> GetTypeKeys(const clang::NamedDecl *rule) {
     return {kAnyClass};
   }
   if (auto member = pattern->getAs<clang::DependentNameType>()) {
-    auto qualifier = member->getQualifier().getAsType();
+    auto qualifier = llvm_compat::QualifierType(member->getQualifier());
     assert(qualifier && "member type is not qualified by a type");
     auto parent = getParent(clang::QualType(qualifier, 0));
     assert(parent && "type rule has no key");
@@ -304,7 +312,7 @@ std::vector<TypeKey> GetTypeKeys(clang::ASTContext &ctx, clang::QualType use) {
           llvm::dyn_cast<clang::TypedefType>(use.getTypePtr())) {
     if (auto owner = llvm::dyn_cast<clang::CXXRecordDecl>(
             typedef_type->getDecl()->getDeclContext())) {
-      auto key = GetTypeKey(ctx.getCanonicalTagType(owner));
+      auto key = GetTypeKey(llvm_compat::CanonicalTagType(ctx, owner));
       if (key && !llvm::is_contained(keys, *key)) {
         keys.push_back(*key);
       }
