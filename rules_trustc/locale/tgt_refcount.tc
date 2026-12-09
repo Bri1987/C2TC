@@ -1,5 +1,6 @@
 #include "locale.th"
 #include "common/native.th"
+#include "static_storage.th"
 #include <string.h>
 
 // 复用受检输入和驻留缓存；返回名称不可 delete，不暴露系统静态缓冲区。
@@ -28,3 +29,32 @@ _Safe Ptr<char> refcount_setlocale(int category, Ptr<char> locale) {
     Ptr<char> result = c2tc_from_string_literal<char, unsigned char>(bytes);
     return result;
 }
+
+C2TC_DEFINE_NATIVE_DEFAULT(LConv, C2TC_LCONV_FIELDS)
+C2TC_DEFINE_NATIVE_CLONE(LConv, C2TC_LCONV_FIELDS)
+C2TC_DEFINE_NATIVE_RECORD(LConv, sizeof(struct lconv), C2TC_LCONV_FIELDS)
+C2TC_DEFINE_NATIVE_BYTE_REPR(LConv, sizeof(struct lconv), c2tc_lconv, C2TC_LCONV_FIELDS)
+
+static C2TC_DEFINE_GLOBAL_VALUE_NAMED(c2tc_locale_value, (LConv), LConv::default_value())
+
+#define C2TC_LCONV_COPY_Pointer(member) \
+    .member = c2tc_from_string_literal<char, unsigned char>( \
+        c2tc_rule_c_string_view((const char *_Borrow)native->member)),
+#define C2TC_LCONV_COPY_Value(member) .member = native->member,
+#define C2TC_LCONV_COPY(C, kind, T, member, offset, size) C2TC_LCONV_COPY_##kind(member)
+
+_Safe Ptr<LConv> refcount_localeconv(void) {
+    Value<LConv> owner = c2tc_locale_value();
+    Ptr<LConv> result = Ptr<LConv>::from_stack_single(&_Const owner);
+    // Copy the native record and its strings into the managed storage.
+    _Unsafe {
+        const struct lconv *native = localeconv();
+        LConv snapshot = { C2TC_LCONV_FIELDS(C2TC_LCONV_COPY, LConv) };
+        result.write(snapshot);
+    }
+    return result;
+}
+
+#undef C2TC_LCONV_COPY
+#undef C2TC_LCONV_COPY_Value
+#undef C2TC_LCONV_COPY_Pointer

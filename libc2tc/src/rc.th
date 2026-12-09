@@ -423,6 +423,26 @@ _Safe FixedArray<T> c2tc_fixed_array<T, size_t N>(
     return FixedArray<T>::from_vec(elements);
 }
 
+// The converter supplies a nonempty scalar array whose size is a multiple of
+// the alignment. Its existing allocation establishes that the size fits.
+_Safe FixedArray<T> c2tc_align_array<T>(FixedArray<T> original,
+                                      size_t alignment) {
+    size_t count = original.length();
+    if (alignment < _Alignof(T) || alignment < sizeof(void *) ||
+        (alignment & (alignment - 1)) != 0 || count == 0 ||
+        (count * sizeof(T)) % alignment != 0)
+        c2tc_fail("[C2TC-INTERNAL] invalid alignment for C array storage");
+    Vec<T> elements = Vec<T>::new();
+    _Unsafe {
+        T *data = (T *)aligned_alloc(alignment, count * sizeof(T));
+        if (data == nullptr) c2tc_fail("Could not allocate aligned C array storage.");
+        Vec<T> owner = c2tc_vec_adopt<T>(data, 0, count);
+        safe_swap<Vec<T>>(&_Mut elements, &_Mut owner);
+    }
+    for (size_t i = 0; i < count; ++i) elements.push(*original.get(i));
+    return FixedArray<T>::from_vec(elements);
+}
+
 // The source bound is evaluated once, before the array becomes accessible.
 _Safe FixedArray<T> c2tc_variable_array<T, I>(I bound) {
     if (bound <= (I)0) c2tc_fail("ub: variable array bound must be positive");

@@ -132,6 +132,13 @@ llvm::Expected<ExprRule> ParseExprRuleJSON(const llvm::json::Object &obj) {
       return fragments.takeError();
     ir.body = std::move(*fragments);
   }
+  ir.returns_place = obj.getBoolean("returns_place").value_or(false);
+  if (ir.returns_place &&
+      (ir.is_extern || ir.is_unsafe_call ||
+       !ir.return_type.is_refcount_pointer ||
+       !llvm::StringRef(ir.return_type.type).starts_with("Ptr<") ||
+       !ir.params.empty() || !ir.canCallDirectly(0)))
+    return llvm::createStringError("invalid place rule");
   if (const auto *array = obj.getObject("array_borrow")) {
     auto function = array->getString("function");
     const auto *params = array->getArray("params");
@@ -168,6 +175,8 @@ TypeRule ParseTypeRuleJSON(const llvm::json::Object &obj) {
   TypeRule rule;
   if (auto init = obj.getString("init"))
     rule.initializer = init->str();
+  if (auto repr = obj.getString("byte_repr"))
+    rule.byte_repr = repr->str();
   rule.owned_record = obj.getBoolean("owned_record").value_or(false);
   if (auto record = obj.getString("native_record"))
     rule.native_record = record->str();

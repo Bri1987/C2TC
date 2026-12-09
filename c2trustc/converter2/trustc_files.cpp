@@ -8,9 +8,31 @@
 namespace cpp2rust::converter2 {
 namespace fs = std::filesystem;
 
+namespace {
+std::string RecordTokens(const std::string &text) {
+  clang::LangOptions language;
+  language.LineComment = true;
+  language.Digraphs = true;
+  const auto start = clang::SourceLocation::getFromRawEncoding(1);
+  clang::Lexer lexer(start, language, text.data(), text.data(),
+                     text.data() + text.size());
+  std::string key("tokens");
+  clang::Token token;
+  for (lexer.LexFromRawLexer(token); token.isNot(clang::tok::eof);
+       lexer.LexFromRawLexer(token)) {
+    if (token.isOneOf(clang::tok::hash, clang::tok::unknown))
+      return "source" + text;
+    auto offset = token.getLocation().getRawEncoding() - start.getRawEncoding();
+    key.append(text, offset, token.getLength());
+    key.push_back('\0');
+  }
+  return key;
+}
+} // namespace
+
 llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
                              llvm::ArrayRef<IncludeBoundary> includes,
-                             llvm::ArrayRef<HeaderPrototype> prototypes,
+                             llvm::ArrayRef<DeclarationSpan> declarations,
                              llvm::ArrayRef<SourceLine> lines) {
   struct Frame {
     fs::path path;
@@ -88,18 +110,22 @@ llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
     stack.back().AppendText(text.slice(begin, end), {first, last}, begin);
   };
   unsigned start = 0;
-  auto prototype = prototypes.begin();
+  auto declaration = declarations.begin();
   auto append = [&](unsigned end) -> llvm::Error {
-    while (prototype != prototypes.end() && prototype->begin < end) {
-      if (prototype->begin < start || prototype->end > end)
+    while (declaration != declarations.end() && declaration->begin < end) {
+      if (declaration->begin < start || declaration->end > end)
         return llvm::createStringError(
-            "a header prototype crosses a source boundary");
-      append_text(start, prototype->begin);
-      stack.back().parts.emplace_back(
-          PrototypeSpelling{prototype->signature,
-                            text.slice(prototype->begin, prototype->end).str(),
-                            prototype->default_visibility});
-      start = prototype++->end;
+            "a declaration crosses a source boundary");
+      append_text(start, declaration->begin);
+      auto spelling = text.slice(declaration->begin, declaration->end).str();
+      if (declaration->shared_record)
+        stack.back().parts.emplace_back(
+            RecordSpelling{declaration->signature, std::move(spelling)});
+      else
+        stack.back().parts.emplace_back(
+            PrototypeSpelling{declaration->signature, std::move(spelling),
+                              declaration->default_visibility});
+      start = declaration++->end;
     }
     append_text(start, end);
     start = end;
@@ -152,11 +178,24 @@ bool TrustCFiles::IsEmptyInclude(const fs::path &path) const {
 bool TrustCFiles::CompatibleHeaderVariants(llvm::ArrayRef<InputPart> a,
                                            llvm::ArrayRef<InputPart> b) const {
   // Preserve the same definitions, includes and preprocessing directives.
-  // Only complete extern prototypes marked by Clang can vary.
-  auto skeleton = [&](llvm::ArrayRef<InputPart> parts) {
+  // Only complete extern declarations marked by Clang can vary.
+  auto skeleton = [&](llvm::ArrayRef<InputPart> parts)
+      -> std::optional<std::vector<InputPart>> {
     std::vector<InputPart> output;
     std::string text;
     auto append = [&] {
+      // Normalization can leave an isolated splice from an inactive
+      // directive. A splice on a line with content still affects lexing.
+      for (auto line : llvm::split(llvm::StringRef(text), '\n')) {
+        auto before_splice = line;
+        before_splice.consume_back("\r");
+        if (line.end() == text.data() + text.size() ||
+            !before_splice.consume_back("\\"))
+          continue;
+        if (!before_splice.trim().empty())
+          return false;
+        text[before_splice.end() - text.data()] = ' ';
+      }
       clang::LangOptions language;
       language.LineComment = true;
       auto location = clang::SourceLocation::getFromRawEncoding(1);
@@ -185,26 +224,26 @@ bool TrustCFiles::CompatibleHeaderVariants(llvm::ArrayRef<InputPart> a,
         }
       }
       text.clear();
+      return true;
     };
     for (const auto &part : parts) {
       if (const auto *source = std::get_if<Spelling>(&part))
         text += source->text;
+      else if (const auto *record = std::get_if<RecordSpelling>(&part))
+        text += record->text;
       else if (const auto *child = std::get_if<fs::path>(&part);
                child && !IsEmptyInclude(*child)) {
-        append();
+        if (!append())
+          return std::nullopt;
         output.emplace_back(*child);
       }
     }
-    append();
+    if (!append())
+      return std::nullopt;
     return output;
   };
-  auto has_line_splice = [](const auto &part) {
-    const auto *text = std::get_if<Spelling>(&part);
-    return text && (text->text.find("\\\n") != std::string::npos ||
-                    text->text.find("\\\r\n") != std::string::npos);
-  };
-  return llvm::none_of(a, has_line_splice) &&
-         llvm::none_of(b, has_line_splice) && skeleton(a) == skeleton(b);
+  auto first = skeleton(a);
+  return first && first == skeleton(b);
 }
 
 bool TrustCFiles::HasAllPrototypes(llvm::ArrayRef<InputPart> candidate,
@@ -246,6 +285,14 @@ void TrustCFiles::Append(const fs::path &input) {
       it->second.emplace_back(
           clang::tooling::Range(source_.size(), prototype->text.size()));
       source_ += prototype->text;
+    } else if (const auto *record = std::get_if<RecordSpelling>(&part)) {
+      // Analyze matching definitions once and emit one per independent file.
+      auto [shared, first] = shared_records_.try_emplace(
+          std::make_pair(record->name, RecordTokens(record->text)),
+          source_.size(), record->text.size());
+      it->second.emplace_back(shared->second);
+      if (first)
+        source_ += record->text;
     } else {
       const auto &child = std::get<fs::path>(part);
       it->second.emplace_back(

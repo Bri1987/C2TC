@@ -1,0 +1,24 @@
+#ifndef C2TC_RULE_GETOPT_OPTION_H
+#define C2TC_RULE_GETOPT_OPTION_H
+
+#include "field.th"
+#include "reinterpret.th"
+#include "libc2tc_macros.th"
+#include <getopt.h>
+
+_Owned struct GetoptOption {
+_Public:
+    Ptr<char> name;
+    int has_arg;
+    Ptr<int> flag;
+    int val;
+
+    ~GetoptOption(GetoptOption this) {}
+};
+
+_Safe GetoptOption GetoptOption::clone(const This *_Borrow this);
+C2TC_DECLARE_NATIVE_RECORD(GetoptOption)
+_Safe C2TCByteRepr<GetoptOption> c2tc_getopt_option_byte_repr(void);
+C2TC_DEFINE_BYTE_REPR_PROVIDER(GetoptOption, c2tc_getopt_option_byte_repr())
+
+#endif

@@ -1,0 +1,6 @@
+#include "common/bindings.th"
+#include "uio/uio.th"
+
+C2TC_TYPE_RULE(t1, (IOVec), IOVec::default_value())
+C2TC_TYPE_BYTE_REPR(t1, __c2tc_ByteRepr_IOVec)
+C2TC_RULE(f1, refcount_writev)

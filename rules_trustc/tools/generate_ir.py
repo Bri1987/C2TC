@@ -162,12 +162,14 @@ def extract(text, source, header, safety=None):
                 for n in nodes if n['name'].startswith(PREFIX + 'borrowed_')}
     array_borrows = {n['name'].removeprefix(PREFIX + 'array_borrow_'): n
                      for n in nodes if n['name'].startswith(PREFIX + 'array_borrow_')}
+    byte_reprs = {n['name'].removeprefix(PREFIX + 'byte_repr_'): n['type']['qualType']
+                  for n in nodes if n['name'].startswith(PREFIX + 'byte_repr_')}
     for node in (n for n in nodes if n['kind'] == 'TypedefDecl'):
         name = node['name'].removeprefix(PREFIX)
-        if name.startswith(('borrowed_', 'array_borrow_')):
+        if name.startswith(('borrowed_', 'array_borrow_', 'byte_repr_')):
             continue
         category = 'function'
-        if name.startswith(('type_', 'value_', 'typedvalue_', 'variadic_', 'template_', 'expr_')):
+        if name.startswith(('type_', 'value_', 'typedvalue_', 'place_', 'variadic_', 'template_', 'expr_')):
             category, name = name.split('_', 1)
         native = name.startswith('extern_')
         name = name.removeprefix('extern_')
@@ -193,6 +195,8 @@ def extract(text, source, header, safety=None):
             info = type_info(target_type)
             if category == 'type':
                 result[name] = {**metadata, **info}
+                if name in byte_reprs:
+                    result[name]['byte_repr'] = byte_reprs.pop(name)
                 if defaults:
                     result[name]['init'] = arguments[2]
                     record = underlying(target_type)
@@ -231,6 +235,13 @@ def extract(text, source, header, safety=None):
         result[name] = {**metadata,
                         'params': {'a' + str(i): type_info(p) for i, p in enumerate(params)},
                         'return_type': type_info(return_type), 'body': body}
+        if category == 'place':
+            result_type = result[name]['return_type']
+            if (params or native or not result_type.get('is_refcount_pointer')
+                    or not result_type['type'].startswith('Ptr<')
+                    or (safety is not None and node['name'] not in safety)):
+                raise ValueError(f'{name}: place getter must be safe and return Ptr<T>')
+            result[name]['returns_place'] = True
         if name in borrowed:
             alternative = borrowed[name]
             prototype, = [n for n in alternative['inner'][0]['inner']
@@ -259,6 +270,8 @@ def extract(text, source, header, safety=None):
             result[name]['body'] = body
             if statements:
                 result[name]['multi_statement'] = True
+    if byte_reprs:
+        raise ValueError(f'byte representation without a type rule: {sorted(byte_reprs)}')
     for name, binding in array_borrows.items():
         rule = result.get(name)
         prototype, = [n for n in binding['inner'][0]['inner']

@@ -17,7 +17,7 @@ class TrustCFiles {
 public:
   llvm::Error Add(const std::filesystem::path &main, llvm::StringRef text,
                   llvm::ArrayRef<IncludeBoundary> includes,
-                  llvm::ArrayRef<HeaderPrototype> prototypes = {},
+                  llvm::ArrayRef<DeclarationSpan> declarations = {},
                   llvm::ArrayRef<SourceLine> lines = {});
   llvm::Error Compose();
   const std::string &source() const { return source_; }
@@ -37,8 +37,13 @@ private:
     // Locations are metadata and do not affect shared-header equivalence.
     bool operator==(const Spelling &other) const { return text == other.text; }
   };
-  using InputPart =
-      std::variant<Spelling, std::filesystem::path, PrototypeSpelling>;
+  struct RecordSpelling {
+    std::string name;
+    std::string text;
+    bool operator==(const RecordSpelling &) const = default;
+  };
+  using InputPart = std::variant<Spelling, std::filesystem::path,
+                                 PrototypeSpelling, RecordSpelling>;
   bool IsEmptyInclude(const std::filesystem::path &path) const;
   bool CompatibleHeaderVariants(llvm::ArrayRef<InputPart> a,
                                 llvm::ArrayRef<InputPart> b) const;
@@ -51,6 +56,8 @@ private:
   std::vector<std::filesystem::path> units_;
   std::map<std::filesystem::path, std::vector<InputPart>> inputs_;
   TrustCFileMap files_;
+  std::map<std::pair<std::string, std::string>, clang::tooling::Range>
+      shared_records_;
   std::string source_;
   std::vector<SourceLine> lines_;
 };

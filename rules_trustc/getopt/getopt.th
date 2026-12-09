@@ -1,0 +1,15 @@
+#ifndef C2TC_RULE_GETOPT_H
+#define C2TC_RULE_GETOPT_H
+
+#include "rc.th"
+#include "getopt/shim.th"
+
+_Safe int refcount_getopt(int argc, Ptr<Ptr<char>> argv, Ptr<char> options);
+_Safe int refcount_getopt_long(int argc, Ptr<Ptr<char>> argv, Ptr<char> options,
+                             Ptr<GetoptOption> long_options, Ptr<int> long_index);
+_Safe Ptr<Ptr<char>> refcount_optarg(void);
+_Safe Ptr<int> refcount_optind(void);
+_Safe Ptr<int> refcount_opterr(void);
+_Safe Ptr<int> refcount_optopt(void);
+
+#endif

@@ -20,6 +20,20 @@ _Safe int refcount_clock_gettime(clockid_t a0, Ptr<Timespec> a1) {
     return 0;
 }
 
+_Safe int refcount_nanosleep(Ptr<Timespec> request, Ptr<Timespec> remaining) {
+    struct timespec duration = request.read();
+    struct timespec rest;
+    _Bool wants_remaining = !remaining.is_null();
+    int result = _Unsafe(nanosleep(&duration, wants_remaining ? &rest : NULL));
+    if (result < 0) {
+        int error = _Unsafe(errno);
+        if (error == EINTR && wants_remaining) remaining.write(rest);
+        c2tc_rule_set_errno(error);
+    }
+    return result;
+}
+
+
 _Safe static Tm c2tc_time_value(const struct tm *_Borrow native, Ptr<char> zone) {
     Tm value = {
         .tm_sec = native->tm_sec, .tm_min = native->tm_min, .tm_hour = native->tm_hour,
@@ -83,7 +97,7 @@ _Safe Ptr<Tm> refcount_gmtime(Ptr<time_t> timer) {
     return time_shared_decode(timer, false);
 }
 
-_Safe time_t refcount_mktime(Ptr<Tm> target) {
+_Safe static time_t time_encode(Ptr<Tm> target, _Bool utc) {
     StrongPtr<Tm> root = target.upgrade();
     BorrowMut<Tm> guard = root.borrow_mut();
     Tm *_Borrow value = guard.deref();
@@ -96,8 +110,8 @@ _Safe time_t refcount_mktime(Ptr<Tm> target) {
     native.tm_year = value->tm_year;
     native.tm_isdst = value->tm_isdst;
     native.tm_wday = -1;
-    time_t result = _Unsafe(mktime(&native));
-    // mktime sets the weekday on success, including the valid time_t value -1.
+    time_t result = _Unsafe(utc ? timegm(&native) : mktime(&native));
+    // The weekday distinguishes a successful time_t value of -1 from failure.
     if (result == (time_t)-1 && native.tm_wday < 0) {
         c2tc_rule_capture_errno();
         return result;
@@ -112,6 +126,14 @@ _Safe time_t refcount_mktime(Ptr<Tm> target) {
     Tm normalized = c2tc_time_value(&_Const native, zone);
     safe_swap<Tm>(value, &_Mut normalized);
     return result;
+}
+
+_Safe time_t refcount_mktime(Ptr<Tm> target) {
+    return time_encode(target, false);
+}
+
+_Safe time_t refcount_timegm(Ptr<Tm> target) {
+    return time_encode(target, true);
 }
 
 _Safe int refcount_utime(Ptr<char> path, Ptr<struct utimbuf> times) {

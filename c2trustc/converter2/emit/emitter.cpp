@@ -729,12 +729,39 @@ std::string Emitter::DefineStatic(std::string_view name, clang::QualType source,
                      initial);
 }
 
+void Emitter::AlignArrayInitializer(const clang::VarDecl &decl,
+                                    std::string &initial) {
+  if (!decl.hasAttr<clang::AlignedAttr>())
+    return;
+  auto alignment = ManagedArrayAlignment(decl);
+  if (!alignment || alignment->isZero())
+    return;
+  support_.RequireHeader("rc.th");
+  initial = std::format("c2tc_align_array<{}>({}, {})",
+                        ArrayElementType(decl.getType()), initial,
+                        alignment->getQuantity());
+}
+
 // 同一条源声明中的多个对象一起替换。
 llvm::Expected<std::string> Emitter::Render(const GlobalDeclarations &group,
                                             clang::CharSourceRange,
                                             llvm::ArrayRef<SourceEdit> edits) {
   support_.RequireHeader("static_storage.th");
   std::string text;
+  const auto *first = group.declarations.front().decl;
+  auto element = names_.context().getBaseElementType(first->getType());
+  if (const auto *enumeration = element->getAs<clang::EnumType>()) {
+    const auto *definition = enumeration->getDecl()->getDefinition();
+    if (definition &&
+        definition->getBeginLoc() == first->getTypeSpecStartLoc()) {
+      auto spelling = Compose(
+          clang::CharSourceRange::getTokenRange(definition->getSourceRange()),
+          edits);
+      if (!spelling)
+        return spelling.takeError();
+      text += *spelling + ";\n";
+    }
+  }
   for (const auto &[decl, definition] : group.declarations) {
     if (definition) {
       auto wrappers =
@@ -769,6 +796,7 @@ llvm::Expected<std::string> Emitter::Render(const GlobalDeclarations &group,
     auto zero = GetDefaultAsString(decl->getType(), type);
     if (initial->empty())
       *initial = zero;
+    AlignArrayInitializer(*decl, *initial);
     if (definition->publish_initial &&
         !RequiresBorrowedFunctionCopy(decl->getType())) {
       text += GlobalVisibility(*decl) +
@@ -847,6 +875,8 @@ llvm::Expected<std::string> Emitter::Render(const ObjectDeclarations &group,
                           key, BoxValue(decl->getType(), type, *initial), key);
       continue;
     }
+    if (object->storage == ObjectStorage::Managed)
+      AlignArrayInitializer(*decl, *initial);
     if (!text.empty())
       text += ' ';
     text += ObjectDefinition(*object, std::move(type), std::move(*initial));
@@ -868,8 +898,14 @@ std::string Emitter::ObjectDefinition(const ObjectInfo &object,
   }
   const bool is_const = !hoisted_.contains(object.decl) &&
                         object.decl->getType().isConstQualified();
-  auto text = std::format("{}{} {}", is_const ? "const " : "", type,
-                          name.empty() ? Name(object.decl) : name);
+  const bool native_static =
+      object.storage == ObjectStorage::Direct && object.decl->isStaticLocal();
+  auto text = std::format(
+      "{}{}{}{} {}", native_static ? "static " : "", is_const ? "const " : "",
+      native_static && object.decl->getType().isVolatileQualified()
+          ? "volatile "
+          : "",
+      type, name.empty() ? Name(object.decl) : name);
   if (object.native_array)
     text +=
         std::format("[{}]", names_.context()

@@ -56,6 +56,25 @@ _Safe _Bool AnyPtr::eq(const This *_Borrow this, const AnyPtr *_Borrow other) {
 _Safe size_t AnyPtr::address(const This *_Borrow this) {
     return c2tc_position_address(this->position());
 }
+_Safe AnyPtr AnyPtr::offset_by(const This *_Borrow this, ptrdiff_t delta) {
+    if (delta == 0) { AnyPtr same = this->clone(); return same; }
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    if (state == nullptr) c2tc_fail("Cannot offset a null pointer.");
+    if (state->function_type() != nullptr)
+        c2tc_fail("[C2TC-UNSUPPORTED] byte arithmetic on an erased function pointer");
+    size_t here = state->position().offset;
+    size_t next = here + (size_t)delta;
+    if ((delta > 0 && next < here) || (delta < 0 && next > here))
+        c2tc_fail("The pointer offset is outside its source address.");
+    AnyPtr result = state->at(next);
+    return result;
+}
+
+_Safe AnyPtr c2tc_any_offset_by_owned(AnyPtr pointer, ptrdiff_t delta) {
+    AnyPtr result = pointer.offset_by(delta);
+    return result;
+}
+
 _Safe struct C2TCPointerPosition AnyPtr::position(const This *_Borrow this) {
     const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
     return state == nullptr ? (struct C2TCPointerPosition){0} : state->position();

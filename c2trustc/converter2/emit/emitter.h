@@ -150,6 +150,7 @@ private:
                                               uint64_t length,
                                               const clang::Expr *init,
                                               llvm::ArrayRef<SourceEdit> edits);
+  void AlignArrayInitializer(const clang::VarDecl &decl, std::string &initial);
   std::string GlobalVisibility(const clang::VarDecl &decl);
   std::string EmitGlobalGetterDecl(const clang::VarDecl *decl,
                                    const std::string &type);

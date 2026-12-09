@@ -65,6 +65,7 @@ struct NativeFormat {
   unsigned format_index;
   llvm::StringRef wrapper;
   bool managed_cursor = false;
+  bool null_format_exits = false;
 };
 
 std::optional<NativeFormat> FindNativeFormat(const clang::FunctionDecl &decl);

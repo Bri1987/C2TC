@@ -40,3 +40,9 @@ struct tm *f10(const time_t *value) { return localtime(value); }
 struct tm *f11(const time_t *value) { return gmtime(value); }
 
 int f12(const char *path, const struct utimbuf *times) { return utime(path, times); }
+
+time_t f13(struct tm *value) { return timegm(value); }
+
+int f14(const struct timespec *request, struct timespec *remaining) {
+  return nanosleep(request, remaining);
+}

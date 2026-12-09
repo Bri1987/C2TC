@@ -14,3 +14,15 @@ int f1(const char *pathname, struct stat *statbuf) {
 int f2(int fd, struct stat *statbuf) { return fstat(fd, statbuf); }
 
 int f3(const char *pathname, mode_t mode) { return mkdir(pathname, mode); }
+
+int f4(const char *pathname, struct stat *statbuf) {
+  return lstat(pathname, statbuf);
+}
+
+int f5(int fd, mode_t mode) { return fchmod(fd, mode); }
+
+int f6(int fd, const char *path, const struct timespec times[2], int flags) {
+  return utimensat(fd, path, times, flags);
+}
+
+int f7(const char *path, mode_t mode) { return chmod(path, mode); }

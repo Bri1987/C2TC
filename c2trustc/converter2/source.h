@@ -48,12 +48,13 @@ struct SystemInclude {
   std::string operand;
 };
 
-// External function declaration whose spelling can vary by header profile.
-struct HeaderPrototype {
+// A declaration kept as a separate part of a split output file.
+struct DeclarationSpan {
   unsigned begin;
   unsigned end;
   std::string signature;
   bool default_visibility = false;
+  bool shared_record = false;
 };
 
 // 先用 AddFile 告诉它哪些是用户原文，再用 Read 取文字、Apply 做替换。
@@ -95,7 +96,7 @@ public:
   llvm::Expected<std::string>
   IsolatePragmas(clang::FileID file, std::string text,
                  std::vector<IncludeBoundary> *includes = nullptr,
-                 std::vector<HeaderPrototype> *prototypes = nullptr,
+                 std::vector<DeclarationSpan> *declarations = nullptr,
                  std::vector<SourceLine> *lines = nullptr) const;
   llvm::Expected<std::string>
   Compose(clang::CharSourceRange parent,
@@ -109,7 +110,7 @@ public:
   llvm::Expected<std::string>
   Apply(clang::FileID file, llvm::ArrayRef<SourceEdit> edits,
         std::vector<IncludeBoundary> *includes = nullptr,
-        std::vector<HeaderPrototype> *prototypes = nullptr,
+        std::vector<DeclarationSpan> *declarations = nullptr,
         std::vector<SourceLine> *lines = nullptr) const;
 
   // 记下这段文字来自哪个文件，以及起点和长度（按字节计数）。
@@ -126,7 +127,7 @@ private:
   llvm::Expected<std::string>
   Apply(LocatedRange parent, llvm::ArrayRef<SourceEdit> edits,
         std::vector<IncludeBoundary> *includes = nullptr,
-        std::vector<HeaderPrototype> *prototypes = nullptr,
+        std::vector<DeclarationSpan> *declarations = nullptr,
         std::vector<SourceLine> *lines = nullptr) const;
   const clang::SourceManager &sm_;
   const clang::LangOptions &opts_;

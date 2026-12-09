@@ -1,0 +1,353 @@
+#include "getopt.th"
+#include "common/native_buffer.th"
+#include "static_storage.th"
+#include <stdio.h>
+#include <stdlib.h>
+
+enum GetoptOrder { GETOPT_STOP, GETOPT_PERMUTE, GETOPT_RETURN_OPERANDS };
+
+struct GetoptState {
+    enum GetoptOrder order;
+    _Bool initialized;
+    int first_operand;
+    int after_operands;
+    ptrdiff_t next_byte;
+    int error_option;
+};
+
+_Safe static Value<T> getopt_slot<T>(const struct C2TCStaticKey *_Borrow key,
+                                   T initial) {
+    if (c2tc_static_begin(key)) {
+        c2tc_static_store<T>(key, c2tc_value_new<T>(initial));
+        c2tc_static_complete(key);
+    }
+    return c2tc_static_get<T>(key);
+}
+
+_Safe Ptr<Ptr<char>> refcount_optarg(void) {
+    static const struct C2TCStaticKey key = {0};
+    Ptr<Ptr<char>> result = c2tc_ptr_from_value_owned<Ptr<char>>(
+        getopt_slot<Ptr<char>>(&_Const key, Ptr<char>::null()));
+    result.set_source_size(sizeof(char *));
+    return result;
+}
+
+_Safe Ptr<int> refcount_optind(void) {
+    static const struct C2TCStaticKey key = {0};
+    return c2tc_ptr_from_value_owned<int>(getopt_slot<int>(&_Const key, 1));
+}
+
+_Safe Ptr<int> refcount_opterr(void) {
+    static const struct C2TCStaticKey key = {0};
+    return c2tc_ptr_from_value_owned<int>(getopt_slot<int>(&_Const key, 1));
+}
+
+_Safe Ptr<int> refcount_optopt(void) {
+    static const struct C2TCStaticKey key = {0};
+    return c2tc_ptr_from_value_owned<int>(getopt_slot<int>(&_Const key, '?'));
+}
+
+_Safe static enum GetoptOrder getopt_order(char prefix) {
+    if (prefix == '-') return GETOPT_RETURN_OPERANDS;
+    if (prefix == '+' || _Unsafe(getenv("POSIXLY_CORRECT") != nullptr))
+        return GETOPT_STOP;
+    return GETOPT_PERMUTE;
+}
+
+_Safe static _Bool getopt_is_operand(const Ptr<Ptr<char>> *_Borrow argv, int index) {
+    Ptr<char> arg = argv->read_at(index);
+    if (arg.read() != '-') return true;
+    char second = arg.read_at(1);
+    return !second;
+}
+
+_Safe static void getopt_reverse(const Ptr<Ptr<char>> *_Borrow argv,
+                                 int first, int end) {
+    while (end - first > 1) {
+        --end;
+        Ptr<char> front = argv->read_at(first);
+        argv->write_at(first, argv->read_at(end));
+        argv->write_at(end, front);
+        ++first;
+    }
+}
+
+// Rotate the processed options before the pending operands, preserving each
+// group's order and every original argument's pointer identity.
+_Safe static void getopt_permute(struct GetoptState *_Borrow state,
+                               const Ptr<Ptr<char>> *_Borrow argv, int index) {
+    int first = state->first_operand;
+    int middle = state->after_operands;
+    if (first < middle && middle < index) {
+        getopt_reverse(argv, first, middle);
+        getopt_reverse(argv, middle, index);
+        getopt_reverse(argv, first, index);
+        state->first_operand += index - middle;
+    } else if (first == middle) {
+        state->first_operand = index;
+    }
+    state->after_operands = index;
+}
+
+_Safe static int getopt_error(const Ptr<Ptr<char>> *_Borrow argv, _Bool print,
+                             _Bool missing, _Bool colon, int option) {
+    if (print && !colon) {
+        Vec<unsigned char> name = c2tc_rule_c_string(argv->read());
+        const unsigned char *_Borrow data = name.get(0);
+        const char *message = missing ? "%s: option requires an argument -- '%c'\n"
+                                      : "%s: invalid option -- '%c'\n";
+        _Unsafe fprintf(stderr, message, (const char *)(const unsigned char *)data, option);
+    }
+    return missing && colon ? ':' : '?';
+}
+
+enum GetoptLongError {
+    GETOPT_UNKNOWN_LONG,
+    GETOPT_AMBIGUOUS_LONG,
+    GETOPT_FORBIDDEN_LONG_ARG,
+    GETOPT_MISSING_LONG_ARG,
+};
+
+_Safe static _Bool getopt_name_prefix(const Ptr<char> *_Borrow name,
+                                     const Ptr<char> *_Borrow word, ptrdiff_t length) {
+    for (ptrdiff_t i = 0; i < length; ++i) {
+        if (name->read_at(i) != word->read_at(i)) return false;
+    }
+    return true;
+}
+
+_Safe static int getopt_long_match(const Ptr<GetoptOption> *_Borrow table,
+                                  const Ptr<char> *_Borrow word, ptrdiff_t length,
+                                  _Bool *_Borrow ambiguous) {
+    int partial = -1;
+    for (int i = 0;; ++i) {
+        GetoptOption option = table->read_at(i);
+        if (option.name.is_null()) break;
+        if (!getopt_name_prefix(&_Const option.name, word, length)) continue;
+        if (!option.name.read_at(length)) {
+            *ambiguous = false;
+            return i;
+        }
+        if (partial < 0) {
+            partial = i;
+        } else {
+            GetoptOption first = table->read_at(partial);
+            if (option.has_arg != first.has_arg || option.val != first.val ||
+                !option.flag.eq(&_Const first.flag))
+                *ambiguous = true;
+        }
+    }
+    return partial;
+}
+
+_Safe static void getopt_long_diagnostic(const Ptr<Ptr<char>> *_Borrow argv,
+                                        const Ptr<GetoptOption> *_Borrow table,
+                                        const Ptr<char> *_Borrow word, ptrdiff_t length,
+                                        const char *_Borrow prefix, enum GetoptLongError reason) {
+    Vec<unsigned char> program = c2tc_rule_c_string(argv->read());
+    Vec<unsigned char> text = c2tc_rule_c_string(word->clone());
+    const unsigned char *_Borrow program_data = program.get(0);
+    const unsigned char *_Borrow text_data = text.get(0);
+    const char *format = "%s: unrecognized option '%s%.*s'\n";
+    switch (reason) {
+    case GETOPT_UNKNOWN_LONG:
+        break;
+    case GETOPT_AMBIGUOUS_LONG:
+        format = "%s: option '%s%.*s' is ambiguous; possibilities:";
+        break;
+    case GETOPT_FORBIDDEN_LONG_ARG:
+        format = "%s: option '%s%.*s' doesn't allow an argument\n";
+        break;
+    case GETOPT_MISSING_LONG_ARG:
+        format = "%s: option '%s%.*s' requires an argument\n";
+        break;
+    }
+    _Unsafe fprintf(stderr, format,
+                    (const char *)(const unsigned char *)program_data,
+                    (const char *)prefix, (int)length,
+                    (const char *)(const unsigned char *)text_data);
+    if (reason != GETOPT_AMBIGUOUS_LONG) return;
+    ptrdiff_t name_length = 0;
+    while (word->read_at(name_length) && word->read_at(name_length) != '=') ++name_length;
+    for (int i = 0;; ++i) {
+        GetoptOption option = table->read_at(i);
+        if (option.name.is_null()) break;
+        if (!getopt_name_prefix(&_Const option.name, word, name_length)) continue;
+        Vec<unsigned char> name = c2tc_rule_c_string(option.name.clone());
+        const unsigned char *_Borrow data = name.get(0);
+        _Unsafe fprintf(stderr, " '%s%s'", (const char *)prefix,
+                        (const char *)(const unsigned char *)data);
+    }
+    _Unsafe fputc('\n', stderr);
+}
+
+_Safe static int getopt_take_long(struct GetoptState *_Borrow state,
+                                 int argc, const Ptr<Ptr<char>> *_Borrow argv,
+                                 const Ptr<char> *_Borrow word, const char *_Borrow prefix,
+                                 const Ptr<GetoptOption> *_Borrow table,
+                                 const Ptr<int> *_Borrow long_index,
+                                 int *_Borrow index, const Ptr<Ptr<char>> *_Borrow argument,
+                                 _Bool print, _Bool colon) {
+    ptrdiff_t length = 0;
+    while (word->read_at(length) && word->read_at(length) != '=') ++length;
+    _Bool ambiguous = false;
+    int match = getopt_long_match(table, word, length, &_Mut ambiguous);
+    if (match < 0 || ambiguous) {
+        state->error_option = 0;
+        if (print) getopt_long_diagnostic(argv, table, word, (ptrdiff_t)word->c_str_length(),
+                                          prefix, ambiguous ? GETOPT_AMBIGUOUS_LONG : GETOPT_UNKNOWN_LONG);
+        return '?';
+    }
+    GetoptOption option = table->read_at(match);
+    if (word->read_at(length) == '=') {
+        if (option.has_arg == no_argument) {
+            state->error_option = option.val;
+            if (print) getopt_long_diagnostic(argv, table, &_Const option.name,
+                                              (ptrdiff_t)option.name.c_str_length(), prefix,
+                                              GETOPT_FORBIDDEN_LONG_ARG);
+            return '?';
+        }
+        argument->write(word->offset_by(length + 1));
+    } else if (option.has_arg == required_argument) {
+        if (*index >= argc) {
+            state->error_option = option.val;
+            if (print) getopt_long_diagnostic(argv, table, &_Const option.name,
+                                              (ptrdiff_t)option.name.c_str_length(), prefix,
+                                              GETOPT_MISSING_LONG_ARG);
+            return colon ? ':' : '?';
+        }
+        argument->write(argv->read_at(*index));
+        ++*index;
+    }
+    if (!long_index->is_null()) long_index->write(match);
+    int value = option.val;
+    if (option.flag.is_null()) return value;
+    option.flag.write(value);
+    return 0;
+}
+
+_Safe static int getopt_next(struct GetoptState *_Borrow state, int argc,
+                            const Ptr<Ptr<char>> *_Borrow argv,
+                            const Ptr<char> *_Borrow options,
+                            const Ptr<GetoptOption> *_Borrow table,
+                            const Ptr<int> *_Borrow long_index,
+                            int *_Borrow index, const Ptr<Ptr<char>> *_Borrow argument,
+                            _Bool print_errors) {
+    ptrdiff_t start = 0;
+    char prefix = options->read();
+    if (prefix == '+' || prefix == '-') ++start;
+    _Bool colon = options->read_at(start) == ':';
+    if (!*index || !state->initialized) {
+        if (!*index) *index = 1;
+        state->order = getopt_order(prefix);
+        state->initialized = true;
+        state->first_operand = *index;
+        state->after_operands = *index;
+        state->next_byte = 0;
+    }
+    if (!state->next_byte) {
+        if (state->order == GETOPT_PERMUTE) {
+            if (*index < state->first_operand) state->first_operand = *index;
+            if (*index < state->after_operands) state->after_operands = *index;
+            getopt_permute(state, argv, *index);
+            while (*index < argc && getopt_is_operand(argv, *index))
+                ++*index;
+            state->after_operands = *index;
+        }
+        if (*index < argc) {
+            Ptr<char> current = argv->read_at(*index);
+            if (current.read() == '-' && current.read_at(1) == '-' &&
+                !current.read_at(2)) {
+                ++*index;
+                if (state->order != GETOPT_PERMUTE) return -1;
+                getopt_permute(state, argv, *index);
+                state->after_operands = argc;
+                *index = argc;
+            }
+        }
+        if (*index >= argc) {
+            if (state->order == GETOPT_PERMUTE &&
+                state->first_operand < state->after_operands)
+                *index = state->first_operand;
+            return -1;
+        }
+        if (getopt_is_operand(argv, *index)) {
+            if (state->order != GETOPT_RETURN_OPERANDS) return -1;
+            argument->write(argv->read_at(*index));
+            ++*index;
+            return 1;
+        }
+        if (!table->is_null()) {
+            Ptr<char> current = argv->read_at(*index);
+            if (current.read_at(1) == '-') {
+                Ptr<char> word = current.offset_by(2);
+                ++*index;
+                return getopt_take_long(state, argc, argv, &_Const word, "--", table,
+                                        long_index, index, argument, print_errors && !colon, colon);
+            }
+        }
+        state->next_byte = 1;
+    }
+    Ptr<char> current = argv->read_at(*index);
+    int option = current.read_at(state->next_byte);
+    ptrdiff_t tail = state->next_byte + 1;
+    _Bool attached = current.read_at(tail) != 0;
+    state->next_byte = attached ? tail : 0;
+    if (!attached) ++*index;
+    ptrdiff_t match = start;
+    while (options->read_at(match) && options->read_at(match) != option) ++match;
+    if (!options->read_at(match) || option == ':' || option == ';') {
+        state->error_option = option;
+        return getopt_error(argv, print_errors, false, colon, option);
+    }
+    if (option == 'W' && options->read_at(match + 1) == ';' && !table->is_null()) {
+        state->next_byte = 0;
+        if (*index >= argc) {
+            state->error_option = option;
+            return getopt_error(argv, print_errors, true, colon, option);
+        }
+        Ptr<char> word = attached ? current.offset_by(tail) : argv->read_at(*index);
+        ++*index;
+        return getopt_take_long(state, argc, argv, &_Const word, "-W ", table,
+                                long_index, index, argument, print_errors && !colon, colon);
+    }
+    if (options->read_at(match + 1) != ':') return option;
+    state->next_byte = 0;
+    if (attached) {
+        argument->write(current.offset_by(tail));
+        ++*index;
+    } else if (options->read_at(match + 2) != ':') {
+        if (*index >= argc) {
+            state->error_option = option;
+            return getopt_error(argv, print_errors, true, colon, option);
+        }
+        argument->write(argv->read_at(*index));
+        ++*index;
+    }
+    return option;
+}
+
+_Safe int refcount_getopt_long(int argc, Ptr<Ptr<char>> argv, Ptr<char> options,
+                             Ptr<GetoptOption> long_options, Ptr<int> long_index) {
+    if (argc <= 0) return -1;
+    static const struct C2TCStaticKey key = {0};
+    Value<struct GetoptState> owner =
+        getopt_slot<struct GetoptState>(&_Const key, (struct GetoptState){.order = GETOPT_STOP});
+    Ptr<Ptr<char>> argument = refcount_optarg();
+    argument.write(Ptr<char>::null());
+    Ptr<int> index_slot = refcount_optind();
+    Ptr<int> errors = refcount_opterr();
+    Ptr<int> error_option = refcount_optopt();
+    int index = index_slot.read();
+    RefMut<struct GetoptState> state = owner.deref()->borrow_mut();
+    int result = getopt_next(state.deref(), argc, &_Const argv, &_Const options,
+                            &_Const long_options, &_Const long_index,
+                            &_Mut index, &_Const argument, errors.read() != 0);
+    index_slot.write(index);
+    error_option.write(state.deref()->error_option);
+    return result;
+}
+
+_Safe int refcount_getopt(int argc, Ptr<Ptr<char>> argv, Ptr<char> options) {
+    return refcount_getopt_long(argc, argv, options, Ptr<GetoptOption>::null(), Ptr<int>::null());
+}

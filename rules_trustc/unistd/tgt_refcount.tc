@@ -74,3 +74,18 @@ _Safe int refcount_rmdir(Ptr<char> a0) {
     if (result < 0) c2tc_rule_capture_errno();
     return result;
 }
+
+_Safe int refcount_fchown(int fd, uid_t owner, gid_t group) {
+    int result = _Unsafe(fchown(fd, owner, group));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+_Safe int refcount_chown(Ptr<char> path, uid_t owner, gid_t group) {
+    Vec<unsigned char> name = c2tc_rule_c_string(path);
+    const unsigned char *_Borrow data = name.get(0);
+    int result = _Unsafe(chown((const char *)(const unsigned char *)data,
+                               owner, group));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}

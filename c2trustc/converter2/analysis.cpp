@@ -70,17 +70,12 @@ bool SupportedArgvType(const clang::ParmVarDecl &parameter) {
 }
 
 bool SupportedGlobalAttributes(const clang::VarDecl &decl) {
-  auto &ctx = decl.getASTContext();
   for (const auto *attr : decl.attrs()) {
     if (PreservedAttribute(attr) || clang::isa<clang::UnusedAttr>(attr) ||
         clang::isa<clang::VisibilityAttr>(attr))
       continue;
-    // Fixed arrays use a separately allocated backing buffer when managed.
-    // The allocator already provides alignment suitable for pointers.
     if (clang::isa<clang::AlignedAttr>(attr) &&
-        decl.getType().isConstQualified() &&
-        decl.getType()->isConstantArrayType() &&
-        ctx.getDeclAlign(&decl) <= ctx.getTypeAlignInChars(ctx.VoidPtrTy))
+        decl.getType().isConstQualified() && ManagedArrayAlignment(decl))
       continue;
     return false;
   }
@@ -330,24 +325,30 @@ private:
       return true;
     }
     if (OwnsField(type)) {
-      // A byte tail is separately tracked by the flexible allocation.
-      // The codec uses the source offsets for the packed integer prefix.
+      // Packed integer fields and their arrays use the source byte layout.
       if (definition->hasAttr<clang::PackedAttr>() &&
-          (!definition->hasFlexibleArrayMember() ||
-           !llvm::all_of(definition->fields(), [&](const auto *field) {
-             auto type = field->getType();
-             if (const auto *array = ctx.getAsIncompleteArrayType(type))
-               return array->getElementType()->isCharType();
-             return type->isIntegerType();
-           })))
-        return Fail(
-            loc, "[C2TC-UNSUPPORTED] packed record requires a native payload");
+          !llvm::all_of(definition->fields(), [&](const auto *field) {
+            auto type = field->getType();
+            if (const auto *array = ctx.getAsIncompleteArrayType(type))
+              return array->getElementType()->isCharType();
+            if (!definition->hasFlexibleArrayMember())
+              while (const auto *array = ctx.getAsConstantArrayType(type))
+                type = array->getElementType();
+            return type->isIntegerType();
+          }))
+        return Fail(loc, "[C2TC-UNSUPPORTED] packed managed record requires "
+                         "integer fields and arrays");
       value = ValueRepresentation::OwnedRecord;
     }
     types_.try_emplace(canonical, value);
     types_.try_emplace(type, value);
     for (const auto *field : definition->fields()) {
-      if (field->hasAttrs())
+      // Native declarations keep their attributes. Managed records use the
+      // source layout for byte offsets and layout queries.
+      if (!llvm::all_of(field->attrs(), [](const auto *attr) {
+            return IsNonLayoutTagAttribute(attr) ||
+                   clang::isa<clang::AlignedAttr>(attr);
+          }))
         return Fail(
             field->getLocation(),
             "[C2TC-UNSUPPORTED] record field attributes are not implemented");
@@ -503,6 +504,8 @@ private:
       return SupportsByteType(
           rules_.context().getAsArrayType(type)->getElementType());
     const auto *record = type->getAsRecordDecl();
+    if (record && rules_.GetByteReprRule(type))
+      return true;
     const auto *definition = record ? record->getDefinition() : nullptr;
     if (!record || !IsUserDefinedDecl(record))
       return false;
@@ -603,12 +606,19 @@ private:
   bool Object(const clang::VarDecl *decl, const clang::DeclStmt *statement) {
     const bool managed = boxed_.contains(decl);
     const bool external = decl->hasExternalStorage();
+    auto *hoist = switch_declarations_.lookup(statement);
+    const auto type = decl->getType();
+    const bool native_static_function = decl->isStaticLocal() && !managed &&
+                                        !hoist && type->isFunctionPointerType();
+    const bool managed_array_alignment =
+        managed && statement && !hoist && !external &&
+        decl->getStorageDuration() == clang::SD_Automatic &&
+        decl->hasAttr<clang::AlignedAttr>() && ManagedArrayAlignment(*decl);
     if ((managed && (decl->getType()->isAtomicType() ||
                      (decl->getType()->isPointerType() &&
                       decl->getType().isVolatileQualified()))) ||
-        ((decl->isStaticLocal() || external) &&
-         (decl->getType().isVolatileQualified() ||
-          decl->getType()->isAtomicType())))
+        ((decl->isStaticLocal() || external) && !native_static_function &&
+         (type.isVolatileQualified() || type->isAtomicType())))
       return Fail(
           decl->getLocation(),
           "[C2TC-UNSUPPORTED] qualified object requires native scalar storage");
@@ -617,7 +627,12 @@ private:
                       [&](const auto *attr) {
                         return PreservedAttribute(attr) ||
                                clang::isa<clang::UnusedAttr>(attr) ||
-                               (!managed &&
+                               (decl->getStorageDuration() ==
+                                    clang::SD_Automatic &&
+                                clang::isa<clang::UninitializedAttr>(attr)) ||
+                               (clang::isa<clang::ParmVarDecl>(decl) &&
+                                clang::isa<clang::NoEscapeAttr>(attr)) ||
+                               ((!managed || managed_array_alignment) &&
                                 clang::isa<clang::AlignedAttr>(attr));
                       }) ||
         (decl->getStorageDuration() != clang::SD_Automatic &&
@@ -633,7 +648,6 @@ private:
         !llvm::is_contained(result_.forward_globals, decl->getCanonicalDecl()))
       result_.forward_globals.push_back(decl->getCanonicalDecl());
     ValueRepresentation value;
-    auto type = decl->getType();
     auto &ctx = rules_.context();
     if (const auto *variable = ctx.getAsVariableArrayType(type)) {
       const auto *spelling = decl->getTypeSourceInfo();
@@ -660,7 +674,7 @@ private:
                               NativeArrayType(decl->getType()) &&
                               decl->getStorageDuration() == clang::SD_Automatic;
     auto storage = ObjectStorage::Direct;
-    if (external || decl->isStaticLocal())
+    if (external || (decl->isStaticLocal() && !native_static_function))
       storage = ObjectStorage::Static;
     else if (managed)
       storage = ObjectStorage::Managed;
@@ -678,7 +692,6 @@ private:
       storage = ObjectStorage::ThreadLocal;
       result_.static_locals.push_back({decl, bits});
     }
-    auto *hoist = switch_declarations_.lookup(statement);
     if (hoist && !external && storage == ObjectStorage::Static)
       return Fail(decl->getLocation(), "[C2TC-UNSUPPORTED] switch-local static "
                                        "owner requires hoisted initialization");
@@ -823,6 +836,10 @@ private:
       } else if (decl && globals_.contains(decl->getCanonicalDecl())) {
         if (!decl->getType()->isAtomicType())
           access.path = AccessPath::StaticObject;
+      } else if (const auto *rule = rules_.GetExprRule(ref);
+                 rule && rule->returns_place) {
+        access.path = AccessPath::CheckedPointer;
+        access.place_rule = rule;
       } else {
         return Fail(ref->getExprLoc(), "[C2TC-UNSUPPORTED] access to an object "
                                        "without a definition in this input");
@@ -1610,16 +1627,15 @@ private:
       return ComparePointers(expr);
     const auto *lhs = expr->getLHS();
     const auto *rhs = expr->getRHS();
-    if (lhs->getType()->isVoidPointerType() ||
-        rhs->getType()->isVoidPointerType())
-      return Fail(
-          expr->getExprLoc(),
-          "[C2TC-UNSUPPORTED] Cannot translate arithmetic on erased pointers.");
     const bool left_pointer = lhs->getType()->isPointerType();
     const bool right_pointer = rhs->getType()->isPointerType();
     PointerMath math{expr, AccessReceiver::Temporary, AccessReceiver::Temporary,
                      false};
     if (left_pointer && right_pointer) {
+      if (lhs->getType()->isVoidPointerType() ||
+          rhs->getType()->isVoidPointerType())
+        return Fail(expr->getExprLoc(), "[C2TC-UNSUPPORTED] ordered comparison "
+                                        "or difference of erased pointers");
       if (expr->getOpcode() != clang::BO_Sub && !expr->isRelationalOp())
         return Fail(
             expr->getExprLoc(),
@@ -2153,6 +2169,9 @@ private:
             clang::dyn_cast<clang::DeclRefExpr>(expr->IgnoreParenImpCasts());
         ref && !clang::isa<clang::FunctionDecl>(ref->getDecl())) {
       if (auto *rule = rules_.GetExprRule(expr)) {
+        if (rule->returns_place)
+          return Access(expr, expr->IgnoreParenImpCasts(), AccessKind::Read,
+                        result_used);
         if (!rule->params.empty() || rule->usesVaArgs())
           return Fail(expr->getExprLoc(),
                       "value does not match rule arguments");
@@ -2273,13 +2292,42 @@ private:
           auto &ctx = rules_.context();
           const auto *function =
               from->getPointeeType()->getAs<clang::FunctionType>();
-          // Dropping noreturn preserves the callable value, including any
-          // rule wrapper. All other signature and calling-convention facts
-          // must still match; reuse the existing function-value rewrite.
+          const auto *target =
+              to->getPointeeType()->getAs<clang::FunctionType>();
+          // Dropping noreturn or noescape keeps the callable value and ABI.
+          // Preserve any guarantees still present in the destination type.
           const auto *adjusted = ctx.adjustFunctionType(
-              function, function->getExtInfo().withNoReturn(false));
-          if (ctx.hasSameType(clang::QualType(adjusted, 0),
-                              to->getPointeeType())) {
+              function, function->getExtInfo().withNoReturn(
+                            function->getExtInfo().getNoReturn() &&
+                            target->getExtInfo().getNoReturn()));
+          clang::QualType signature(adjusted, 0);
+          const auto *source_proto =
+              clang::dyn_cast<clang::FunctionProtoType>(adjusted);
+          const auto *target_proto =
+              clang::dyn_cast<clang::FunctionProtoType>(target);
+          if (source_proto && target_proto &&
+              source_proto->hasExtParameterInfos() &&
+              source_proto->getNumParams() == target_proto->getNumParams()) {
+            llvm::SmallVector<clang::FunctionType::ExtParameterInfo, 4>
+                parameters;
+            for (unsigned i = 0; i < source_proto->getNumParams(); ++i) {
+              const auto source_info = source_proto->getExtParameterInfo(i);
+              const auto target_info = target_proto->getExtParameterInfo(i);
+              parameters.push_back(source_info.withIsNoEscape(
+                  source_info.isNoEscape() && target_info.isNoEscape()));
+            }
+            auto info = source_proto->getExtProtoInfo();
+            info.ExtParameterInfos =
+                llvm::any_of(
+                    parameters,
+                    [](auto param) { return param.getOpaqueValue() != 0; })
+                    ? parameters.data()
+                    : nullptr;
+            signature =
+                ctx.getFunctionType(source_proto->getReturnType(),
+                                    source_proto->getParamTypes(), info);
+          }
+          if (ctx.hasSameType(signature, to->getPointeeType())) {
             result_.expressions.function_values.push_back({cast, operand});
             return Expression(operand, result_used);
           }
@@ -2573,9 +2621,13 @@ private:
       result_.continues.push_back(loop_continue);
       return true;
     }
-    return clang::isa<clang::NullStmt, clang::BreakStmt>(stmt) ||
-           Fail(stmt->getBeginLoc(),
-                "[C2TC-UNSUPPORTED] Cannot translate this kind of statement.");
+    if (clang::isa<clang::NullStmt, clang::BreakStmt>(stmt))
+      return true;
+    if (clang::isa<clang::AsmStmt>(stmt))
+      return Fail(stmt->getBeginLoc(), "[C2TC-UNSUPPORTED] inline assembly");
+    auto message = std::string("[C2TC-UNSUPPORTED] statement form: ") +
+                   stmt->getStmtClassName();
+    return Fail(stmt->getBeginLoc(), message.c_str());
   }
 
   const RuleRegistry &rules_;

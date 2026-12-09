@@ -428,7 +428,7 @@ Source::NormalizePreprocessor(clang::FileID file,
 llvm::Expected<std::string>
 Source::IsolatePragmas(clang::FileID file, std::string text,
                        std::vector<IncludeBoundary> *includes,
-                       std::vector<HeaderPrototype> *prototypes,
+                       std::vector<DeclarationSpan> *declarations,
                        std::vector<SourceLine> *lines) const {
   auto original = originals_.find(file);
   if (original == originals_.end())
@@ -466,8 +466,8 @@ Source::IsolatePragmas(clang::FileID file, std::string text,
     if (includes)
       for (auto &event : *includes)
         event.offset += push.size();
-    if (prototypes)
-      for (auto &prototype : *prototypes) {
+    if (declarations)
+      for (auto &prototype : *declarations) {
         prototype.begin += push.size();
         prototype.end += push.size();
       }
@@ -525,20 +525,20 @@ Source::Compose(clang::CharSourceRange parent,
 llvm::Expected<std::string>
 Source::Apply(clang::FileID file, llvm::ArrayRef<SourceEdit> edits,
               std::vector<IncludeBoundary> *includes,
-              std::vector<HeaderPrototype> *prototypes,
+              std::vector<DeclarationSpan> *declarations,
               std::vector<SourceLine> *lines) const {
   auto original = originals_.find(file);
   if (original == originals_.end())
     return Error(
         "[C2TC-INTERNAL] source file has no registered original input");
   return Apply({file, clang::tooling::Range(0, original->second.text.size())},
-               edits, includes, prototypes, lines);
+               edits, includes, declarations, lines);
 }
 
 llvm::Expected<std::string>
 Source::Apply(LocatedRange parent, llvm::ArrayRef<SourceEdit> edits,
               std::vector<IncludeBoundary> *includes,
-              std::vector<HeaderPrototype> *prototypes,
+              std::vector<DeclarationSpan> *declarations,
               std::vector<SourceLine> *lines) const {
   const auto &snapshot = originals_.find(parent.file)->second;
   std::vector<clang::tooling::Replacement> pending;
@@ -603,7 +603,7 @@ Source::Apply(LocatedRange parent, llvm::ArrayRef<SourceEdit> edits,
       event.offset += shift;
     }
   }
-  if (prototypes) {
+  if (declarations) {
     auto edit = pending.begin();
     int64_t shift = 0;
     auto update = [&](unsigned &offset) {
@@ -616,10 +616,10 @@ Source::Apply(LocatedRange parent, llvm::ArrayRef<SourceEdit> edits,
       offset += shift;
       return true;
     };
-    for (auto &prototype : *prototypes)
+    for (auto &prototype : *declarations)
       if (!update(prototype.begin) || !update(prototype.end))
         return Error("[C2TC-UNSUPPORTED] cannot split a source rewrite across "
-                     "a header prototype");
+                     "a declaration");
   }
   if (lines) {
     auto edit = pending.begin();

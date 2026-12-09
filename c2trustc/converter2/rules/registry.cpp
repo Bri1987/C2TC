@@ -446,6 +446,12 @@ RuleRegistry::GetTypeRule(clang::QualType type) const {
   return Search(type.getDesugaredType(context())).first;
 }
 
+const TranslationRule::TypeRule *
+RuleRegistry::GetByteReprRule(clang::QualType type) const {
+  const auto *rule = GetTypeRule(type.getUnqualifiedType());
+  return rule && !rule->byte_repr.empty() ? rule : nullptr;
+}
+
 bool RuleRegistry::IsNativePointer(clang::QualType type) const {
   if (!type->isPointerType() || type->isVoidPointerType() ||
       type->isFunctionPointerType())

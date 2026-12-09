@@ -28,11 +28,30 @@ bool SupportsBitFieldBytes(const clang::FieldDecl &field) {
          field.getBitWidthValue() <= ctx.getTypeSize(ctx.UnsignedLongLongTy);
 }
 
+std::optional<clang::CharUnits>
+ManagedArrayAlignment(const clang::VarDecl &decl) {
+  auto &ctx = decl.getASTContext();
+  const auto *array = ctx.getAsConstantArrayType(decl.getType());
+  if (!array)
+    return std::nullopt;
+  const auto alignment = ctx.getDeclAlign(&decl);
+  if (alignment <= ctx.getTypeAlignInChars(ctx.VoidPtrTy))
+    return clang::CharUnits::Zero();
+  // The integer address interval also needs this alignment. Its start
+  // is aligned according to the size of the source object.
+  const auto size = ctx.getTypeSizeInChars(decl.getType());
+  if (array->getElementType()->isIntegerType() && !size.isZero() &&
+      size.getQuantity() % alignment.getQuantity() == 0)
+    return alignment;
+  return std::nullopt;
+}
+
 bool IsSourceOnlyFunctionAttribute(const clang::Attr *attr) {
   // Conversion changes the variadic ABI and pointer results, and can update
   // refcounts.
   return clang::isa<clang::FormatAttr, clang::SentinelAttr, clang::RestrictAttr,
-                    clang::ConstAttr, clang::PureAttr>(attr);
+                    clang::ConstAttr, clang::PureAttr, clang::NonNullAttr,
+                    clang::ReturnsNonNullAttr>(attr);
 }
 
 namespace {

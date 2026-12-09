@@ -6,3 +6,7 @@
 char *f1(int category, const char *locale) {
   return setlocale(category, locale);
 }
+
+typedef struct lconv t1;
+
+struct lconv *f2(void) { return localeconv(); }

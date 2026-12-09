@@ -26,5 +26,18 @@ int main(void) {
         show(values[i], 0);
         show(values[i], 1);
     }
+    struct tm epoch = { .tm_year = 69, .tm_mon = 11, .tm_mday = 31,
+                        .tm_hour = 23, .tm_min = 59, .tm_sec = 59 };
+    errno = EDOM;
+    time_t seconds = timegm(&epoch);
+    printf("utc=%ld weekday=%d day=%d errno=%d\n",
+           (long)seconds, epoch.tm_wday, epoch.tm_yday, errno);
+    struct timespec request = {0}, remaining = {19, 23};
+    if (nanosleep(&request, &remaining) != 0 || remaining.tv_sec != 19 ||
+        remaining.tv_nsec != 23)
+        return 1;
+    request.tv_nsec = 1000000000;
+    if (nanosleep(&request, NULL) != -1 || errno != EINVAL)
+        return 2;
     return 0;
 }

@@ -213,7 +213,7 @@ _Unsafe int refcount_setvbuf(Ptr<CFile> stream, Ptr<char> buffer, int mode, size
 
 enum C2TCScanLength { ScanDefault, ScanHH, ScanH, ScanL, ScanLL, ScanJ, ScanZ, ScanT, ScanBigL };
 struct C2TCScanSpec {
-    size_t end, width;
+    size_t end, width, conversion_at;
     enum C2TCScanLength length;
     unsigned char conversion;
     _Bool suppress;
@@ -259,6 +259,7 @@ _Safe static struct C2TCScanSpec c2tc_scan_spec(
         case 't': ++at; spec.length = ScanT; break;
         case 'L': ++at; spec.length = ScanBigL; break;
     }
+    spec.conversion_at = at;
     spec.conversion = *format->get(at);
     if (spec.conversion == 0) c2tc_fail("incomplete sscanf conversion");
     ++at;
@@ -381,14 +382,49 @@ _Safe static int c2tc_scan_characters<T>(struct C2TCScanSpec spec,
     return result;
 }
 
-// 对应 src.c f30；按原顺序提交输出，同址参数自然共享最后一次实际写入。
-_Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va) {
-    Vec<unsigned char> input = c2tc_rule_c_string(text);
+_Unsafe static size_t c2tc_scan_whitespace(FILE *stream) {
+    Ptr<int> error = cpp2rust_errno();
+    errno = error.read();
+    size_t count = 0;
+    int ch = fgetc(stream);
+    while (ch != EOF && isspace(ch)) { ++count; ch = fgetc(stream); }
+    if (ch != EOF) ungetc(ch, stream);
+    error.write(errno);
+    return count;
+}
+
+_Unsafe static int c2tc_scan_literal(FILE *stream, unsigned char wanted) {
+    Ptr<int> error = cpp2rust_errno();
+    errno = error.read();
+    int ch = fgetc(stream);
+    if (ch != EOF && ch != wanted) ungetc(ch, stream);
+    error.write(errno);
+    return ch;
+}
+
+// POSIX %m lets libc size a temporary for input streams, including pipes.
+// For narrow fields %n measures bytes even when the input contains NULs.
+_Safe static int c2tc_scan_allocated_chars(struct C2TCScanSpec spec, FILE *stream,
+    const char *format, const VaArg *_Borrow arg, intmax_t *_Borrow consumed) {
+    char *data = nullptr;
+    int result = _Unsafe(c2tc_scan_native(stream, format, &data, (intmax_t *)consumed));
+    if (result != 1) return result;
+    if (data == nullptr || *consumed < 0 || (uintmax_t)*consumed >= SIZE_MAX)
+        c2tc_fail("scanf character count overflow");
+    size_t length = (size_t)*consumed + (spec.conversion != 'c');
+    Ptr<char> output = c2tc_va_get_ptr<char>(arg);
+    PtrSliceBorrow<char> guard = PtrSliceBorrow<char>::new(&_Const output, length, true);
+    SliceMut<char> target = guard.slice_mut();
+    _Unsafe Slice<char> contents = Slice<char>::new((const char *_Borrow)data, length);
+    for (size_t i = 0; i < length; ++i) *target.get_mut(i) = *contents.get(i);
+    _Unsafe free(data);
+    return result;
+}
+
+_Safe static int c2tc_scan_stream(FILE *stream, size_t input_length,
+                                 Ptr<char> fmt, Slice<VaArg> va) {
     Vec<unsigned char> format = c2tc_rule_c_string(fmt);
-    size_t input_length = input.length() - 1;
-    _Unsafe C2TCScanInput source = C2TCScanInput::new(c2tc_rule_vec_data<unsigned char>(&_Const input), input_length);
-    FILE *stream = source.get();
-    if (stream == nullptr) c2tc_fail("sscanf cannot open input stream");
+    _Bool bounded_input = input_length != SIZE_MAX;
     size_t at = 0, position = 0, reported = 0, argument = 0;
     int assigned = 0;
     for (;;) {
@@ -396,20 +432,32 @@ _Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va) {
         if (byte == 0) break;
         if (_Unsafe(isspace(byte))) {
             ++at;
-            int ch = _Unsafe(fgetc(stream));
-            while (ch != EOF && _Unsafe(isspace(ch))) { ++position; ++reported; ch = _Unsafe(fgetc(stream)); }
-            if (ch != EOF) _Unsafe ungetc(ch, stream);
+            size_t count = _Unsafe(c2tc_scan_whitespace(stream));
+            if (count > SIZE_MAX - reported) c2tc_fail("scanf character count overflow");
+            position += count;
+            reported += count;
             continue;
         }
         if (byte != '%') {
-            int ch = _Unsafe(fgetc(stream));
+            int ch = _Unsafe(c2tc_scan_literal(stream, byte));
             if (ch == EOF) return assigned ? assigned : EOF;
             if (ch != byte) return assigned;
+            if (reported == SIZE_MAX) c2tc_fail("scanf character count overflow");
             ++at; ++position; ++reported; continue;
         }
         struct C2TCScanSpec spec = c2tc_scan_spec(&_Const format, at);
-        Vec<unsigned char> directive = c2tc_rule_vec_with_capacity<unsigned char>(spec.end - at + 4);
-        for (size_t i = at; i < spec.end; ++i) directive.push(*format.get(i));
+        _Bool allocate = !bounded_input && !spec.suppress && spec.length == ScanDefault &&
+                         (spec.conversion == 's' || spec.conversion == '[' || spec.conversion == 'c');
+        if (allocate && spec.conversion == 's') {
+            size_t skipped = _Unsafe(c2tc_scan_whitespace(stream));
+            if (skipped > SIZE_MAX - reported) c2tc_fail("scanf character count overflow");
+            reported += skipped;
+        }
+        Vec<unsigned char> directive = c2tc_rule_vec_with_capacity<unsigned char>(spec.end - at + 4 + allocate);
+        for (size_t i = at; i < spec.end; ++i) {
+            if (allocate && i == spec.conversion_at) directive.push('m');
+            directive.push(*format.get(i));
+        }
         directive.push('%'); directive.push('j'); directive.push('n'); directive.push(0);
         const char *one = _Unsafe((const char *)c2tc_rule_vec_data<unsigned char>(&_Const directive));
         intmax_t consumed = -1;
@@ -430,8 +478,18 @@ _Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va) {
                     else result = c2tc_scan_scalar<float>(stream, one, arg, &_Mut consumed, false, reported);
                     break;
                 case 'c': case 's': case '[':
-                    if (spec.length == ScanL) result = c2tc_scan_characters<wchar_t>(spec, stream, input_length - position, one, arg, &_Mut consumed);
-                    else result = c2tc_scan_characters<char>(spec, stream, input_length - position, one, arg, &_Mut consumed);
+                    if (allocate) {
+                        result = c2tc_scan_allocated_chars(spec, stream, one, arg, &_Mut consumed);
+                    } else {
+                        size_t remaining = input_length - position;
+                        if (!bounded_input) {
+                            remaining = spec.width ? spec.width : 1;
+                            if ((!spec.width && spec.conversion != 'c') || remaining > INT_MAX)
+                                c2tc_fail("[C2TC-UNSUPPORTED] Wide scanf conversion on a stream requires a bounded field width.");
+                        }
+                        if (spec.length == ScanL) result = c2tc_scan_characters<wchar_t>(spec, stream, remaining, one, arg, &_Mut consumed);
+                        else result = c2tc_scan_characters<char>(spec, stream, remaining, one, arg, &_Mut consumed);
+                    }
                     break;
                 case 'p': {
                     void *pointer = nullptr;
@@ -448,10 +506,12 @@ _Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va) {
         if (consumed < 0) return result == EOF && assigned == 0 ? EOF : assigned;
         // libc 的 %n 计数不是流位置（某些平台的宽扫描集计数有差异）。
         // 位置用 ftello，用户 %n 则累计原生转换报告的计数。
-        off_t next = _Unsafe(ftello(stream));
-        if (next < 0 || (uintmax_t)next > (uintmax_t)input_length)
-            c2tc_fail("sscanf consumed outside input");
-        position = (size_t)next;
+        if (bounded_input) {
+            off_t next = _Unsafe(ftello(stream));
+            if (next < 0 || (uintmax_t)next > (uintmax_t)input_length)
+                c2tc_fail("sscanf consumed outside input");
+            position = (size_t)next;
+        }
         if ((uintmax_t)consumed > (uintmax_t)(SIZE_MAX - reported))
             c2tc_fail("sscanf character count overflow");
         reported += (size_t)consumed;
@@ -462,6 +522,30 @@ _Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va) {
         at = spec.end;
     }
     return assigned;
+}
+
+_Safe int32_t refcount_sscanf(Ptr<char> text, Ptr<char> fmt, Slice<VaArg> va) {
+    Vec<unsigned char> input = c2tc_rule_c_string(text);
+    size_t input_length = input.length() - 1;
+    _Unsafe C2TCScanInput source = C2TCScanInput::new(c2tc_rule_vec_data<unsigned char>(&_Const input), input_length);
+    FILE *stream = source.get();
+    if (stream == nullptr) c2tc_fail("sscanf cannot open input stream");
+    int result = c2tc_scan_stream(stream, input_length, fmt, va);
+    return result;
+}
+
+_Safe int32_t refcount_fscanf(Ptr<CFile> file, Ptr<char> fmt, Slice<VaArg> va) {
+    StrongPtr<CFile> root = file.upgrade();
+    BorrowRef<CFile> guard = root.borrow();
+    FILE *stream = c2tc_stdio_live_file(guard.deref());
+    _Unsafe flockfile(stream);
+    int result = c2tc_scan_stream(stream, SIZE_MAX, fmt, va);
+    _Unsafe funlockfile(stream);
+    return result;
+}
+
+_Safe int32_t refcount_scanf(Ptr<char> fmt, Slice<VaArg> va) {
+    return refcount_fscanf(c_stdin(), fmt, va);
 }
 
 // 返回的流沿用 CFile 的显式 fclose 协议。
@@ -488,4 +572,22 @@ _Safe int refcount_fgetc(Ptr<CFile> stream) {
     int result = _Unsafe(fgetc(raw));
     if (result == EOF && _Unsafe(ferror(raw))) c2tc_rule_capture_errno();
     return result;
+}
+
+_Safe void refcount_perror(Ptr<char> prefix) {
+    Ptr<int> slot = cpp2rust_errno();
+    int error = slot.read();
+    Vec<unsigned char> text = prefix.is_null() ? Vec<unsigned char>::new()
+                                              : prefix.to_c_u8_bytes();
+    text.push(0);
+    int current;
+    _Unsafe {
+        const char *name = (const char *)c2tc_rule_vec_data<unsigned char>(&_Const text);
+        int previous = errno;
+        errno = error;
+        perror(name);
+        current = errno;
+        errno = previous;
+    }
+    c2tc_rule_set_errno(current);
 }

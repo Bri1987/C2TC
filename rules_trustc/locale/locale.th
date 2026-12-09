@@ -1,6 +1,54 @@
 #ifndef C2TC_RULE_LOCALE_H
 #define C2TC_RULE_LOCALE_H
 #include "cstr.th"
+#include "libc2tc_macros.th"
 #include <locale.h>
+
+#define C2TC_LCONV_FIELDS(F, C) \
+    F(C, Pointer, (char), decimal_point, offsetof(struct lconv, decimal_point), 0) \
+    F(C, Pointer, (char), thousands_sep, offsetof(struct lconv, thousands_sep), 0) \
+    F(C, Pointer, (char), grouping, offsetof(struct lconv, grouping), 0) \
+    F(C, Pointer, (char), int_curr_symbol, offsetof(struct lconv, int_curr_symbol), 0) \
+    F(C, Pointer, (char), currency_symbol, offsetof(struct lconv, currency_symbol), 0) \
+    F(C, Pointer, (char), mon_decimal_point, offsetof(struct lconv, mon_decimal_point), 0) \
+    F(C, Pointer, (char), mon_thousands_sep, offsetof(struct lconv, mon_thousands_sep), 0) \
+    F(C, Pointer, (char), mon_grouping, offsetof(struct lconv, mon_grouping), 0) \
+    F(C, Pointer, (char), positive_sign, offsetof(struct lconv, positive_sign), 0) \
+    F(C, Pointer, (char), negative_sign, offsetof(struct lconv, negative_sign), 0) \
+    F(C, Value, (char), int_frac_digits, offsetof(struct lconv, int_frac_digits), 0) \
+    F(C, Value, (char), frac_digits, offsetof(struct lconv, frac_digits), 0) \
+    F(C, Value, (char), p_cs_precedes, offsetof(struct lconv, p_cs_precedes), 0) \
+    F(C, Value, (char), p_sep_by_space, offsetof(struct lconv, p_sep_by_space), 0) \
+    F(C, Value, (char), n_cs_precedes, offsetof(struct lconv, n_cs_precedes), 0) \
+    F(C, Value, (char), n_sep_by_space, offsetof(struct lconv, n_sep_by_space), 0) \
+    F(C, Value, (char), p_sign_posn, offsetof(struct lconv, p_sign_posn), 0) \
+    F(C, Value, (char), n_sign_posn, offsetof(struct lconv, n_sign_posn), 0) \
+    F(C, Value, (char), int_p_cs_precedes, offsetof(struct lconv, int_p_cs_precedes), 0) \
+    F(C, Value, (char), int_p_sep_by_space, offsetof(struct lconv, int_p_sep_by_space), 0) \
+    F(C, Value, (char), int_n_cs_precedes, offsetof(struct lconv, int_n_cs_precedes), 0) \
+    F(C, Value, (char), int_n_sep_by_space, offsetof(struct lconv, int_n_sep_by_space), 0) \
+    F(C, Value, (char), int_p_sign_posn, offsetof(struct lconv, int_p_sign_posn), 0) \
+    F(C, Value, (char), int_n_sign_posn, offsetof(struct lconv, int_n_sign_posn), 0)
+
+#define C2TC_LCONV_DECLARE_Pointer(T, member) Ptr<C2TC_UNPAREN T> member;
+#define C2TC_LCONV_DECLARE_Value(T, member) C2TC_UNPAREN T member;
+#define C2TC_LCONV_DECLARE(C, kind, T, member, offset, size) \
+    C2TC_LCONV_DECLARE_##kind(T, member)
+_Owned struct LConv {
+_Public:
+    C2TC_LCONV_FIELDS(C2TC_LCONV_DECLARE, LConv)
+    ~LConv(LConv this) {}
+};
+#undef C2TC_LCONV_DECLARE
+#undef C2TC_LCONV_DECLARE_Value
+#undef C2TC_LCONV_DECLARE_Pointer
+
+_Safe LConv LConv::default_value(void);
+_Safe LConv LConv::clone(const This *_Borrow this);
+C2TC_DECLARE_NATIVE_RECORD(LConv)
+_Safe C2TCByteRepr<LConv> c2tc_lconv_byte_repr(void);
+C2TC_DEFINE_BYTE_REPR_PROVIDER(LConv, c2tc_lconv_byte_repr())
+
+_Safe Ptr<LConv> refcount_localeconv(void);
 _Safe Ptr<char> refcount_setlocale(int a0, Ptr<char> a1);
 #endif

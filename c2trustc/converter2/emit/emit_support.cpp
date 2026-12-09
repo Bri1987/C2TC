@@ -54,7 +54,7 @@ std::string SupportCollector::DefineOnce(const std::string &name,
     return definition;
   shared_support_->insert(name);
   auto guard = "__C2TC_DEFINED_" + name;
-  return "#ifndef " + guard + "\n#define " + guard + "\n" + definition +
+  return "\n#ifndef " + guard + "\n#define " + guard + "\n" + definition +
          "#endif\n";
 }
 

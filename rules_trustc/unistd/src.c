@@ -28,3 +28,9 @@ ssize_t f10(int fd, const void *buf, size_t count) {
 }
 
 int f11(const char *pathname) { return rmdir(pathname); }
+
+int f12(int fd, uid_t owner, gid_t group) { return fchown(fd, owner, group); }
+
+int f13(const char *path, uid_t owner, gid_t group) {
+  return chown(path, owner, group);
+}

@@ -14,3 +14,5 @@ C2TC_EXPR_RULE(f8, (uid_t), (void),
 C2TC_RULE(f9, refcount_gethostname)
 C2TC_RULE(f10, refcount_write)
 C2TC_RULE(f11, refcount_rmdir)
+C2TC_RULE(f12, refcount_fchown)
+C2TC_RULE(f13, refcount_chown)

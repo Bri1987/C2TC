@@ -47,12 +47,15 @@ def check(rules_dir):
             # 真实编译已校验该 include；允许直接依赖原生系统头，不强制另建转发 .th。
             assert rule['include'] == binding_header(binding), (path, name)
             assert ROOT.parent / origin == binding, (path, name, origin)
-            assert re.search(r'\bC2TC_(?:EXTERN_|TYPE_|OPAQUE_TYPE_|VALUE_|TYPED_VALUE_|VARIADIC_|TEMPLATE_|EXPR_|BORROWED_)?RULE\(' + name + r'\s*,', declaration), (path, name, rule['_origin'])
+            assert re.search(r'\bC2TC_(?:EXTERN_|TYPE_|OPAQUE_TYPE_|VALUE_|TYPED_VALUE_|PLACE_|VARIADIC_|TEMPLATE_|EXPR_|BORROWED_)?RULE\(' + name + r'\s*,', declaration), (path, name, rule['_origin'])
             if name.startswith('t'):
                 if 'generic' in rule:
                     assert isinstance(rule['generic'], int) and rule['generic'] > 0
+                if 'byte_repr' in rule:
+                    assert isinstance(rule['byte_repr'], str) and rule['byte_repr']
                 type_info({k: v for k, v in rule.items()
-                           if k not in {'_origin', 'init', 'generic', 'owned_record', 'native_record'}})
+                           if k not in {'_origin', 'init', 'generic', 'owned_record',
+                                        'native_record', 'byte_repr'}})
             else:
                 params = rule['params']
                 assert set(params) == {f'a{i}' for i in range(len(params))}

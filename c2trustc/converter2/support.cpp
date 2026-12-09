@@ -528,8 +528,9 @@ std::string Names::ComputeName(const clang::NamedDecl *decl) {
       fn && !ctx_.getLangOpts().CPlusPlus &&
       fn->getFormalLinkage() == clang::Linkage::External &&
       IsUserDefinedDecl(fn) &&
-      clang::Builtin::Context::isBuiltinFunc(fn->getName()))
-    name = "__c2tc_user_" + name;
+      (clang::Builtin::Context::isBuiltinFunc(fn->getName()) ||
+       ctx_.getSourceManager().isInSystemHeader(fn->getLocation())))
+    name = symbols_.Allocate("source:" + GetID(fn), "__c2tc_user_" + name);
   if (name.empty()) {
     if (const auto *param = clang::dyn_cast<clang::ParmVarDecl>(decl))
       return "_a" + std::to_string(param->getFunctionScopeIndex());

@@ -178,7 +178,7 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
   if (record.owned) {
     std::string declarations;
     for (auto *child : decl->decls())
-      if (auto *nested = clang::dyn_cast<clang::RecordDecl>(child);
+      if (auto *nested = clang::dyn_cast<clang::TagDecl>(child);
           nested && nested->isCompleteDefinition()) {
         auto definition = Compose(
             clang::CharSourceRange::getTokenRange(nested->getSourceRange()),

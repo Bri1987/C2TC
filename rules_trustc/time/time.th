@@ -5,9 +5,11 @@
 #include "void.th"
 _Safe time_t refcount_time(Ptr<time_t> a0);
 _Safe int refcount_clock_gettime(clockid_t a0, Ptr<Timespec> a1);
+_Safe int refcount_nanosleep(Ptr<Timespec> request, Ptr<Timespec> remaining);
 _Safe Ptr<Tm> refcount_gmtime_r(Ptr<time_t> a0, Ptr<Tm> a1);
 _Safe Ptr<Tm> refcount_localtime_r(Ptr<time_t> a0, Ptr<Tm> a1);
 _Safe time_t refcount_mktime(Ptr<Tm> target);
+_Safe time_t refcount_timegm(Ptr<Tm> target);
 _Safe Ptr<Tm> refcount_localtime(Ptr<time_t> timer);
 _Safe Ptr<Tm> refcount_gmtime(Ptr<time_t> timer);
 _Safe size_t refcount_strftime(Ptr<char> out, size_t capacity, Ptr<char> format, Ptr<Tm> time);

@@ -1,4 +1,7 @@
 #include "common/bindings.th"
 #include "locale/locale.th"
 
+C2TC_TYPE_RULE(t1, (LConv), LConv::default_value())
+C2TC_TYPE_BYTE_REPR(t1, __c2tc_ByteRepr_LConv)
 C2TC_RULE(f1, refcount_setlocale)
+C2TC_RULE(f2, refcount_localeconv)

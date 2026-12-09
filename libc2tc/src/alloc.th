@@ -9,6 +9,7 @@ _Safe Ptr<unsigned char> c2tc_alloc_zeroed_bytes(size_t size);
 _Safe AnyPtr refcount_malloc(size_t size);
 _Safe void refcount_free(AnyPtr pointer);
 _Safe AnyPtr refcount_realloc(AnyPtr pointer, size_t size);
+_Safe AnyPtr refcount_reallocarray(AnyPtr pointer, size_t count, size_t size);
 _Safe AnyPtr refcount_calloc(size_t count, size_t size);
 // TrustC 扩展：源 C malloc 的结果直接进入有类型指针时，省去 AnyPtr 的擦除和恢复。
 // 分配仍由 HeapOwner 持有，非字节目标沿用原来的受检重解释视图。

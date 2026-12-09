@@ -15,6 +15,10 @@ static void *choose(void *first, void *second, int which) {
 static int *restore(void *value) {
     return value;
 }
+static void *load_slot(void *slot) {
+    void *value = *(void **)slot;
+    return value;
+}
 static int *once(int *value, int *calls) {
     ++*calls;
     return value;
@@ -85,5 +89,18 @@ int main(void) {
     *out = &y;
     int *second = stored;
     if (first != &x || second != &y || *first != 8 || *second != 11) return 14;
+    if (load_slot(&stored) != &y) return 15;
+    unsigned char payload[] = {2, 4, 6};
+    void *raw = payload;
+    void *end = sizeof(payload) + raw;
+    if (*(unsigned char *)(raw + 1) != 4 ||
+        *(unsigned char *)(end - 1) != 6 ||
+        (void *)((unsigned char *)payload + 3) != end)
+        return 16;
+    unsigned int word = 0;
+    unsigned char *shifted = (void *)&word + 1;
+    *shifted = 23;
+    if (((unsigned char *)&word)[1] != 23)
+        return 17;
     return 0;
 }

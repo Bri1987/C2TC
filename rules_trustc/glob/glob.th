@@ -1,0 +1,43 @@
+#ifndef C2TC_RULE_GLOB_H
+#define C2TC_RULE_GLOB_H
+
+#include "libc2tc_macros.th"
+#include "void.th"
+#include <glob.h>
+
+#ifdef __GLIBC__
+typedef GlobCloseDir = _Safe void (*)(AnyPtr);
+typedef GlobReadDir = _Safe AnyPtr (*)(AnyPtr);
+typedef GlobOpenDir = _Safe AnyPtr (*)(Ptr<char>);
+typedef GlobStat = _Safe int (*)(Ptr<char>, AnyPtr);
+#endif
+
+_Owned struct Glob {
+_Public:
+    size_t gl_pathc;
+    Ptr<Ptr<char>> gl_pathv;
+    size_t gl_offs;
+#ifdef __GLIBC__
+    int gl_flags;
+    GlobCloseDir gl_closedir;
+    GlobReadDir gl_readdir;
+    GlobOpenDir gl_opendir;
+    GlobStat gl_lstat;
+    GlobStat gl_stat;
+#endif
+
+    _Safe Glob default_value(void);
+    _Safe Glob clone(const This *_Borrow this);
+    ~Glob(Glob this) {}
+};
+
+C2TC_DECLARE_NATIVE_RECORD(Glob)
+_Safe C2TCByteRepr<Glob> c2tc_glob_byte_repr(void);
+C2TC_DEFINE_BYTE_REPR_PROVIDER(Glob, c2tc_glob_byte_repr())
+
+typedef GlobErrorCallback = _Safe int (*)(Ptr<char>, int);
+_Safe int refcount_glob(Ptr<char> pattern, int flags,
+                       GlobErrorCallback on_error, Ptr<Glob> result);
+_Safe void refcount_globfree(Ptr<Glob> result);
+
+#endif

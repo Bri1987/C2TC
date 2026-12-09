@@ -332,10 +332,16 @@ _Safe AnyPtr Ptr<T>::to_any_with_repr(
 _Safe AnyPtr AnyPtr::default_ptr(void);
 // 避免当前前端把 (AnyPtr::default_ptr()) 误解析为类型转换.
 _Safe AnyPtr c2tc_any_null(void);
+
+static inline _Safe AnyPtr c2tc_any_identity(AnyPtr pointer) {
+    return pointer;
+}
 _Safe AnyPtr AnyPtr::clone(const This * _Borrow this);
 _Safe _Bool AnyPtr::is_null(const This * _Borrow this);
 _Safe _Bool AnyPtr::eq(const This * _Borrow this, const AnyPtr * _Borrow other);
 _Safe size_t AnyPtr::address(const This *_Borrow this);
+_Safe AnyPtr AnyPtr::offset_by(const This *_Borrow this, ptrdiff_t delta);
+_Safe AnyPtr c2tc_any_offset_by_owned(AnyPtr pointer, ptrdiff_t delta);
 _Safe struct C2TCPointerPosition AnyPtr::position(const This *_Borrow this);
 _Safe struct C2TCPointerRange AnyPtr::source_range(const This *_Borrow this);
 _Safe void AnyPtr::delete(const This *_Borrow this);

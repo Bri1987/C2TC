@@ -3,11 +3,18 @@
 #ifdef WITH_DEPRECATION
 #include "options.h"
 #endif
+#if defined(WITH_DEPRECATION)
+#define API_VALUE_TYPE int
+#elif 1 && \
+      1 && \
+      1
+#define API_VALUE_TYPE int
+#endif
 typedef struct Box {
 #ifdef DIFFERENT_LAYOUT
     long wide;
 #endif
-    int value;
+    API_VALUE_TYPE value;
 } Box;
 
 #ifdef WITH_DEPRECATION

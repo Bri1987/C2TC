@@ -384,6 +384,8 @@ public:
       return false;
     }
     const bool embedded = original->bytes == extended->bytes;
+    if (embedded)
+      embedded_record_begins_.insert(decl->getBeginLoc());
     return Add(range,
                RecordDefinition{decl, owned, layout, byte_repr, variadic,
                                 embedded, fn},
@@ -406,9 +408,8 @@ public:
     const auto type = decl->getUnderlyingType();
     const auto *record = type->getAsRecordDecl();
     if ((!type->isPointerType() && !(record && OwnedRecord(*record)) &&
-         !(record && records_.contains(record) &&
-           tag_begins_.contains(
-               decl->getTypeSourceInfo()->getTypeLoc().getBeginLoc()))) ||
+         !embedded_record_begins_.contains(
+             decl->getTypeSourceInfo()->getTypeLoc().getBeginLoc())) ||
         !pointer_typedefs_.insert(decl->getBeginLoc()).second)
       return true;
     PointerTypedefs group;
@@ -1261,10 +1262,11 @@ private:
     return nullptr;
   }
 
+  using JumpBlocks = llvm::MapVector<const clang::CompoundStmt *,
+                                     std::vector<const clang::GotoStmt *>>;
+
   bool Jumps(const FunctionAnalysis &facts) {
-    llvm::MapVector<const clang::CompoundStmt *,
-                    std::vector<const clang::GotoStmt *>>
-        regions;
+    JumpBlocks regions;
     llvm::DenseMap<const clang::LabelDecl *, unsigned> ids;
     llvm::DenseMap<const clang::LabelDecl *, const clang::CompoundStmt *>
         blocks;
@@ -1309,7 +1311,7 @@ private:
       nested_jump_functions_.insert(facts.function);
     unsigned id = 0;
     for (const auto &[block, jumps] : regions)
-      if (!JumpBlock(facts, *block, jumps, ids, lifted, id++))
+      if (!JumpBlock(facts, *block, jumps, regions, ids, lifted, id++))
         return false;
     return true;
   }
@@ -1317,6 +1319,7 @@ private:
   bool JumpBlock(const FunctionAnalysis &facts,
                  const clang::CompoundStmt &block,
                  llvm::ArrayRef<const clang::GotoStmt *> jumps,
+                 const JumpBlocks &blocks,
                  const llvm::DenseMap<const clang::LabelDecl *, unsigned> &ids,
                  const llvm::DenseSet<const clang::LabelDecl *> &lifted,
                  unsigned id) {
@@ -1342,8 +1345,17 @@ private:
         if (!root)
           return Fail(jump->getGotoLoc(), "[C2TC-UNSUPPORTED] Cannot translate "
                                           "a jump into this nested block.");
-        if (Loop(root) || clang::isa<clang::SwitchStmt>(root))
+        if (Loop(root)) {
           propagation[root].jump = true;
+          propagation[LoopBody(*root)].jump = true;
+        } else if (auto *compound = clang::dyn_cast<clang::CompoundStmt>(root);
+                   clang::isa<clang::SwitchStmt>(root) ||
+                   (compound && blocks.count(compound) &&
+                    !clang::isa<clang::SwitchStmt>(Parent(*compound)))) {
+          // A nested dispatcher consumes its own jumps and passes the rest
+          // out to the surrounding arm. Check it before that arm continues.
+          propagation[root].jump = true;
+        }
       }
       first = std::min(first,
                        std::find(block.body_begin(), block.body_end(), root));
@@ -1420,9 +1432,7 @@ private:
                0))
         return false;
     for (auto [statement, change] : propagation)
-      if (!Add(StatementRange(*statement), change, 0) ||
-          (change.jump && Loop(statement) &&
-           !Add(StatementRange(*LoopBody(*statement)), change, 0)))
+      if (!Add(StatementRange(*statement), change, 0))
         return false;
     if (region.selection)
       jump_switches_.insert(region.selection);
@@ -1469,9 +1479,10 @@ private:
         continue;
       }
       if (tag_begins_.contains(var->getTypeSpecStartLoc())) {
-        auto *record =
-            ctx_.getBaseElementType(var->getType())->getAsRecordDecl();
-        if (!record || !records_.contains(record))
+        auto element = ctx_.getBaseElementType(var->getType());
+        auto *record = element->getAsRecordDecl();
+        if (!element->isEnumeralType() &&
+            (!record || !records_.contains(record)))
           return Fail(var->getBeginLoc(), "[C2TC-UNSUPPORTED] rewritten global "
                                           "declaration also defines a type");
       }
@@ -1677,6 +1688,8 @@ private:
                     (access.bit_field || access.follow_pointer_field ||
                      access.path == AccessPath::TemporaryRecord ||
                      access.path == AccessPath::TemporaryObject ||
+                     (access.path == AccessPath::FixedArrayElement &&
+                      access.receiver == AccessReceiver::Slot) ||
                      (access.path != AccessPath::Direct &&
                       !access.projection.empty() &&
                       (access.path == AccessPath::StaticObject ||
@@ -1803,6 +1816,7 @@ private:
   llvm::DenseSet<const clang::RecordDecl *> variadic_records_;
   std::vector<Entry> entries_;
   llvm::DenseSet<clang::SourceLocation> tag_begins_;
+  llvm::DenseSet<clang::SourceLocation> embedded_record_begins_;
   llvm::DenseSet<clang::SourceLocation> array_extents_;
   llvm::DenseSet<clang::SourceLocation> function_fields_;
   llvm::DenseSet<clang::SourceLocation> pointer_typedefs_;

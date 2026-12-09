@@ -19,6 +19,11 @@
     _Unsafe C2TC_RULE_UNPAREN Type __c2tc_init_##Name(void) { return __VA_ARGS__; } \
     typedef __typeof__(__c2tc_init_##Name) __c2tc_rule_type_##Name;
 #define C2TC_OPAQUE_TYPE_RULE(Name, ...) typedef __VA_ARGS__ __c2tc_rule_type_##Name;
+#define C2TC_TYPE_BYTE_REPR(Name, Provider) \
+    typedef Provider __c2tc_rule_byte_repr_##Name; \
+    static _Safe C2TCByteRepr<__typeof__(__c2tc_init_##Name())> \
+    __c2tc_check_byte_repr_##Name(void) { return c2tc_byte_repr_ops<Provider>(); }
+#define C2TC_PLACE_RULE(Name, Getter) typedef __typeof__(Getter) __c2tc_rule_place_##Name;
 #define C2TC_VALUE_RULE(Name, ...) typedef __typeof__(__VA_ARGS__) __c2tc_rule_value_##Name;
 // C 枚举常量与 API 返回别名不同时，用真实返回类型校验转换，正文仍保留常量。
 #define C2TC_TYPED_VALUE_RULE(Name, Type, ...) \

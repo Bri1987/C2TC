@@ -97,6 +97,7 @@ struct AccessInfo {
   AccessReceiver receiver = AccessReceiver::Temporary;
   const clang::Expr *base = nullptr;
   const clang::Expr *index = nullptr;
+  const TranslationRule::ExprRule *place_rule = nullptr;
   bool check_index = false;
   bool check_step = false;
   bool standalone = false;

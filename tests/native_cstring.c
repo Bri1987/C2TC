@@ -1,6 +1,12 @@
 #define _GNU_SOURCE
+#include <errno.h>
 #include <string.h>
 #include <strings.h>
+
+static void clear_bytes(unsigned char *bytes, size_t count) {
+    static void *(*const volatile clear)(void *, int, size_t) = &memset;
+    clear(bytes, 0, count);
+}
 
 int main(void) {
     const char *text = "abacaba";
@@ -21,5 +27,26 @@ int main(void) {
     char overlap[5] = "abc";
     if (move(overlap + 1, overlap, 3) != overlap + 1 ||
         overlap[0] != 'a' || overlap[1] != 'a' || overlap[3] != 'c') return 12;
+    char target[8] = "x";
+    char bounded[2] = {'y', 'z'};
+    if (strncat(target, bounded, 2) != target || strcmp(target, "xyz") != 0) return 13;
+    errno = EBUSY;
+    char *message = strerror(ENOENT);
+    if (!message || !message[0] || errno != EBUSY) return 14;
+    message = strerror(EINVAL);
+    if (!message || !message[0]) return 15;
+    unsigned char scratch[] = {2, 4, 8};
+    clear_bytes(scratch, 2);
+    if (scratch[0] || scratch[1] || scratch[2] != 8) return 19;
+    char words[] = ";one,,,two;three";
+    char parts[] = "a:b";
+    char *saved;
+    if (strtok_r(words, ";,", &saved) != words + 1 ||
+        strcmp(words + 1, "one") != 0) return 20;
+    if (strtok(parts, ":") != parts || strcmp(parts, "a") != 0) return 21;
+    if (strtok_r(NULL, ";,", &saved) != words + 7 ||
+        strcmp(words + 7, "two") != 0 || strtok(NULL, "") != parts + 2) return 22;
+    if (strtok_r(NULL, ";", &saved) != words + 11 ||
+        strtok_r(NULL, "", &saved) != NULL || strtok(NULL, ":") != NULL) return 23;
     return 0;
 }

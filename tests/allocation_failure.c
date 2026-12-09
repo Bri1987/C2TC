@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -54,6 +57,13 @@ int main(void) {
     if (!next) { free(items); free(live); return 16; }
     if (next[1].value != 23 || next[1].pointer != live ||
         *next[1].pointer != 29) return 17;
+#ifdef __GLIBC__
+    errno = 0;
+    struct Item *overflow = reallocarray(next, impossible, 2);
+    if (overflow) { free(overflow); return 18; }
+    if (errno != ENOMEM || next[1].pointer != live || *next[1].pointer != 29)
+        return 19;
+#endif
     free(next);
     // Either null or a distinct freeable allocation is valid for zero length.
     free(calloc(0, SIZE_MAX));

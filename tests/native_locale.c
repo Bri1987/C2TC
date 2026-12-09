@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <locale.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void) {
     char *(*change)(int, const char *) = setlocale;
@@ -16,5 +17,14 @@ int main(void) {
     char *invalid = change(-999, NULL);
     if (invalid) printf("invalid=%s\n", invalid);
     else printf("invalid-error=%d\n", errno);
-    return change(LC_ALL, "C") == NULL;
+    if (change(LC_ALL, "C") == NULL) return 1;
+    struct lconv *fields = localeconv();
+    struct lconv snapshot = *fields;
+    printf("numeric=%s separator=%s digits=%d\n",
+           fields->decimal_point, fields->thousands_sep, fields->frac_digits);
+    if (strcmp(snapshot.decimal_point, ".") != 0 ||
+        snapshot.mon_grouping[0] != '\0' ||
+        snapshot.int_n_sign_posn != fields->int_n_sign_posn)
+        return 2;
+    return 0;
 }

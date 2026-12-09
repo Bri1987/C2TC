@@ -15,4 +15,6 @@ _Safe int refcount_isatty(int a0);
 _Safe int refcount_gethostname(Ptr<char> a0, size_t a1);
 _Safe ssize_t refcount_write(int a0, AnyPtr a1, size_t a2);
 _Safe int refcount_rmdir(Ptr<char> a0);
+_Safe int refcount_fchown(int fd, uid_t owner, gid_t group);
+_Safe int refcount_chown(Ptr<char> path, uid_t owner, gid_t group);
 #endif

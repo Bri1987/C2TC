@@ -36,6 +36,9 @@ bool NativeStaticInitializer(const RuleRegistry &rules,
 bool CanUnbox(const RuleRegistry &rules, const clang::VarDecl *decl) {
   auto &ctx = rules.context();
   auto type = decl->getType();
+  if (decl->isStaticLocal() && type->isFunctionPointerType() &&
+      type.isConstQualified() && type.isVolatileQualified())
+    return true;
   // C 的未取址静态标量由原生 TLS 承担；不把地址常量或拥有型映射提升出去。
   if (decl->isStaticLocal() && type->isRealType() && type->isArithmeticType() &&
       !type.isVolatileQualified() && !rules.Contains(type)) {

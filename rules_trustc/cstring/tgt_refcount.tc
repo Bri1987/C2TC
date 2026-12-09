@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 #endif
 #include "cstring.th"
+#include "common/native.th"
+#include "static_storage.th"
 #include <ctype.h>
 #include <string.h>
 
@@ -161,6 +163,40 @@ _Safe size_t refcount_strspn(Ptr<char> text, Ptr<char> set) {
     }
 }
 
+_Safe Ptr<char> refcount_strtok_r(Ptr<char> text, Ptr<char> delimiters, Ptr<Ptr<char>> state) {
+    if (text.is_null()) {
+        Ptr<char> next = state.read();
+        safe_swap<Ptr<char>>(&_Mut text, &_Mut next);
+        if (text.is_null()) return Ptr<char>::null();
+    }
+    size_t start = refcount_strspn(text.clone(), delimiters.clone());
+    Ptr<char> token = text.offset_by((ptrdiff_t)start);
+    if (token.read() == 0) {
+        state.write(token);
+        return Ptr<char>::null();
+    }
+    size_t width = refcount_strcspn(token.clone(), delimiters);
+    Ptr<char> end = token.offset_by((ptrdiff_t)width);
+    if (end.read() == 0) state.write(end);
+    else {
+        end.write(0);
+        state.write(end.offset_by(1));
+    }
+    return token;
+}
+
+_Safe Ptr<char> refcount_strtok(Ptr<char> text, Ptr<char> delimiters) {
+    static const struct C2TCStaticKey key = {0};
+    if (c2tc_static_begin(&_Const key)) {
+        c2tc_static_store<Ptr<char>>(&_Const key, c2tc_value_new<Ptr<char>>(Ptr<char>::null()));
+        c2tc_static_complete(&_Const key);
+    }
+    Value<Ptr<char>> owner = c2tc_static_get<Ptr<char>>(&_Const key);
+    Ptr<Ptr<char>> state = Ptr<Ptr<char>>::from_stack_single(&_Const owner);
+    Ptr<char> result = refcount_strtok_r(text, delimiters, state);
+    return result;
+}
+
 // 空 needle 返回原指针；匹配失败时不会越过字符串末尾继续读取。
 _Safe Ptr<char> refcount_strstr(Ptr<char> text, Ptr<char> needle) {
     for (size_t i = 0;; ++i) {
@@ -211,6 +247,45 @@ _Safe int refcount_strncasecmp(Ptr<char> left, Ptr<char> right, size_t count) {
     return c2tc_cstring_compare(&_Const left, &_Const right, count, true, true);
 }
 
+// The thread owns the returned text until the next strerror call.
+_Safe Ptr<char> refcount_strerror(int error) {
+    Vec<char> bytes = Vec<char>::new();
+    Ptr<int> slot = cpp2rust_errno();
+    int source_errno = slot.read();
+    int current;
+    _Unsafe {
+        int previous = errno;
+        errno = source_errno;
+        const char *message = strerror(error);
+        current = errno;
+        if (message != nullptr) {
+            for (size_t i = 0;; ++i) {
+                char unit = message[i];
+                bytes.push(unit);
+                if (!unit) break;
+            }
+        }
+        errno = previous;
+    }
+    if (current != source_errno) slot.write(current);
+    if (bytes.length() == 0) return Ptr<char>::null();
+    static const struct C2TCStaticKey key = {0};
+    Value<FixedArray<char>> text =
+        c2tc_value_new<FixedArray<char>>(FixedArray<char>::from_vec(bytes));
+    Ptr<char> result = Ptr<char>::from_stack_array(&_Const text);
+    if (c2tc_static_begin(&_Const key)) {
+        c2tc_static_store<Value<FixedArray<char>>>(
+            &_Const key, c2tc_value_new<Value<FixedArray<char>>>(text));
+        c2tc_static_complete(&_Const key);
+    } else {
+        Value<Value<FixedArray<char>>> owner =
+            c2tc_static_get<Value<FixedArray<char>>>(&_Const key);
+        RefMut<Value<FixedArray<char>>> guard = owner.deref()->borrow_mut();
+        safe_swap<Value<FixedArray<char>>>(guard.deref(), &_Mut text);
+    }
+    return result;
+}
+
 // 只借用实际写入的前缀；guard 继续负责重解释快照的写回和借用结束。
 _Safe Ptr<char> refcount_strerror_r(int error, Ptr<char> buffer, size_t count) {
     if (count == 0) return buffer;
@@ -259,5 +334,54 @@ _Safe Ptr<char> refcount_strcat(Ptr<char> dst, Ptr<char> src) {
     if (length > PTRDIFF_MAX) c2tc_fail("ub: invalid string offset");
     Ptr<char> tail = dst.offset_by((ptrdiff_t)length);
     c2tc_discard<Ptr<char>>(refcount_strcpy(tail, src));
+    return dst;
+}
+
+_Safe Ptr<char> refcount_strncat(Ptr<char> dst, Ptr<char> src, size_t count) {
+    size_t length = refcount_strlen(dst.clone());
+    if (length > PTRDIFF_MAX) c2tc_fail("ub: invalid string offset");
+    Ptr<char> tail = dst.offset_by((ptrdiff_t)length);
+    size_t copied = 0;
+    while (copied < count) {
+        char byte = src.read_at((ptrdiff_t)copied);
+        if (!byte) break;
+        tail.write_at((ptrdiff_t)copied, byte);
+        ++copied;
+    }
+    tail.write_at((ptrdiff_t)copied, 0);
+    return dst;
+}
+
+_Safe size_t refcount_wcslen(Ptr<wchar_t> text) {
+    size_t length = 0;
+    while (text.read_at((ptrdiff_t)length)) ++length;
+    return length;
+}
+
+_Safe static int c2tc_wstring_compare(const Ptr<wchar_t> *_Borrow left,
+                                     const Ptr<wchar_t> *_Borrow right, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        wchar_t a = left->read_at((ptrdiff_t)i);
+        wchar_t b = right->read_at((ptrdiff_t)i);
+        if (a != b) return a < b ? -1 : 1;
+        if (!a) break;
+    }
+    return 0;
+}
+
+_Safe int refcount_wcscmp(Ptr<wchar_t> left, Ptr<wchar_t> right) {
+    return c2tc_wstring_compare(&_Const left, &_Const right, SIZE_MAX);
+}
+
+_Safe int refcount_wcsncmp(Ptr<wchar_t> left, Ptr<wchar_t> right, size_t count) {
+    return c2tc_wstring_compare(&_Const left, &_Const right, count);
+}
+
+_Safe Ptr<wchar_t> refcount_wcscpy(Ptr<wchar_t> dst, Ptr<wchar_t> src) {
+    for (size_t i = 0;; ++i) {
+        wchar_t value = src.read_at((ptrdiff_t)i);
+        dst.write_at((ptrdiff_t)i, value);
+        if (!value) break;
+    }
     return dst;
 }

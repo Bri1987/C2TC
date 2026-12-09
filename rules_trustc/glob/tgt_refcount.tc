@@ -1,0 +1,107 @@
+#define _GNU_SOURCE
+#include "glob/glob.th"
+#include "common/native.th"
+
+static _Thread_local GlobErrorCallback glob_error_callback = nullptr;
+
+_Safe static int c2tc_glob_call_error(Slice<unsigned char> path, int code) {
+    Ptr<char> copy = Ptr<char>::alloc_c_str(path);
+    int result = glob_error_callback(copy.clone(), code);
+    copy.delete();
+    return result;
+}
+
+_Unsafe static int c2tc_glob_native_error(const char *path, int code) {
+    c2tc_rule_set_errno(errno);
+    int result = c2tc_glob_call_error(c2tc_rule_c_string_view((const char *_Borrow)path), code);
+    Ptr<int> error = cpp2rust_errno();
+    errno = error.read();
+    return result;
+}
+
+_Safe int refcount_glob(Ptr<char> pattern, int flags,
+                       GlobErrorCallback on_error, Ptr<Glob> result) {
+#ifdef GLOB_ALTDIRFUNC
+    if (flags & GLOB_ALTDIRFUNC)
+        c2tc_fail("[C2TC-UNSUPPORTED] glob with alternate directory functions");
+#endif
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure;
+    Vec<unsigned char> name = c2tc_rule_c_string(pattern);
+    const unsigned char *_Borrow text = name.get(0);
+    _Bool append = (flags & GLOB_APPEND) != 0;
+    Glob paths = Glob::default_value();
+    if (append || (flags & GLOB_DOOFFS)) {
+        Glob existing = result.read();
+        safe_swap<Glob>(&_Mut paths, &_Mut existing);
+    }
+    glob_t native = {0};
+    native.gl_offs = paths.gl_offs;
+    int status;
+    _Unsafe {
+        GlobErrorCallback outer_callback = glob_error_callback;
+        glob_error_callback = on_error;
+        errno = previous;
+        status = glob((const char *)(const unsigned char *)text,
+                      flags & ~GLOB_APPEND,
+                      on_error ? c2tc_glob_native_error : nullptr, &native);
+        failure = errno;
+        glob_error_callback = outer_callback;
+    }
+
+    if (!append || native.gl_pathc != 0) {
+        Ptr<Ptr<char>> old = append ? paths.gl_pathv.clone() : Ptr<Ptr<char>>::null();
+        size_t old_count = append ? paths.gl_pathc : 0;
+        Ptr<Ptr<char>> combined = Ptr<Ptr<char>>::null();
+        if (native.gl_pathv != nullptr) {
+            size_t prefix = native.gl_offs + old_count;
+            size_t total = prefix + native.gl_pathc + 1;
+            if (prefix < old_count || total <= prefix || total - prefix - 1 != native.gl_pathc) {
+                _Unsafe globfree(&native);
+                return GLOB_NOSPACE;
+            }
+            Vec<Ptr<char>> entries = c2tc_rule_vec_with_capacity<Ptr<char>>(total);
+            for (size_t i = 0; i < prefix; ++i) {
+                if (old.is_null()) entries.push(Ptr<char>::null());
+                else {
+                    Ptr<Ptr<char>> slot = old.offset_by((ptrdiff_t)i);
+                    entries.push(slot.read());
+                }
+            }
+            for (size_t i = 0; i < native.gl_pathc; ++i) {
+                _Unsafe {
+                    const char *_Borrow path = (const char *_Borrow)native.gl_pathv[native.gl_offs + i];
+                    entries.push(Ptr<char>::alloc_c_str(c2tc_rule_c_string_view(path)));
+                }
+            }
+            entries.push(Ptr<char>::null());
+            Ptr<Ptr<char>> allocated = Ptr<Ptr<char>>::alloc_array(FixedArray<Ptr<char>>::from_vec(entries));
+            safe_swap<Ptr<Ptr<char>>>(&_Mut combined, &_Mut allocated);
+        }
+        if (!old.is_null()) old.delete();
+        paths.gl_pathc = old_count + native.gl_pathc;
+        safe_swap<Ptr<Ptr<char>>>(&_Mut paths.gl_pathv, &_Mut combined);
+        paths.gl_offs = native.gl_offs;
+#ifdef __GLIBC__
+        paths.gl_flags = native.gl_flags | (flags & GLOB_APPEND);
+#endif
+        result.write(paths);
+    }
+    _Unsafe globfree(&native);
+    if (failure != previous) error.write(failure);
+    return status;
+}
+
+_Safe void refcount_globfree(Ptr<Glob> result) {
+    Glob paths = result.read();
+    if (paths.gl_pathv.is_null()) return;
+    for (size_t i = 0; i < paths.gl_pathc; ++i) {
+        Ptr<Ptr<char>> slot = paths.gl_pathv.offset_by((ptrdiff_t)(paths.gl_offs + i));
+        Ptr<char> path = slot.read();
+        path.delete();
+    }
+    paths.gl_pathv.delete();
+    Ptr<Ptr<char>> empty = Ptr<Ptr<char>>::null();
+    safe_swap<Ptr<Ptr<char>>>(&_Mut paths.gl_pathv, &_Mut empty);
+    result.write(paths);
+}

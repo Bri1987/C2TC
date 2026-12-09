@@ -65,12 +65,21 @@ after:
     }
     return total;
 }
+static int boxed_array(void) {
+    unsigned char header[] = {7, 9};
+    unsigned char *first = &header[0];
+    *first = 8;
+    switch (header[0]) {
+    case 8: return header[1];
+    default: return 0;
+    }
+}
 int main(void) {
     int value = 7;
     if (plain(0) != 3 || plain(1) != 2 || plain(2) != 20 || once() != 13 || calls != 1) return 1;
     if (shadow(4) != 104 || hoisted(0) != 10 || guarded(&value) != 1 ||
         indexed(&value, 0) != 2) return 2;
     int step = 0;
-    if (checked_step(&step) != 3 || step != 3 || labeled(1) != 205) return 3;
+    if (boxed_array() != 9 || checked_step(&step) != 3 || step != 3 || labeled(1) != 205) return 3;
     return 0;
 }

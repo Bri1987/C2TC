@@ -50,6 +50,7 @@ struct ExprRule {
   std::vector<BodyFragment> body;
   bool multi_statement = false;
   bool is_extern = false;
+  bool returns_place = false;
   // 真实目标函数承担 C 的实参求值边界；内联正文须先保存源调用的参数值。
   bool is_function_call = false;
   bool is_unsafe_call = false;
@@ -66,6 +67,7 @@ struct ExprRule {
 struct TypeRule {
   std::string initializer;   // Target initializer expression
   std::string native_record; // Native C tag underlying a target alias.
+  std::string byte_repr;     // Target ByteRepr provider type.
   unsigned generic = 0;
   bool owned_record = false;
   TypeInfo type_info;

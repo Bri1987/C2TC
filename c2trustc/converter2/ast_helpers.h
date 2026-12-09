@@ -10,6 +10,7 @@
 #include <clang/AST/Type.h>
 #include <clang/Sema/Sema.h>
 
+#include <optional>
 #include <string>
 
 namespace cpp2rust::converter2 {
@@ -41,6 +42,8 @@ const clang::Expr *GetMacroMemberBase(const clang::SourceManager &sm,
 
 bool IsSourceOnlyFunctionAttribute(const clang::Attr *attr);
 bool SupportsBitFieldBytes(const clang::FieldDecl &field);
+std::optional<clang::CharUnits>
+ManagedArrayAlignment(const clang::VarDecl &decl);
 
 bool IsGlobalVar(const clang::VarDecl *decl);
 

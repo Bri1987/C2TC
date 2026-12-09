@@ -19,10 +19,17 @@ public:
   void LexedFileChanged(clang::FileID file, LexedFileChangeReason reason,
                         clang::SrcMgr::CharacteristicKind kind, clang::FileID,
                         clang::SourceLocation) override {
-    if (reason == LexedFileChangeReason::EnterFile &&
-        kind == clang::SrcMgr::C_User && file != sm_.getMainFileID() &&
-        sm_.getFileEntryRefForID(file))
-      inputs_.push_back({file, sm_.getBufferData(file), {}});
+    auto main = sm_.getMainFileID();
+    if (reason != LexedFileChangeReason::EnterFile ||
+        kind != clang::SrcMgr::C_User || file == main)
+      return;
+    auto entry = sm_.getFileEntryRefForID(file);
+    if (!entry)
+      return;
+    auto original = sm_.getBufferData(file);
+    if (!inputs_.empty() && entry == sm_.getFileEntryRefForID(main))
+      original = original.take_front(inputs_.front().original.size());
+    inputs_.push_back({file, original, {}});
   }
 
   void MacroExpands(const clang::Token &name, const clang::MacroDefinition &def,
@@ -169,7 +176,10 @@ bool FrontendAction::BeginInvocation(clang::CompilerInstance &ci) {
     }
     auto original = (*buffer)->getBuffer();
     originals_[path] = original.str();
-    auto code = original.str() + "\n;\n#pragma " + pragma_name_ + "\n";
+    // When C code includes itself to instantiate a macro-based variant, the
+    // remapped buffer is reused. Only the top-level parse loads the rules.
+    auto code = original.str() + "\n#if __INCLUDE_LEVEL__ == 0\n;\n#pragma " +
+                pragma_name_ + "\n#endif\n";
     ci.getPreprocessorOpts().addRemappedFile(
         path, llvm::MemoryBuffer::getMemBufferCopy(code, path).release());
   }

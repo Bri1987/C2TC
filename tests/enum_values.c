@@ -6,7 +6,12 @@ static int read_forward(enum Forward *p);
 enum Forward { FORWARD_ZERO, FORWARD_VALUE = 6 };
 static int read_forward(enum Forward *p) { return *p; }
 
+static enum { MODE_OFF = 2, MODE_ON = 5 } mode = MODE_OFF, next_mode = MODE_ON;
+
 int main(void) {
+    if (mode != MODE_OFF || next_mode != MODE_ON) return 3;
+    mode = next_mode;
+    if (mode != MODE_ON) return 4;
     enum Color color = RED;
     enum State state = NEXT;
     enum Color non_named = (enum Color)2;

@@ -18,7 +18,7 @@ class ASTContext;
 namespace cpp2rust::converter2 {
 class Source;
 struct IncludeBoundary;
-struct HeaderPrototype;
+struct DeclarationSpan;
 struct SourceLine;
 
 // These descriptions outlive the AST that was used to collect them.
@@ -71,6 +71,6 @@ llvm::Expected<std::string>
 ComposeUnit(const clang::ASTContext &ctx, clang::FileID input,
             const Source &source, const UnitComposition &composition,
             unsigned unit, std::vector<IncludeBoundary> *includes = nullptr,
-            std::vector<HeaderPrototype> *prototypes = nullptr,
+            std::vector<DeclarationSpan> *declarations = nullptr,
             std::vector<SourceLine> *lines = nullptr);
 } // namespace cpp2rust::converter2

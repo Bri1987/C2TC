@@ -76,3 +76,8 @@ int (*f30)(const char *, const char *, ...) = sscanf;
 FILE *f31(void) { return tmpfile(); }
 void f32(FILE *stream) { rewind(stream); }
 int f33(FILE *stream) { return fgetc(stream); }
+
+void f34(const char *prefix) { return perror(prefix); }
+
+int (*f35)(FILE *, const char *, ...) = fscanf;
+int (*f36)(const char *, ...) = scanf;

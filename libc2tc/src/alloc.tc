@@ -53,12 +53,16 @@ _Safe AnyPtr refcount_realloc(AnyPtr ptr, size_t size) {
 }
 
 // 先检查乘法，溢出不能回绕成较小的成功分配。
-_Safe AnyPtr refcount_calloc(size_t count, size_t size) {
+_Safe AnyPtr refcount_reallocarray(AnyPtr ptr, size_t count, size_t size) {
     if (size != 0 && count > SIZE_MAX / size) {
         c2tc_allocation_error(ENOMEM);
         return c2tc_any_null();
     }
-    return refcount_malloc(count * size);
+    return refcount_realloc(ptr, count * size);
+}
+
+_Safe AnyPtr refcount_calloc(size_t count, size_t size) {
+    return refcount_reallocarray(c2tc_any_null(), count, size);
 }
 
 // 提取首 NUL 前的原生 char，实际 Rc 交给 C 拥有者。

@@ -1,14 +1,32 @@
 #include "stat.th"
 #include "common/native.th"
 
-// 原生 stat 完整值写回；不截断字段，不重建中间记录。
-_Safe int refcount_stat(Ptr<char> a0, Ptr<Stat> a1) {
-    Vec<unsigned char> path = c2tc_rule_c_string(a0);
+_Safe static int stat_path(Ptr<char> path_name, Ptr<Stat> output, _Bool follow_link) {
+    Vec<unsigned char> path = c2tc_rule_c_string(path_name);
     struct stat native;
     const unsigned char *_Borrow data = path.get(0);
-    int result = _Unsafe(stat((const char *)(const unsigned char *)data, &native));
+    int result;
+    _Unsafe {
+        const char *name = (const char *)(const unsigned char *)data;
+        result = follow_link ? stat(name, &native) : lstat(name, &native);
+    }
     if (result < 0) { c2tc_rule_capture_errno(); return result; }
-    a1.write(native); return 0;
+    output.write(native);
+    return 0;
+}
+
+_Safe int refcount_stat(Ptr<char> path, Ptr<Stat> output) {
+    return stat_path(path, output, true);
+}
+
+_Safe int refcount_lstat(Ptr<char> path, Ptr<Stat> output) {
+    return stat_path(path, output, false);
+}
+
+_Safe int refcount_fchmod(int fd, mode_t mode) {
+    int result = _Unsafe(fchmod(fd, mode));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
 }
 // 先获取原生快照，再受检写回。
 _Safe int refcount_fstat(int a0, Ptr<Stat> a1) {
@@ -22,6 +40,30 @@ _Safe int refcount_mkdir(Ptr<char> a0, mode_t a1) {
     Vec<unsigned char> path = c2tc_rule_c_string(a0);
     const unsigned char *_Borrow data = path.get(0);
     int result = _Unsafe(mkdir((const char *)(const unsigned char *)data, a1));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+_Safe int refcount_utimensat(int fd, Ptr<char> path, Ptr<Timespec> times,
+                           int flags) {
+    _Bool supplied = !times.is_null();
+    struct timespec native[2] = {0};
+    if (supplied) {
+        native[0] = times.read();
+        native[1] = times.read_at(1);
+    }
+    Vec<unsigned char> name = c2tc_rule_c_string(path);
+    const unsigned char *_Borrow data = name.get(0);
+    int result = _Unsafe(utimensat(fd, (const char *)(const unsigned char *)data,
+                                   supplied ? native : NULL, flags));
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+_Safe int refcount_chmod(Ptr<char> path, mode_t mode) {
+    Vec<unsigned char> name = c2tc_rule_c_string(path);
+    const unsigned char *_Borrow data = name.get(0);
+    int result = _Unsafe(chmod((const char *)(const unsigned char *)data, mode));
     if (result < 0) c2tc_rule_capture_errno();
     return result;
 }

@@ -1,4 +1,22 @@
 #include "io.th"
+#include "compat.th"
+#include <err.h>
+#include <errno.h>
+
+__attribute__((noreturn, format(printf, 2, 3)))
+_Safe void c2tc_native_err(int status, const char *_Borrow _Nullable format, ...) {
+    int error;
+    {
+        Ptr<int> slot = cpp2rust_errno();
+        error = slot.read();
+    }
+    _Unsafe {
+        va_list arguments;
+        va_start(arguments, format);
+        errno = error;
+        verr(status, (const char *)format, arguments);
+    }
+}
 
 // printf 族函数值：唯一一次原生变参转发，格式字符串语义由源 C 契约承担。
 __attribute__((format(printf, 1, 2)))

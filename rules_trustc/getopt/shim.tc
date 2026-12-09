@@ -1,0 +1,11 @@
+#include "getopt/shim.th"
+
+#define C2TC_GETOPT_OPTION_FIELDS(F, C) \
+    F(C, Pointer, (char), name, offsetof(struct option, name), 0) \
+    F(C, Value, (int), has_arg, offsetof(struct option, has_arg), 0) \
+    F(C, Pointer, (int), flag, offsetof(struct option, flag), 0) \
+    F(C, Value, (int), val, offsetof(struct option, val), 0)
+
+C2TC_DEFINE_NATIVE_CLONE(GetoptOption, C2TC_GETOPT_OPTION_FIELDS)
+C2TC_DEFINE_NATIVE_RECORD(GetoptOption, sizeof(struct option), C2TC_GETOPT_OPTION_FIELDS)
+C2TC_DEFINE_NATIVE_BYTE_REPR(GetoptOption, sizeof(struct option), c2tc_getopt_option, C2TC_GETOPT_OPTION_FIELDS)

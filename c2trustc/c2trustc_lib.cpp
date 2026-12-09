@@ -3,10 +3,13 @@
 
 #include "c2trustc_lib.h"
 
+#include <clang/Options/Options.h>
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/CompilationDatabase.h>
 #include <clang/Tooling/Syntax/Tokens.h>
 #include <clang/Tooling/Tooling.h>
+#include <llvm/Option/ArgList.h>
+#include <llvm/Option/OptTable.h>
 #include <llvm/Support/MemoryBuffer.h>
 
 #include <algorithm>
@@ -159,12 +162,19 @@ llvm::Error EmitConverter2(clang::CompilerInstance &ci,
   return llvm::Error::success();
 }
 
-void ConfigureDirectoryTool(clang::tooling::ClangTool &tool) {
+void ConfigureDirectoryTool(clang::tooling::ClangTool &tool,
+                            bool replay = false) {
   tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
       getPlatformClangBeginFlags(),
       clang::tooling::ArgumentInsertPosition::BEGIN));
   tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
       getPlatformClangEndFlags(), clang::tooling::ArgumentInsertPosition::END));
+  // A static inline function expanded from a header can become unused in the
+  // composed source. The original parse still enforces its warning options.
+  if (replay)
+    tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+        "-Wno-error=unused-function",
+        clang::tooling::ArgumentInsertPosition::END));
 }
 
 std::string AbsoluteInput(const clang::tooling::CompileCommand &command) {
@@ -205,33 +215,102 @@ WithoutMacroOptions(const clang::tooling::CommandLineArguments &args,
   return result;
 }
 
+clang::tooling::CommandLineArguments
+CompositionDriverOptions(const clang::tooling::CommandLineArguments &args,
+                         bool strip_pic,
+                         std::vector<std::string> *removed_pic = nullptr) {
+  if (args.empty())
+    return args;
+  std::vector<const char *> argv;
+  for (const auto &arg : llvm::drop_begin(args))
+    argv.push_back(arg.c_str());
+  unsigned missing_index, missing_count;
+  const auto parsed =
+      clang::getDriverOptTable().ParseArgs(argv, missing_index, missing_count);
+  using namespace clang::options;
+  std::vector<bool> removed(args.size());
+  if (strip_pic) {
+    for (const auto *arg :
+         parsed.filtered(OPT_fpic, OPT_fPIC, OPT_fpie, OPT_fPIE, OPT_fno_pic,
+                         OPT_fno_PIC, OPT_fno_pie, OPT_fno_PIE)) {
+      const auto index = arg->getIndex() + 1;
+      removed[index] = true;
+      if (removed_pic)
+        removed_pic->push_back(args[index]);
+    }
+  }
+  // The original TU is parsed with its full diagnostics. These warning
+  // presets can differ across targets without changing how C is parsed.
+  for (const auto *arg : parsed.filtered(OPT_W_Group)) {
+    const auto index = arg->getIndex() + 1;
+    if (args[index] == "-Wall" || args[index] == "-Wextra" ||
+        args[index] == "-Wpedantic")
+      removed[index] = true;
+  }
+  clang::tooling::CommandLineArguments result;
+  for (const auto &[index, arg] : llvm::enumerate(args))
+    if (!removed[index])
+      result.push_back(arg);
+  return result;
+}
+
 std::vector<std::string>
 ComparableOptions(const clang::tooling::CompileCommand &command,
                   const std::string &absolute) {
   auto args = clang::tooling::getClangStripDependencyFileAdjuster()(
       command.CommandLine, command.Filename);
   args = clang::tooling::getClangStripOutputAdjuster()(args, command.Filename);
-  std::erase_if(args, [&](const auto &arg) {
-    return arg == command.Filename || arg == absolute || arg == "-c";
-  });
+  const auto directory = std::filesystem::absolute(command.Directory);
+  std::vector<bool> source_arguments(args.size());
+  if (!args.empty()) {
+    std::vector<const char *> argv;
+    for (const auto &arg : llvm::drop_begin(args))
+      argv.push_back(arg.c_str());
+    unsigned missing_index, missing_count;
+    const auto parsed = clang::getDriverOptTable().ParseArgs(
+        argv, missing_index, missing_count);
+    for (const auto *input : parsed.filtered(clang::options::OPT_INPUT))
+      if ((directory / input->getValue()).lexically_normal() == absolute)
+        source_arguments[input->getIndex() + 1] = true;
+  }
+  std::vector<std::string> options;
+  for (const auto &[index, arg] : llvm::enumerate(args))
+    if (!source_arguments[index] && arg != "-c")
+      options.push_back(arg);
   // The combined parse can use any TU's working directory when its include
   // search paths resolve to the same locations.
-  for (size_t i = 0; i < args.size(); ++i) {
-    auto arg = llvm::StringRef(args[i]);
+  for (size_t i = 0; i < options.size(); ++i) {
+    auto arg = llvm::StringRef(options[i]);
     if (arg == "-I" || arg == "-isystem" || arg == "-iquote" ||
         arg == "-idirafter" || arg == "-include" || arg == "-imacros" ||
         arg == "-isysroot") {
-      if (++i != args.size())
-        args[i] = (std::filesystem::path(command.Directory) / args[i])
-                      .lexically_normal()
-                      .string();
-    } else if (arg.consume_front("-I") && !arg.empty()) {
-      args[i] = "-I" + (std::filesystem::path(command.Directory) / arg.str())
-                           .lexically_normal()
-                           .string();
+      if (++i != options.size())
+        options[i] = (directory / options[i]).lexically_normal().string();
+    } else if (arg != "-I-" && arg.consume_front("-I") && !arg.empty()) {
+      options[i] = "-I" + (directory / arg.str()).lexically_normal().string();
     }
   }
-  return args;
+  return options;
+}
+
+clang::tooling::CommandLineArguments
+WithoutUserIncludeOptions(const clang::tooling::CommandLineArguments &args,
+                          std::vector<std::string> *paths = nullptr) {
+  clang::tooling::CommandLineArguments result;
+  for (size_t i = 0; i < args.size(); ++i) {
+    llvm::StringRef arg = args[i];
+    if (arg == "-I" && i + 1 < args.size()) {
+      arg = args[++i];
+    } else if (arg == "-I-" || !arg.starts_with("-I") || arg == "-I") {
+      result.push_back(arg.str());
+      continue;
+    } else {
+      arg = arg.drop_front(2);
+    }
+    if (paths)
+      paths->push_back(arg.str());
+  }
+  return result;
 }
 
 using EmitCombined = std::function<llvm::Error(
@@ -245,21 +324,50 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
   if (commands.empty())
     return llvm::createStringError("compilation database has no inputs");
   std::vector<std::string> files;
-  const auto options =
-      ComparableOptions(commands.front(), AbsoluteInput(commands.front()));
-  const auto shared = WithoutMacroOptions(options, {});
+  std::vector<std::string> first_includes, shared_includes;
+  const auto options = WithoutUserIncludeOptions(
+      ComparableOptions(commands.front(), AbsoluteInput(commands.front())),
+      &first_includes);
+  std::vector<std::string> first_pic;
+  const auto first_options =
+      CompositionDriverOptions(options, true, &first_pic);
+  const auto shared = WithoutMacroOptions(first_options, {});
   bool different_macros = false;
+  bool different_includes = false;
+  bool different_pic = false;
   for (const auto &command : commands) {
     auto file = AbsoluteInput(command);
-    const auto unit_options = ComparableOptions(command, file);
-    if (!file.ends_with(".c") ||
-        WithoutMacroOptions(unit_options, {}) != shared)
+    std::vector<std::string> includes;
+    const auto unit_options =
+        WithoutUserIncludeOptions(ComparableOptions(command, file), &includes);
+    std::vector<std::string> pic;
+    const auto comparable = CompositionDriverOptions(unit_options, true, &pic);
+    if (!file.ends_with(".c") || WithoutMacroOptions(comparable, {}) != shared)
       return llvm::createStringError(
           "combined conversion requires C files with common language, target "
-          "and include options");
-    different_macros |= unit_options != options;
+          "and system include options");
+    different_macros |= comparable != first_options;
+    different_includes |= includes != first_includes;
+    different_pic |= pic != first_pic;
+    for (const auto &path : includes)
+      if (!llvm::is_contained(shared_includes, path))
+        shared_includes.push_back(path);
     files.push_back(std::move(file));
   }
+  auto use_shared_includes =
+      [&](const clang::tooling::CommandLineArguments &args, llvm::StringRef) {
+        auto result = WithoutUserIncludeOptions(args);
+        for (const auto &path : shared_includes)
+          result.push_back("-I" + path);
+        return result;
+      };
+  // A library and its executable can have different PIC flags. Replay both
+  // without the per-unit flags and require that retained tokens still agree.
+  auto use_shared_driver_options =
+      [different_pic](const clang::tooling::CommandLineArguments &args,
+                      llvm::StringRef) {
+        return CompositionDriverOptions(args, different_pic);
+      };
   std::ranges::sort(files);
   if (std::adjacent_find(files.begin(), files.end()) != files.end())
     return llvm::createStringError(
@@ -269,7 +377,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
     c2::TokenDigest tokens;
     std::vector<std::string> feature_args;
     std::vector<c2::IncludeBoundary> includes;
-    std::vector<c2::HeaderPrototype> prototypes;
+    std::vector<c2::DeclarationSpan> declarations;
     std::vector<c2::SourceLine> lines;
   };
   std::vector<Input> captured(files.size());
@@ -347,17 +455,27 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
           TokenCollector &collector) -> llvm::Error {
         auto main = ci.getSourceManager().getMainFileID();
         auto unit = index(ci, main);
-        if (unit == std::ssize(files) || inputs.size() != 1 ||
-            TokenDigest(std::move(collector).consume()) !=
-                captured[unit].tokens)
+        if (unit == std::ssize(files))
+          return llvm::createStringError("[C2TC-INTERNAL] cannot identify the "
+                                         "translation unit being composed");
+        // Every normalized unit must replay under the same search paths as
+        // the final parse. A shared path can otherwise shadow a retained
+        // header.
+        if (inputs.size() != 1 || TokenDigest(std::move(collector).consume()) !=
+                                      captured[unit].tokens)
           return llvm::createStringError(
-              "preprocessed tokens changed while composing translation units");
+              different_includes
+                  ? "[C2TC-UNSUPPORTED] shared -I paths change header lookup "
+                    "or "
+                    "preprocessed tokens in %s"
+                  : "preprocessed tokens changed while composing %s",
+              files[unit].c_str());
         if (auto error = source.CheckPlainInput(main))
           return error;
         auto text =
             c2::ComposeUnit(ci.getASTContext(), main, source, composition, unit,
                             layout ? &captured[unit].includes : nullptr,
-                            layout ? &captured[unit].prototypes : nullptr,
+                            layout ? &captured[unit].declarations : nullptr,
                             source_lines ? &captured[unit].lines : nullptr);
         if (!text)
           return text.takeError();
@@ -366,8 +484,11 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
       });
   for (size_t i = 0; i < files.size(); ++i) {
     clang::tooling::ClangTool compose(database, {files[i]});
+    compose.appendArgumentsAdjuster(use_shared_driver_options);
     if (different_macros)
       compose.appendArgumentsAdjuster(WithoutMacroOptions);
+    if (different_includes)
+      compose.appendArgumentsAdjuster(use_shared_includes);
     compose.appendArgumentsAdjuster(
         [&](const clang::tooling::CommandLineArguments &args, llvm::StringRef) {
           auto result = args;
@@ -375,7 +496,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
           result.insert(result.end(), replay.begin(), replay.end());
           return result;
         });
-    ConfigureDirectoryTool(compose);
+    ConfigureDirectoryTool(compose, true);
     compose.mapVirtualFile(files[i], captured[i].normalized);
     if (compose.run(&rewrite))
       return llvm::createStringError("failed to compose C translation units");
@@ -388,7 +509,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
       line.file = i;
     if (layout) {
       if (auto error = layout->Add(files[i], fragments[i], captured[i].includes,
-                                   captured[i].prototypes, lines))
+                                   captured[i].declarations, lines))
         return error;
     } else {
       for (auto line : lines) {
@@ -410,9 +531,12 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
     });
   }
   clang::tooling::ClangTool emit(database, {files.front()});
+  emit.appendArgumentsAdjuster(use_shared_driver_options);
   if (different_macros)
     emit.appendArgumentsAdjuster(WithoutMacroOptions);
-  ConfigureDirectoryTool(emit);
+  if (different_includes)
+    emit.appendArgumentsAdjuster(use_shared_includes);
+  ConfigureDirectoryTool(emit, true);
   emit.mapVirtualFile(files.front(), layout ? layout->source() : combined);
   auto finish = Converter2Frontend(
       catalog,

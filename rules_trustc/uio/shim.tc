@@ -1,0 +1,17 @@
+#include "uio/uio.th"
+
+#define C2TC_IOVEC_FIELDS(F) \
+    F((AnyPtr), iov_base, offsetof(struct iovec, iov_base), sizeof(void *), \
+      (c2tc_any_null()), (this->iov_base.clone()), Leaf, \
+      (c2tc_byte_repr_ops<C2TCAnyPointerByteRepr<AnyPtr>>())) \
+    F((size_t), iov_len, offsetof(struct iovec, iov_len), sizeof(size_t), \
+      (0), (this->iov_len), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<size_t>>()))
+
+C2TC_DEFINE_DEFAULT((IOVec), C2TC_IOVEC_FIELDS)
+C2TC_DEFINE_CLONE((IOVec), C2TC_IOVEC_FIELDS)
+C2TC_DEFINE_RECORD((IOVec), sizeof(struct iovec), C2TC_IOVEC_FIELDS)
+C2TC_DEFINE_BYTE_REPR((IOVec), sizeof(struct iovec), C2TC_IOVEC_FIELDS)
+
+_Safe C2TCByteRepr<IOVec> c2tc_iovec_byte_repr(void) {
+    return IOVec::byte_repr();
+}

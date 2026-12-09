@@ -16,3 +16,6 @@ C2TC_RULE(f11, refcount_strtod)
 C2TC_RULE(f12, refcount_strtol)
 C2TC_RULE(f13, refcount_strtoll)
 C2TC_RULE(f14, refcount_strtoull)
+#ifdef __GLIBC__
+C2TC_RULE(f15, refcount_reallocarray)
+#endif

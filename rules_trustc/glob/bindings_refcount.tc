@@ -1,0 +1,7 @@
+#include "common/bindings.th"
+#include "glob/glob.th"
+
+C2TC_TYPE_RULE(t1, (Glob), Glob::default_value())
+C2TC_TYPE_BYTE_REPR(t1, __c2tc_ByteRepr_Glob)
+C2TC_RULE(f1, refcount_glob)
+C2TC_RULE(f2, refcount_globfree)

@@ -818,9 +818,6 @@ _Safe static cJSON_bool cjson_compare_double(double a, double b) {
 }
 
 /* Render the number nicely from the given item into a string. */
-static _Safe AnyPtr __c2tc_cast_double_ptr_to_void_ptr(Ptr<double> __c2tc_source) {
-  return c2tc_ptr_to_any_owned<double>(__c2tc_source, nullptr);
-}
 _Safe static int cjson_print_number(const Ptr<cJSON> item, const Ptr<cjson_printbuffer> output_buffer) {
   Ptr<unsigned char> output_pointer = Ptr<unsigned char>::null();
   double d = __c2tc_cJSON_valuedouble_read(&_Const(item));
@@ -858,8 +855,8 @@ _Safe static int cjson_print_number(const Ptr<cJSON> item, const Ptr<cjson_print
               c2tc_ptr_from_stack_array<unsigned char>(&_Const(number_buffer)));
           Ptr<char> __c2tc_arg_1 = c2tc_from_literal(&_Const "%lg");
           FixedArray<VaArg> __c2tc_va_pack = C2TC_FIXED_ARRAY_BUILD((VaArg), with_capacity(1),
-              C2TC_FIXED_ARRAY_PUSH(
-                  VaArg::from_any(__c2tc_cast_double_ptr_to_void_ptr(Ptr<double>::from_stack_single(&_Const(test))))););
+              C2TC_FIXED_ARRAY_PUSH(VaArg::from_any(
+                  c2tc_ptr_to_any_default_owned<Ptr<double>>(Ptr<double>::from_stack_single(&_Const(test))))););
           VaArg __c2tc_empty_va = VaArg::from_int(0);
           Slice<VaArg> __c2tc_va_view = c2tc_va_pack_slice(&_Const __c2tc_va_pack, &_Const __c2tc_empty_va);
           typedef __typeof__(refcount_sscanf(c2tc_clone<Ptr<char>>(&_Const(__c2tc_arg_0)),

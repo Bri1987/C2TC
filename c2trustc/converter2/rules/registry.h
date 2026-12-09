@@ -63,6 +63,7 @@ public:
   }
   std::string MappedType(clang::QualType type) const;
   const TranslationRule::TypeRule *GetTypeRule(clang::QualType type) const;
+  const TranslationRule::TypeRule *GetByteReprRule(clang::QualType type) const;
   bool IsNativePointer(clang::QualType type) const;
   const TranslationRule::TypeRule *
   GetNativeRecordRule(clang::QualType type) const;

@@ -1,0 +1,24 @@
+#ifndef C2TC_RULE_UIO_H
+#define C2TC_RULE_UIO_H
+
+#include "libc2tc_macros.th"
+#include "void.th"
+#include <sys/uio.h>
+
+_Owned struct IOVec {
+_Public:
+    AnyPtr iov_base;
+    size_t iov_len;
+
+    _Safe IOVec default_value(void);
+    _Safe IOVec clone(const This *_Borrow this);
+    ~IOVec(IOVec this) {}
+};
+
+C2TC_DECLARE_NATIVE_RECORD(IOVec)
+_Safe C2TCByteRepr<IOVec> c2tc_iovec_byte_repr(void);
+C2TC_DEFINE_BYTE_REPR_PROVIDER(IOVec, c2tc_iovec_byte_repr())
+
+_Safe ssize_t refcount_writev(int fd, Ptr<IOVec> vectors, int count);
+
+#endif

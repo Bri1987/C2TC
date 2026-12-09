@@ -1,3 +1,5 @@
+#include <wchar.h>
+
 static int context(void) {
     const char *name = __func__;
     const char *builtin = __builtin_FUNCTION();
@@ -17,6 +19,17 @@ static int context(void) {
     if (sizeof(u"\U0001f642") != 6 || sizeof(U"\U0001f642") != 8) return 6;
     const unsigned short *embedded = u"a\0b";
     if (embedded[2] != 'b' || embedded[3] != 0) return 7;
+#if defined(__has_attribute)
+#if __has_attribute(uninitialized)
+    __attribute__((uninitialized))
+#endif
+#endif
+    wchar_t copied[4];
+    if (wcscpy(copied, L"\u4e2da") != copied || wcslen(copied) != 2) return 9;
+    if (wcscmp(copied, L"\u4e2da") != 0 || wcscmp(copied, L"\u4e2db") >= 0) return 10;
+    const wchar_t bounded[2] = {L'\u4e2d', L'a'};
+    if (wcsncmp(copied, bounded, 2) != 0 || wcsncmp(copied, L"\u4e2db", 2) >= 0)
+        return 11;
     return 0;
 }
 int main(void) { return context(); }

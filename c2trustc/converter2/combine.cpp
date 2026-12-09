@@ -188,10 +188,10 @@ public:
   UnitSpelling(const clang::ASTContext &ctx, clang::FileID input,
                const Source &source, const UnitComposition &composition,
                unsigned unit, std::vector<IncludeBoundary> *includes,
-               std::vector<HeaderPrototype> *prototypes,
+               std::vector<DeclarationSpan> *declarations,
                std::vector<SourceLine> *lines)
       : ctx_(ctx), input_(input), source_(source), composition_(composition),
-        unit_(unit), includes_(includes), prototypes_(prototypes),
+        unit_(unit), includes_(includes), declarations_(declarations),
         lines_(lines) {
     if (includes) {
       std::vector<std::string> stack(1);
@@ -211,7 +211,7 @@ public:
   }
 
   llvm::Expected<std::string> Run() {
-    if (prototypes_)
+    if (declarations_)
       for (const auto *decl : ctx_.getTranslationUnitDecl()->decls())
         if (!decl->isImplicit() && InInput(decl->getBeginLoc()))
           ++declarations_at_[decl->getBeginLoc()];
@@ -220,7 +220,7 @@ public:
         continue;
       if (includes_)
         MarkInlineIncludes(decl->getSourceRange());
-      if (prototypes_)
+      if (declarations_)
         if (const auto *fn = clang::dyn_cast<clang::FunctionDecl>(decl);
             fn && !DescribePrototype(*fn))
           return std::move(error_);
@@ -240,9 +240,9 @@ public:
         removed_until = entry.end;
       edits.push_back(std::move(entry.edit));
     }
-    if (prototypes_)
-      std::ranges::sort(*prototypes_, {}, &HeaderPrototype::begin);
-    return source_.Apply(input_, edits, includes_, prototypes_, lines_);
+    if (declarations_)
+      std::ranges::sort(*declarations_, {}, &DeclarationSpan::begin);
+    return source_.Apply(input_, edits, includes_, declarations_, lines_);
   }
 
   // A fragment inside a declaration can depend on its scope or initialize
@@ -339,10 +339,40 @@ public:
       return Add(clang::CharSourceRange::getCharRange(braces.getBegin(),
                                                       braces.getBegin()),
                  name + " ");
+    if (shared && declarations_ && clang::isa<clang::RecordDecl>(decl))
+      return DescribeSharedRecord(*decl, name);
     return true;
   }
 
 private:
+  bool DescribeSharedRecord(const clang::TagDecl &decl, std::string name) {
+    // Keep the definition separate only when the declaration consists of
+    // the named record and its semicolon.
+    if (declarations_at_.lookup(decl.getBeginLoc()) != 1)
+      return true;
+    auto semicolon = clang::Lexer::findNextToken(
+        decl.getEndLoc(), ctx_.getSourceManager(), ctx_.getLangOpts());
+    if (!semicolon || semicolon->isNot(clang::tok::semi))
+      return true;
+    auto located = source_.Locate(clang::CharSourceRange::getTokenRange(
+        decl.getBeginLoc(), semicolon->getLocation()));
+    if (!located) {
+      error_ = located.takeError();
+      return false;
+    }
+    const unsigned begin = located->bytes.getOffset();
+    const unsigned end = begin + located->bytes.getLength();
+    auto boundary = std::ranges::upper_bound(*includes_, begin, {},
+                                             &IncludeBoundary::offset);
+    if (boundary != includes_->end() && boundary->offset < end)
+      return true;
+    declarations_->push_back({.begin = begin,
+                              .end = end,
+                              .signature = std::move(name),
+                              .shared_record = true});
+    return true;
+  }
+
   bool DescribePrototype(const clang::FunctionDecl &fn) {
     if (Header(fn).empty() || declarations_at_.lookup(fn.getBeginLoc()) != 1 ||
         !fn.hasPrototype() || fn.isInlined() ||
@@ -379,7 +409,7 @@ private:
       if (!default_visibility)
         signature += ":" + std::to_string(attribute->getVisibility());
     }
-    prototypes_->push_back(
+    declarations_->push_back(
         {located->bytes.getOffset(),
          located->bytes.getOffset() + located->bytes.getLength(),
          std::move(signature), default_visibility});
@@ -469,7 +499,7 @@ private:
   const UnitComposition &composition_;
   unsigned unit_;
   std::vector<IncludeBoundary> *includes_;
-  std::vector<HeaderPrototype> *prototypes_;
+  std::vector<DeclarationSpan> *declarations_;
   std::vector<SourceLine> *lines_;
   llvm::DenseMap<clang::SourceLocation, unsigned> declarations_at_;
   std::map<unsigned, std::string> origins_;
@@ -623,14 +653,14 @@ llvm::Expected<std::string>
 ComposeUnit(const clang::ASTContext &ctx, clang::FileID input,
             const Source &source, const UnitComposition &composition,
             unsigned unit, std::vector<IncludeBoundary> *includes,
-            std::vector<HeaderPrototype> *prototypes,
+            std::vector<DeclarationSpan> *declarations,
             std::vector<SourceLine> *lines) {
   auto text = UnitSpelling(ctx, input, source, composition, unit, includes,
-                           prototypes, lines)
+                           declarations, lines)
                   .Run();
   if (!text)
     return text.takeError();
-  return source.IsolatePragmas(input, std::move(*text), includes, prototypes,
+  return source.IsolatePragmas(input, std::move(*text), includes, declarations,
                                lines);
 }
 } // namespace cpp2rust::converter2

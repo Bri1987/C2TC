@@ -1,5 +1,13 @@
 typedef int (*Unary)(int);
 typedef int (*Zero)(void);
+typedef int (*Reader)(const int *);
+
+#ifdef __clang__
+#define NOESCAPE __attribute__((noescape))
+#else
+#define NOESCAPE
+#endif
+static int read_value(NOESCAPE const int *value) { return *value; }
 
 static int inc(int x) { return x + 1; }
 static int twice(int x) { return x * 2; }
@@ -35,6 +43,8 @@ int main(void) {
     int updated = 4;
     if (call_with_update(inc, &updated) != 5 || updated != 5 ||
         call_forward(inc, 2) != 4 || call_forward(inc, -2) != 0) return 8;
+    Reader load = read_value;
+    if (load(&updated) != 5) return 9;
     Zero z = seven;
     return z() != 7;
 }

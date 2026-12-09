@@ -3,6 +3,7 @@
 
 #ifdef C2TC4_RUNTIME_TH
 #include "cstr.th"
+#include <wchar.h>
 #else
 
 #include "alloc.th"
@@ -71,17 +72,26 @@ _Safe AnyPtr refcount_memchr(AnyPtr text, int value, size_t count);
 _Safe Ptr<char> refcount_strrchr(Ptr<char> text, int value);
 _Safe size_t refcount_strcspn(Ptr<char> text, Ptr<char> set);
 _Safe size_t refcount_strspn(Ptr<char> text, Ptr<char> set);
+_Safe Ptr<char> refcount_strtok_r(Ptr<char> text, Ptr<char> delimiters, Ptr<Ptr<char>> state);
+_Safe Ptr<char> refcount_strtok(Ptr<char> text, Ptr<char> delimiters);
 _Safe Ptr<char> refcount_strstr(Ptr<char> text, Ptr<char> needle);
 _Safe Ptr<char> refcount_strpbrk(Ptr<char> text, Ptr<char> set);
 _Safe AnyPtr refcount_memrchr(AnyPtr text, int value, size_t count);
 _Safe int refcount_strcasecmp(Ptr<char> left, Ptr<char> right);
 _Safe int refcount_strncasecmp(Ptr<char> left, Ptr<char> right, size_t count);
 
+_Safe Ptr<char> refcount_strerror(int error);
 _Safe Ptr<char> refcount_strerror_r(int error, Ptr<char> buffer, size_t count);
 _Safe Ptr<char> refcount_strcpy(Ptr<char> dst, Ptr<char> src);
 _Safe Ptr<char> refcount_strncpy(Ptr<char> dst, Ptr<char> src, size_t count);
 _Safe Ptr<char> refcount_strcat(Ptr<char> dst, Ptr<char> src);
+_Safe Ptr<char> refcount_strncat(Ptr<char> dst, Ptr<char> src, size_t count);
 
 #endif
+
+_Safe size_t refcount_wcslen(Ptr<wchar_t> text);
+_Safe int refcount_wcscmp(Ptr<wchar_t> left, Ptr<wchar_t> right);
+_Safe int refcount_wcsncmp(Ptr<wchar_t> left, Ptr<wchar_t> right, size_t count);
+_Safe Ptr<wchar_t> refcount_wcscpy(Ptr<wchar_t> dst, Ptr<wchar_t> src);
 
 #endif

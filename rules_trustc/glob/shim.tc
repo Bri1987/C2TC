@@ -1,0 +1,37 @@
+#include "glob/glob.th"
+
+typedef GlobCharPointerRepr = C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>;
+typedef GlobPathVectorRepr = C2TCPointerByteRepr<Ptr<char>, GlobCharPointerRepr>;
+
+#ifdef __GLIBC__
+#define C2TC_GLOB_CALLBACK(F, T, member) \
+    F((T), member, offsetof(glob_t, member), sizeof(T), \
+      (nullptr), (this->member), FunctionPointer, (c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<T>>()))
+#define C2TC_GLOB_GNU_FIELDS(F) \
+    F((int), gl_flags, offsetof(glob_t, gl_flags), sizeof(int), \
+      (0), (this->gl_flags), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>())) \
+    C2TC_GLOB_CALLBACK(F, GlobCloseDir, gl_closedir) \
+    C2TC_GLOB_CALLBACK(F, GlobReadDir, gl_readdir) \
+    C2TC_GLOB_CALLBACK(F, GlobOpenDir, gl_opendir) \
+    C2TC_GLOB_CALLBACK(F, GlobStat, gl_lstat) \
+    C2TC_GLOB_CALLBACK(F, GlobStat, gl_stat)
+#else
+#define C2TC_GLOB_GNU_FIELDS(F)
+#endif
+#define C2TC_GLOB_FIELDS(F) \
+    F((size_t), gl_pathc, offsetof(glob_t, gl_pathc), sizeof(size_t), \
+      (0), (this->gl_pathc), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<size_t>>())) \
+    F((Ptr<Ptr<char>>), gl_pathv, offsetof(glob_t, gl_pathv), sizeof(char **), \
+      (Ptr<Ptr<char>>::null()), (this->gl_pathv.clone()), Leaf, (c2tc_byte_repr_ops<GlobPathVectorRepr>())) \
+    F((size_t), gl_offs, offsetof(glob_t, gl_offs), sizeof(size_t), \
+      (0), (this->gl_offs), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<size_t>>())) \
+    C2TC_GLOB_GNU_FIELDS(F)
+
+C2TC_DEFINE_DEFAULT((Glob), C2TC_GLOB_FIELDS)
+C2TC_DEFINE_CLONE((Glob), C2TC_GLOB_FIELDS)
+C2TC_DEFINE_RECORD((Glob), sizeof(glob_t), C2TC_GLOB_FIELDS)
+C2TC_DEFINE_BYTE_REPR((Glob), sizeof(glob_t), C2TC_GLOB_FIELDS)
+
+_Safe C2TCByteRepr<Glob> c2tc_glob_byte_repr(void) {
+    return Glob::byte_repr();
+}

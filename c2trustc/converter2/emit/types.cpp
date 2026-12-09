@@ -180,7 +180,9 @@ std::string Emitter::EnumName(const clang::EnumDecl *decl) {
 
 std::string Emitter::Name(const clang::NamedDecl *decl) {
   if (decl->getIdentifier() &&
-      names_.context().getSourceManager().isInSystemHeader(decl->getLocation()))
+      names_.context().getSourceManager().isInSystemHeader(
+          decl->getLocation()) &&
+      !IsUserDefinedDecl(decl))
     return decl->getName().str();
   if (const auto *fn = clang::dyn_cast<clang::FunctionDecl>(decl);
       fn && HasArgvEntry(*fn))
@@ -319,6 +321,10 @@ std::string Emitter::GetByteReprProvider(clang::QualType type,
                        GetByteReprProvider(element), size);
   }
   if (auto *record = type->getAsRecordDecl()) {
+    if (const auto *rule = rules_.GetByteReprRule(type)) {
+      support_.RequireHeader(rule->type_info.include);
+      return rule->byte_repr;
+    }
     if (!record->getDefinition() ||
         !byte_records_.contains(record->getDefinition()))
       return "C2TCOpaqueByteRepr<" +
@@ -433,6 +439,13 @@ llvm::Expected<std::string> Emitter::Render(const PointerTypedefs &group,
   std::string text;
   for (auto *alias : group.declarations) {
     auto type = alias->getUnderlyingType();
+    if (type->isPointerType()) {
+      auto element = type->getPointeeType();
+      if (auto *record = element->getAsRecordDecl();
+          record && !record->getParentFunctionOrMethod() &&
+          OwnedRecord(element))
+        ForwardSignatureType(element);
+    }
     if (OwnedRecord(type) && GetUnboxedTypeAsString(type) == Name(alias))
       continue;
     if (!text.empty())
@@ -463,7 +476,7 @@ bool Emitter::HasAggregateByteRepr(clang::QualType type) const {
     return element->isArithmeticType() || HasAggregateByteRepr(element);
   }
   const auto *record = type->getAsRecordDecl();
-  return record && (!record->getDefinition() ||
+  return record && (rules_.GetByteReprRule(type) || !record->getDefinition() ||
                     byte_records_.contains(record->getDefinition()));
 }
 } // namespace cpp2rust::converter2::emit

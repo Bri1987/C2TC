@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #include <string.h>
 #include <strings.h>
+#include <wchar.h>
 
 void *f1(void *dst, const void *src, size_t n) { return memcpy(dst, src, n); }
 
@@ -88,4 +89,32 @@ char *f34(char *dst, const char *src, size_t count) {
 
 int f35(const char *left, const char *right, size_t count) {
   return strncasecmp(left, right, count);
+}
+
+char *f36(char *dst, const char *src, size_t count) {
+  return strncat(dst, src, count);
+}
+
+size_t f37(const wchar_t *text) { return wcslen(text); }
+
+int f38(const wchar_t *left, const wchar_t *right) {
+  return wcscmp(left, right);
+}
+
+int f39(const wchar_t *left, const wchar_t *right, size_t count) {
+  return wcsncmp(left, right, count);
+}
+
+wchar_t *f40(wchar_t *dst, const wchar_t *src) {
+  return wcscpy(dst, src);
+}
+
+char *f41(int error) { return strerror(error); }
+
+char *f42(char *text, const char *delimiters, char **state) {
+  return strtok_r(text, delimiters, state);
+}
+
+char *f43(char *text, const char *delimiters) {
+  return strtok(text, delimiters);
 }

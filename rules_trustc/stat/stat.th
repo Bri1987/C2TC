@@ -6,4 +6,9 @@
 _Safe int refcount_stat(Ptr<char> a0, Ptr<Stat> a1);
 _Safe int refcount_fstat(int a0, Ptr<Stat> a1);
 _Safe int refcount_mkdir(Ptr<char> a0, mode_t a1);
+_Safe int refcount_lstat(Ptr<char> path, Ptr<Stat> output);
+_Safe int refcount_fchmod(int fd, mode_t mode);
+_Safe int refcount_utimensat(int fd, Ptr<char> path, Ptr<Timespec> times,
+                            int flags);
+_Safe int refcount_chmod(Ptr<char> path, mode_t mode);
 #endif

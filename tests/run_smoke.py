@@ -409,7 +409,8 @@ def main():
               ('main_args', ['hello', 'world']), ('main_boxed_arg', []),
               ('main_const_args', ['hello']), ('native_float_feature', []),
               ('native_strict_time', []), ('function_prototypes', []),
-              ('variable_arrays', []), ('tag_declarations', [])] if args.suite == 'entry' else
+              ('variable_arrays', []), ('tag_declarations', []),
+              ('self_include', [])] if args.suite == 'entry' else
              [('native_builtin_types', []), ('numeric', []), ('expressions', []), ('native_promotions', []), ('native_returns', []), ('native_long_double', []), ('native_float_inc', []), ('native_complex', [])] if args.suite == 'scalar' else
              [('assignments', []), ('local_assignments', []), ('expression_results', []), ('scoped_access', []), ('statement_blocks', []), ('loops', []), ('native_for_init', []), ('function_return_tail', []), ('goto_natural_loop', [])] if args.suite == 'control' else
              [('switches', []), ('switch_loops', []), ('switch_selectors', [])] if args.suite == 'switch' else
@@ -421,15 +422,18 @@ def main():
              [('fnptr_safe', []), ('fnptr_values', []), ('fnptr_pointers', []), ('fnptr_records', []), ('fnptr_va_safety', []), ('function_visibility', [])] if args.suite == 'fnptr' else
              [('signal_alias', [])] if args.suite == 'signalalias' else
              [('typedef_values', []), ('stdint_aliases', []), ('native_typedefs', []), ('native_declarators', []), ('const_aliases', []), ('native_external_typedef', [])] if args.suite == 'typedefs' else
-             [('libfnptr_values', []), ('libfnptr_memory', []), ('native_cstring', []), ('native_char', [])] if args.suite == 'libfnptr' else
+             [('libfnptr_values', []), ('libfnptr_memory', []), ('native_cstring', []),
+              ('native_char', []), ('native_symbol_override', [])] if args.suite == 'libfnptr' else
              [('variadic_scalars', []), ('variadic_cursors', []),
               ('fnptr_va_safety', [])] if args.suite == 'variadic' else
              [('format_values', []), ('sprintf_storage', []), ('cstring_append', []),
               ('borrowed_cstring_rules', []), ('rule_scalar_results', []),
-              ('native_math_strtod', []), ('scan_values', []), ('scan_matrix', []),
+              ('native_math_strtod', []), ('scan_values', []), ('scan_matrix', []), ('scan_stream', []),
               ('format_streams', [str(out / 'format-stream.txt')]),
               ('native_fgets_errno', []), ('socket_short_address', []),
-              ('native_time_format', []), ('native_time_decode', []), ('native_locale', [])] if args.suite == 'format' else
+              ('native_time_format', []), ('native_time_decode', []), ('native_file_metadata', []),
+              ('native_writev', []), ('native_glob', []),
+              ('native_locale', [])] if args.suite == 'format' else
              [('varfnptr_values', []), ('varfnptr_files', [str(out / 'varfnptr-file.txt')]),
               ('native_unistd', [str(out / 'native-unistd-file.txt')])] if args.suite == 'varfnptr' else
              [('record_values', []), ('record_fields', []), ('field_pointer_write', []), ('field_value_write', []), ('field_null', []), ('assignment_results', []), ('record_calls', []), ('fnptr_owned_slots', []), ('fnptr_owned_storage', []), ('fnptr_owned_safety', []),
@@ -671,7 +675,7 @@ def main():
                     assert 'C2TC_VA_FROM_FUNCTION(' in text and 'C2TC_VA_AS_FUNCTION(' in text, target
                     assert '_Unsafe' not in text, target
             if name == 'native_system_constants':
-                assert '2147483648U' in text, target
+                assert re.search(r'\b(?:EPOLLET|2147483648U)\b', text), target
                 assert '((unsignedint)(2147483648))' not in ''.join(text.split()), target
             if name == 'native_layout_queries':
                 compact = ''.join(text.split())
@@ -1198,11 +1202,13 @@ def main():
         # 原版多单元测试沿用 --dir 合并路径，输入和头文件均直接复用。
         for name in ('extern_functions', 'header_function', 'static_name_collision',
                      'opaque_forward_decl', 'cross_tu_anon_enum_collision',
-                     'cross_tu_tag_collision', 'block_extern', 'macro_repeat', 'quoted_system'):
+                     'cross_tu_tag_collision', 'block_extern', 'macro_repeat', 'quoted_system',
+                     'include_paths', 'shared_record'):
             project_sources = FIXTURES / 'multi-file' / name
             sources = [project_sources / f'{part}.c' for part in ('a', 'b')]
             native = out / f'{name}-native'
-            run(['cc', '-std=gnu11', '-O0', *sources, '-o', native],
+            extra = [f'-I{project_sources / "private"}'] if name == 'include_paths' else []
+            run(['cc', '-std=gnu11', '-O0', *extra, *sources, '-o', native],
                 out / f'{name}-native.build.log')
             native_result = run([native], out / f'{name}-native.run.log')
             extra_native_oracles += 1
@@ -1211,6 +1217,11 @@ def main():
             commands = [{'directory': str(project_sources), 'file': str(source),
                          'arguments': ['cc', '-std=gnu11', f'-I{project_sources}',
                                        '-c', str(source)]} for source in sources]
+            if extra:
+                commands[1]['arguments'][3:3] = ['-I', 'private']
+                commands[1]['arguments'][-1] = sources[1].name
+            if name == 'shared_record':
+                commands[1]['arguments'][2:2] = ['-fPIC', '-Wall', '-Wextra', '-Wpedantic']
             (database / 'compile_commands.json').write_text(json.dumps(commands))
             for model in models:
                 target = out / f'{name}-{model}.tc'
@@ -1224,7 +1235,8 @@ def main():
                 extra_target_executables += 1
                 results.append(f'{name}/{model}')
             if name in ('header_function', 'static_name_collision', 'opaque_forward_decl',
-                        'block_extern', 'macro_repeat', 'quoted_system'):
+                        'block_extern', 'macro_repeat', 'quoted_system', 'include_paths',
+                        'shared_record'):
                 files = out / f'{name}-files'
                 run([*converter, '--dir', database, '--out-dir', files, '--rules', args.rules],
                     out / f'{name}-files.translate.log')
@@ -1235,6 +1247,17 @@ def main():
                 assert result.stdout == native_result.stdout
                 extra_target_executables += 1
                 results.append(f'{name}/separate-files')
+            if name == 'include_paths':
+                shadow = database / 'shadow'
+                shadow.mkdir(exist_ok=True)
+                (shadow / 'stdio.h').write_text('int puts(const char *);\n')
+                commands[1]['arguments'][3:3] = ['-I', str(shadow)]
+                (database / 'compile_commands.json').write_text(json.dumps(commands))
+                rejected = run([*converter, '--dir', database, '--out-dir', files,
+                                '--rules', args.rules],
+                               out / 'include-shadow.translate.log', 1)
+                assert b'[C2TC-UNSUPPORTED] shared -I paths change header lookup' in rejected.stdout
+                results.append(f'{name}/shadowed-header')
         projects = {
             'private_pointer_byte_repr': ('client', 'owner'),
             'header_prototype_variants': ('a', 'b', 'c'),
@@ -1626,6 +1649,61 @@ def main():
             results.append(f'{name}/refcount/error')
 
     if args.suite == 'format':
+        err_dir = out / 'native-err'
+        native_err = err_dir / 'native' / 'err-probe'
+        checked_err = err_dir / 'refcount' / 'err-probe'
+        for binary in (native_err, checked_err):
+            binary.parent.mkdir(parents=True, exist_ok=True)
+        source = FIXTURES / 'native_err.c'
+        target, _ = translate(source, 'refcount', 'native-err')
+        run(['cc', '-O0', source, '-o', native_err], err_dir / 'native.build.log')
+        run([args.clang, *flags, target, archive, '-lpthread', '-lm',
+             '-o', checked_err], err_dir / 'refcount.build.log')
+        for name, argv, status in [('literal', [], 23),
+                                   ('format', ['format'], 42),
+                                   ('null', ['null', 'format'], 42)]:
+            expected = run([native_err, *argv], err_dir / f'{name}.native.log',
+                           status, separate_stderr=True)
+            actual = run([checked_err, *argv], err_dir / f'{name}.refcount.log',
+                         status, separate_stderr=True)
+            assert actual.stdout == expected.stdout and actual.stderr == expected.stderr, name
+            extra_native_oracles += 1
+            extra_target_executables += 1
+            results.append(f'err/{name}/refcount')
+
+        if os.uname().sysname == 'Linux':
+            source = FIXTURES / 'native_getopt.c'
+            native = out / 'getopt-native'
+            checked = out / 'getopt-refcount'
+            target, _ = translate(source, 'refcount', 'getopt')
+            run(['cc', '-O0', source, '-o', native], out / 'getopt-native.build.log')
+            run([args.clang, *flags, target, archive, '-lpthread', '-lm',
+                 '-o', checked], out / 'getopt-refcount.build.log')
+            env = dict(os.environ, LC_ALL='C')
+            env.pop('POSIXLY_CORRECT', None)
+            for name, argv in [
+                ('permutation', ['av:q::', '1', 'one', '-aqdata', 'two', '-v',
+                                 'text', '--', '-a']),
+                ('optional', ['av:q::', '1', '-q', 'pos', '-v']),
+                ('colon', [':av:q::', '1', '-g', '-v']),
+                ('quiet', ['av:q::', '0', '-g', '-v']),
+                ('stop', ['+av:q::', '1', 'first', '-a']),
+                ('return-operand', ['-av:q::', '1', 'first', '-a', '--', 'last']),
+                ('long-options', ['ac::f:W;', 'L', 'input', '--co=blue',
+                                  '--toggle', '--fi', 'name', '-Wall', '--',
+                                  '--all']),
+                ('long-errors', ['ac::f:W;', 'L', '--al=1', '--all=too-much',
+                                 '--unknown', '--file']),
+            ]:
+                expected = run([native, *argv], out / f'getopt-{name}.native.log',
+                               separate_stderr=True, env=env)
+                actual = run([checked, *argv], out / f'getopt-{name}.refcount.log',
+                             separate_stderr=True, env=env)
+                assert actual.stdout == expected.stdout and actual.stderr == expected.stderr, name
+                extra_native_oracles += 1
+                extra_target_executables += 1
+                results.append(f'getopt/{name}/refcount')
+
         compile_run(out / 'managed_vsnprintf-refcount.tc', 1, ['overflow'], 'Index out of bound')
         negative_executables += 1
         results.append('vsprintf/refcount/overflow')

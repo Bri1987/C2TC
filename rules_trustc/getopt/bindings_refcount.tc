@@ -1,0 +1,10 @@
+#include "common/bindings.th"
+#include "getopt.th"
+
+C2TC_RULE(f1, refcount_getopt)
+C2TC_PLACE_RULE(f2, refcount_optarg)
+C2TC_PLACE_RULE(f3, refcount_optind)
+C2TC_PLACE_RULE(f4, refcount_opterr)
+C2TC_PLACE_RULE(f5, refcount_optopt)
+C2TC_TYPE_RULE(t1, (GetoptOption), (GetoptOption){.name = Ptr<char>::null(), .has_arg = 0, .flag = Ptr<int>::null(), .val = 0})
+C2TC_RULE(f6, refcount_getopt_long)

@@ -1,0 +1,47 @@
+#define _GNU_SOURCE
+#include "uio/uio.th"
+#include "common/native.th"
+#include <limits.h>
+#include <unistd.h>
+
+_Safe ssize_t refcount_writev(int fd, Ptr<IOVec> vectors, int count) {
+    Ptr<int> error = cpp2rust_errno();
+    int previous = error.read(), failure;
+    long limit = _Unsafe(sysconf(_SC_IOV_MAX));
+    _Bool valid_count = count > 0 && (limit < 0 || count <= limit);
+    size_t capacity = valid_count ? (size_t)count : 0;
+    Vec<struct iovec> native = c2tc_rule_vec_with_capacity<struct iovec>(capacity);
+    Vec<PtrSliceBorrow<unsigned char>> guards =
+        c2tc_rule_vec_with_capacity<PtrSliceBorrow<unsigned char>>(capacity);
+
+    size_t total = 0;
+    for (size_t i = 0; i < capacity; ++i) {
+        Ptr<IOVec> slot = vectors.offset_by((ptrdiff_t)i);
+        IOVec entry = slot.read();
+        if (entry.iov_len > (size_t)SSIZE_MAX - total) {
+            error.write(EINVAL);
+            return -1;
+        }
+        total += entry.iov_len;
+        struct iovec raw = { .iov_base = nullptr, .iov_len = entry.iov_len };
+        if (entry.iov_len != 0) {
+            Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const entry.iov_base);
+            PtrSliceBorrow<unsigned char> guard =
+                PtrSliceBorrow<unsigned char>::new(&_Const bytes, entry.iov_len, false);
+            _Unsafe raw.iov_base = (void *)guard.slice().as_ptr();
+            guards.push(guard);
+        }
+        native.push(raw);
+    }
+
+    // The slice guards keep each segment borrowed through the native call.
+    ssize_t result;
+    _Unsafe {
+        struct iovec *data = capacity ? c2tc_rule_vec_data<struct iovec>(&_Const native) : nullptr;
+        errno = previous;
+        result = writev(fd, data, count);
+        failure = errno;
+    }
+    if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}

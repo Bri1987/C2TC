@@ -1,6 +1,9 @@
 // Copyright (c) 2022-present INESC-ID.
 // Distributed under the MIT license that can be found in the LICENSE file.
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <stdlib.h>
 
 void f1(void) { return abort(); }
@@ -46,3 +49,9 @@ long long f13(const char *text, char **end, int base) {
 unsigned long long f14(const char *text, char **end, int base) {
   return strtoull(text, end, base);
 }
+
+#ifdef __GLIBC__
+void *f15(void *ptr, size_t count, size_t size) {
+  return reallocarray(ptr, count, size);
+}
+#endif

@@ -258,10 +258,13 @@ llvm::Expected<std::string> Emitter::Render(PointerMath math,
       PointerOffset(*amount, std::move(step), subtract, math.check_step);
   if (receiver == AccessReceiver::Local)
     return std::format("({}).offset_by({})", pointer, delta);
-  auto element_type = base->getType()->getPointeeType();
+  auto value = CopyPointer(std::move(pointer), base->getType(), receiver);
+  if (base->getType()->isVoidPointerType()) {
+    support_.RequireHeader("void.th");
+    return std::format("c2tc_any_offset_by_owned({}, {})", value, delta);
+  }
   return OffsetPointer(
-      CopyPointer(std::move(pointer), base->getType(), receiver),
-      GetUnboxedTypeAsString(element_type), delta);
+      value, GetUnboxedTypeAsString(base->getType()->getPointeeType()), delta);
 }
 
 llvm::Expected<std::string> Emitter::Render(ConversionInfo conversion,
@@ -339,6 +342,23 @@ llvm::Expected<std::string> Emitter::Render(ConversionInfo conversion,
 // A canonical type pair has one helper, independent of the expression site.
 std::string Emitter::PointerValueConversion(clang::QualType from,
                                             clang::QualType to) {
+  const bool erased_source = from->isVoidPointerType();
+  const bool erased_target = to->isVoidPointerType();
+  if (erased_source || erased_target) {
+    support_.RequireHeader("void.th");
+    if (erased_source && erased_target)
+      return "c2tc_any_identity";
+    auto pointer = erased_source ? to : from;
+    auto element = pointer->getPointeeType();
+    if (!pointer->isFunctionPointerType() && !IsPointerSlotValue(element) &&
+        !HasAggregateByteRepr(element)) {
+      if (erased_source)
+        return std::format("c2tc_ptr_from_any_default_owned<{}>",
+                           ConvertPointeeType(pointer));
+      return std::format("c2tc_ptr_to_any_default_owned<{}>",
+                         GetUnboxedTypeAsString(pointer));
+    }
+  }
   auto key = std::make_pair(from.getCanonicalType(), to.getCanonicalType());
   auto [found, inserted] = pointer_casts_.try_emplace(
       key, names_.Helper(
@@ -775,6 +795,11 @@ llvm::Expected<std::string> Emitter::Render(FormatCall call,
         setup += std::format("{} {} = {}; ", GetUnboxedTypeAsString(type), name,
                              value);
       if (string) {
+        // The arguments are already evaluated. A null err format exits without
+        // borrowing any of its unused variadic arguments.
+        if (i == format_index && call.format.null_format_exits)
+          guards += std::format("if ({}.is_null()) {}({}, nullptr); ", name,
+                                callee, args);
         guards += std::format(
             "StrongPtr<char> {0}_root = {0}.upgrade(); "
             "ByteSliceBorrow<char> {0}_guard = ByteSliceBorrow<char>::new("
@@ -1225,6 +1250,14 @@ std::string Emitter::DecayPointer(clang::QualType type,
 llvm::Expected<std::pair<std::string, std::string>>
 Emitter::AccessOperands(const AccessInfo &access,
                         llvm::ArrayRef<SourceEdit> edits) {
+  if (const auto *rule = access.place_rule) {
+    if (!rule->include.empty())
+      support_.RequireHeader(rule->include);
+    auto place = ConvertIRFragment(rule->body, {}, false);
+    if (!place)
+      return place.takeError();
+    return std::pair(std::move(*place), std::string());
+  }
   const auto *target = access.base ? access.base : access.place;
   auto place = access.path == AccessPath::StaticObject ||
                        access.receiver == AccessReceiver::StaticSlot
@@ -1718,9 +1751,13 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
   if (access.path == AccessPath::ManagedObject && !OwnsValue(type) &&
       !borrowed_copy && !live && !access.bit_field) {
     support_.RequireHeader("libc2tc_macros.th");
-    return evaluate(std::format("C2TC_READ_VALUE_{}({}, {})",
-                                field.element ? "ELEM" : "FIELD", place,
-                                field.path));
+    auto value = evaluate(std::format("C2TC_READ_VALUE_{}({}, {})",
+                                      field.element ? "ELEM" : "FIELD", place,
+                                      field.path));
+    // Materialize the enum before a surrounding conditional uses it.
+    if (type->isEnumeralType())
+      return std::format("(({})({}))", name, value);
+    return value;
   }
   auto root = GetUnboxedTypeAsString(access.record);
   std::string guard = "RefImmut<" + root + ">";
