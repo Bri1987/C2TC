@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <set>
 
 #include "ast_consumer.h"
 #include "compat/platform_flags.h"
@@ -334,11 +335,19 @@ WithoutUserIncludeOptions(const clang::tooling::CommandLineArguments &args,
 
 using EmitCombined = std::function<llvm::Error(
     clang::CompilerInstance &, const c2::Source &, c2::RuleCatalog &)>;
+using VirtualFiles = std::map<std::string, std::string>;
+
+struct BatchInputs {
+  const VirtualFiles &virtual_files;
+  clang::DiagnosticConsumer &diagnostics;
+  std::string &invalid_input;
+};
 llvm::Error
 TranspileCombined(const clang::tooling::CompilationDatabase &database,
                   const std::filesystem::path &rules_dir,
                   c2::TrustCFiles *layout, EmitCombined generate,
-                  SourceLineFiles *source_lines) {
+                  SourceLineFiles *source_lines,
+                  const BatchInputs *batch = nullptr) {
   const auto commands = database.getAllCompileCommands();
   if (commands.empty())
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -456,16 +465,36 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
         return composition.Add(unit,
                                c2::DescribeUnit(ci.getASTContext(), main));
       });
+  auto configure = [&](clang::tooling::ClangTool &tool, bool replay = false) {
+    ConfigureDirectoryTool(tool, replay);
+    if (batch) {
+      tool.setDiagnosticConsumer(&batch->diagnostics);
+      tool.setPrintErrorMessage(false);
+      tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+          "-fno-caret-diagnostics",
+          clang::tooling::ArgumentInsertPosition::END));
+    }
+  };
   // The main file is remapped to append the rules pragma. A fresh file
   // manager keeps that remap out of other units that include the same path.
   for (const auto &file : files) {
     clang::tooling::ClangTool collect(database, {file});
-    ConfigureDirectoryTool(collect);
-    if (collect.run(&read))
+    configure(collect);
+    if (batch) {
+      auto input = batch->virtual_files.find(file);
+      if (input != batch->virtual_files.end())
+        collect.mapVirtualFile(file, input->second);
+    }
+    if (collect.run(&read)) {
+      if (batch)
+        batch->invalid_input = file;
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "failed to collect C translation units");
+    }
   }
   for (const auto &[path, snapshot] : snapshots) {
+    if (batch && batch->virtual_files.contains(path))
+      continue;
     auto current = llvm::MemoryBuffer::getFile(path);
     if (!current || (*current)->getBuffer() != snapshot)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -524,7 +553,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
           result.insert(result.end(), replay.begin(), replay.end());
           return result;
         });
-    ConfigureDirectoryTool(compose, true);
+    configure(compose, true);
     compose.mapVirtualFile(files[i], captured[i].normalized);
     if (compose.run(&rewrite))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -565,7 +594,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
     emit.appendArgumentsAdjuster(WithoutMacroOptions);
   if (different_includes)
     emit.appendArgumentsAdjuster(use_shared_includes);
-  ConfigureDirectoryTool(emit, true);
+  configure(emit, true);
   emit.mapVirtualFile(files.front(), layout ? layout->source() : combined);
   auto finish = Converter2Frontend(
       catalog,
@@ -697,13 +726,11 @@ llvm::Expected<std::string> TranspileDir(std::string_view build_dir,
   return output;
 }
 
-llvm::Expected<TrustCOutputs> TranspileFiles(std::string_view build_dir,
-                                             const std::string &rules_dir,
-                                             SourceLineFiles *source_lines) {
-  auto db = LoadDatabase(build_dir);
-  if (!db)
-    return db.takeError();
-  c2::TrustCFiles layout;
+namespace {
+llvm::Expected<TrustCOutputs>
+EmitFiles(const clang::tooling::CompilationDatabase &database,
+          const std::string &rules_dir, c2::TrustCFiles &layout,
+          SourceLineFiles *source_lines, const BatchInputs *batch = nullptr) {
   TrustCOutputs output;
   auto emit = [&](auto &ci, auto &source, auto &catalog) -> llvm::Error {
     c2::RuleRegistry rules(ci.getSema(), catalog);
@@ -716,9 +743,279 @@ llvm::Expected<TrustCOutputs> TranspileFiles(std::string_view build_dir,
     output = std::move(*result);
     return llvm::Error::success();
   };
-  if (auto error = TranspileCombined(**db, TargetRulesDirectory(rules_dir),
-                                     &layout, emit, source_lines))
+  if (auto error = TranspileCombined(database, TargetRulesDirectory(rules_dir),
+                                     &layout, emit, source_lines, batch))
     return std::move(error);
   return output;
+}
+} // namespace
+
+llvm::Expected<TrustCOutputs>
+TranspileFiles(std::string_view build_dir, const std::string &rules_dir,
+               SourceLineFiles *source_lines) {
+  auto db = LoadDatabase(build_dir);
+  if (!db)
+    return db.takeError();
+  c2::TrustCFiles layout;
+  return EmitFiles(**db, rules_dir, layout, source_lines);
+}
+
+namespace {
+namespace fs = std::filesystem;
+using clang::tooling::CompileCommand;
+
+class ProjectCommands : public clang::tooling::CompilationDatabase {
+public:
+  void add(CompileCommand command) {
+    auto file = AbsoluteInput(command);
+    commands_.emplace(std::move(file), std::move(command));
+  }
+
+  std::vector<CompileCommand>
+  getCompileCommands(llvm::StringRef file) const override {
+    auto command =
+        commands_.find(std::string_view(file.data(), file.size()));
+    if (command == commands_.end())
+      return {};
+    return {command->second};
+  }
+
+  std::vector<CompileCommand> getAllCompileCommands() const override {
+    std::vector<CompileCommand> commands;
+    commands.reserve(commands_.size());
+    for (const auto &[file, command] : commands_)
+      commands.push_back(command);
+    return commands;
+  }
+
+private:
+  std::map<std::string, CompileCommand, std::less<>> commands_;
+};
+
+class FirstError : public clang::DiagnosticConsumer {
+public:
+  void HandleDiagnostic(clang::DiagnosticsEngine::Level level,
+                        const clang::Diagnostic &diagnostic) override {
+    DiagnosticConsumer::HandleDiagnostic(level, diagnostic);
+    if (level < clang::DiagnosticsEngine::Error || !message.empty())
+      return;
+    llvm::SmallString<160> text;
+    diagnostic.FormatDiagnostic(text);
+    if (diagnostic.getLocation().isValid() && diagnostic.hasSourceManager())
+      message =
+          diagnostic.getLocation().printToString(diagnostic.getSourceManager()) +
+          ": ";
+    message += text.str();
+  }
+
+  std::string message;
+};
+
+fs::path AbsoluteDirectory(const fs::path &path) {
+  auto directory = fs::absolute(path).lexically_normal();
+  if (!directory.has_filename() && directory.has_relative_path())
+    directory = directory.parent_path();
+  return directory;
+}
+
+llvm::Expected<std::set<fs::path>> ScanSourceTree(const fs::path &root,
+                                                 const fs::path &build,
+                                                 const fs::path &output) {
+  std::set<fs::path> files;
+  std::error_code error;
+  fs::recursive_directory_iterator current(root, error), end;
+  while (!error && current != end) {
+    const auto &entry = *current;
+    const auto &path = entry.path();
+    if (path == build || path == output || path.filename() == ".git") {
+      current.disable_recursion_pending();
+    } else if ((path.extension() == ".c" || path.extension() == ".h") &&
+               entry.is_regular_file(error)) {
+      files.insert(path);
+    }
+    if (!error)
+      current.increment(error);
+  }
+  if (error)
+    return llvm::createStringError(error, "cannot scan %s: %s",
+                                   root.string().c_str(),
+                                   error.message().c_str());
+  return files;
+}
+
+fs::path OutputFor(const fs::path &root, const fs::path &file) {
+  auto relative = file.lexically_relative(root);
+  return relative.replace_extension(file.extension() == ".c" ? ".tc" : ".th");
+}
+
+struct ProjectInput {
+  fs::path file;
+  CompileCommand command;
+};
+} // namespace
+
+llvm::Expected<ProjectTranslation>
+TranspileAllFiles(std::string_view build_dir, const fs::path &source_root,
+                  const fs::path &output_dir, const std::string &rules_dir,
+                  SourceLineFiles *source_lines) {
+  auto db = LoadDatabase(build_dir);
+  if (!db)
+    return db.takeError();
+  const auto root = AbsoluteDirectory(source_root);
+  auto files = ScanSourceTree(root, AbsoluteDirectory(build_dir),
+                              AbsoluteDirectory(output_dir));
+  if (!files)
+    return files.takeError();
+
+  std::map<fs::path, std::vector<CompileCommand>> commands;
+  for (auto &command : (*db)->getAllCompileCommands()) {
+    fs::path file(AbsoluteInput(command));
+    if (file.extension() == ".c") {
+      files->insert(file);
+      commands[file].push_back(std::move(command));
+    }
+  }
+  if (files->empty())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "source tree has no C sources or headers");
+
+  ProjectTranslation result;
+  std::map<fs::path, std::string> reasons;
+  std::vector<ProjectInput> sources;
+  for (const auto &[file, entries] : commands) {
+    if (entries.size() == 1)
+      sources.push_back({file, entries.front()});
+    else
+      reasons.emplace(file, "multiple compile commands; select one target");
+  }
+
+  VirtualFiles virtual_files;
+  ProjectCommands accepted;
+  auto output_root = root;
+  auto has_output = [&](const fs::path &path) {
+    return result.outputs.contains(OutputFor(output_root, path));
+  };
+  auto convert = [&](const ProjectCommands &inputs,
+                     std::string &invalid_input) -> std::string {
+    c2::TrustCFiles layout(root);
+    SourceLineFiles locations;
+    FirstError diagnostic;
+    BatchInputs batch{virtual_files, diagnostic, invalid_input};
+    auto outputs = EmitFiles(inputs, rules_dir, layout,
+                             source_lines ? &locations : nullptr, &batch);
+    if (!outputs) {
+      auto error = llvm::toString(outputs.takeError());
+      return diagnostic.message.empty() ? std::move(error)
+                                        : std::move(diagnostic.message);
+    }
+    output_root = layout.root();
+    result.outputs = std::move(*outputs);
+    if (source_lines)
+      *source_lines = std::move(locations);
+    return {};
+  };
+
+  // Keep accepted inputs together so every emitted file shares the same
+  // symbol and header mapping, even after retrying a failed batch.
+  std::set<fs::path> invalid_files;
+  auto keep_convertible = [&](auto &&retry, std::vector<ProjectInput> batch)
+      -> void {
+    while (!batch.empty()) {
+      auto trial = accepted;
+      for (const auto &entry : batch)
+        trial.add(entry.command);
+      std::string invalid_input;
+      auto error = convert(trial, invalid_input);
+      if (error.empty()) {
+        accepted = std::move(trial);
+        return;
+      }
+      // An input rejected in its original compile context cannot be fixed by
+      // splitting the target. Drop it while keeping its peers together.
+      auto invalid = std::ranges::find_if(batch, [&](const auto &entry) {
+        return !invalid_input.empty() &&
+               AbsoluteInput(entry.command) == invalid_input;
+      });
+      if (invalid != batch.end()) {
+        reasons[invalid->file] = std::move(error);
+        invalid_files.insert(invalid->file);
+        batch.erase(invalid);
+        continue;
+      }
+      if (batch.size() == 1) {
+        reasons[batch.front().file] = std::move(error);
+      } else {
+        auto middle = batch.begin() + batch.size() / 2;
+        retry(retry, {batch.begin(), middle});
+        retry(retry, {middle, batch.end()});
+      }
+      return;
+    }
+  };
+  auto add_available = [&](std::vector<ProjectInput> pending) {
+    while (!pending.empty()) {
+      const auto previous = result.outputs.size();
+      keep_convertible(keep_convertible, pending);
+      if (result.outputs.size() == previous)
+        break;
+      std::erase_if(pending, [&](const auto &entry) {
+        return has_output(entry.file) || invalid_files.contains(entry.file);
+      });
+    }
+  };
+  add_available(sources);
+
+  if (!sources.empty()) {
+    auto translated = std::ranges::find_if(
+        sources, [&](const auto &entry) { return has_output(entry.file); });
+    const auto &profile =
+        translated == sources.end() ? sources.front() : *translated;
+    auto header_flags =
+        ComparableOptions(profile.command, profile.file.string());
+    header_flags.emplace_back("-c");
+    std::vector<ProjectInput> headers;
+    unsigned index = 0;
+    for (const auto &file : *files) {
+      if (file.extension() != ".h" || has_output(file))
+        continue;
+      auto relative = file.lexically_relative(root).generic_string();
+      if (relative.find_first_of("\"\r\n") != std::string::npos) {
+        reasons.emplace(file, "path cannot be quoted in a C include");
+        continue;
+      }
+      fs::path probe;
+      do {
+        probe = root / ("__c2tc_header_" + std::to_string(++index) + ".c");
+      } while (fs::exists(probe) || commands.contains(probe));
+      auto name = probe.string();
+      virtual_files.emplace(name, "#include <stddef.h>\n#include \"" +
+                                     relative + "\"\n");
+      auto flags = header_flags;
+      flags.push_back(name);
+      headers.push_back(
+          {file, CompileCommand(profile.command.Directory, name,
+                                std::move(flags), "")});
+    }
+    add_available(std::move(headers));
+  }
+
+  for (const auto &[file, _] : virtual_files)
+    result.outputs.erase(OutputFor(output_root, file));
+
+  for (const auto &file : *files) {
+    if (has_output(file)) {
+      ++result.translated;
+    } else if (auto found = reasons.find(file); found != reasons.end()) {
+      result.failures.emplace_back(file, std::move(found->second));
+    } else {
+      const char *reason = "header did not produce a TrustC file";
+      if (file.extension() == ".c")
+        reason = "no compile command";
+      else if (sources.empty())
+        reason = "no C compile command to supply header flags";
+      result.failures.emplace_back(file, reason);
+    }
+  }
+  return result;
 }
 } // namespace cpp2rust

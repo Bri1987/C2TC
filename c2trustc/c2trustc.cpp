@@ -56,6 +56,12 @@ llvm::cl::opt<std::string> OutputDir(
     llvm::cl::desc("Write one TrustC file per project source and header"),
     llvm::cl::value_desc("dir"), llvm::cl::cat(c2trustc_cmdargs));
 
+llvm::cl::opt<std::string> AllFiles(
+    "all-files",
+    llvm::cl::desc("Translate and report on all .c and .h files under a source "
+                   "root"),
+    llvm::cl::value_desc("source-root"), llvm::cl::cat(c2trustc_cmdargs));
+
 llvm::cl::opt<bool>
     Pretty("pretty", llvm::cl::desc("Format generated TrustC for reading"),
            llvm::cl::init(false), llvm::cl::cat(c2trustc_cmdargs));
@@ -392,6 +398,12 @@ int main(int argc, char *argv[]) {
     llvm::errs() << "ERROR: --out-dir requires --dir and the refcount model\n";
     return EXIT_FAILURE;
   }
+  if (AllFiles.getNumOccurrences() != 0 &&
+      (AllFiles.empty() || BuildDir.empty() || OutputDir.empty() || preserve_c)) {
+    llvm::errs() << "ERROR: --all-files requires a source root, --dir and "
+                    "--out-dir in the refcount model\n";
+    return EXIT_FAILURE;
+  }
   if (!preserve_c && BuildDir.empty() && cc_code.empty()) {
     llvm::errs() << "ERROR: empty source file\n";
     return EXIT_FAILURE;
@@ -417,12 +429,27 @@ int main(int argc, char *argv[]) {
   cpp2rust::SourceLineFiles source_lines;
   auto *locations = SourceLines && !preserve_c ? &source_lines : nullptr;
   if (!OutputDir.empty()) {
-    auto outputs = cpp2rust::TranspileFiles(BuildDir, RulesDir, locations);
-    if (!outputs) {
-      llvm::errs() << "ERROR: " << llvm::toString(outputs.takeError()) << '\n';
-      return EXIT_FAILURE;
+    cpp2rust::ProjectTranslation result;
+    if (AllFiles.empty()) {
+      auto outputs = cpp2rust::TranspileFiles(BuildDir, RulesDir, locations);
+      if (!outputs) {
+        llvm::errs() << "ERROR: " << llvm::toString(outputs.takeError()) << '\n';
+        return EXIT_FAILURE;
+      }
+      result.outputs = std::move(*outputs);
+    } else {
+      auto project = cpp2rust::TranspileAllFiles(
+          BuildDir, AllFiles.getValue(), OutputDir.getValue(), RulesDir,
+          locations);
+      if (!project) {
+        llvm::errs() << "ERROR: " << llvm::toString(project.takeError()) << '\n';
+        return EXIT_FAILURE;
+      }
+      result = std::move(*project);
+      for (const auto &[file, reason] : result.failures)
+        llvm::errs() << "ERROR: " << file.string() << ": " << reason << '\n';
     }
-    for (auto &[name, code] : *outputs) {
+    for (auto &[name, code] : result.outputs) {
       auto path = fs::path(OutputDir.getValue()) / name;
       std::error_code error;
       fs::create_directories(path.parent_path(), error);
@@ -434,7 +461,10 @@ int main(int argc, char *argv[]) {
       if (!WriteOutput(path, std::move(code), Pretty, source_lines))
         return EXIT_FAILURE;
     }
-    return EXIT_SUCCESS;
+    if (!AllFiles.empty())
+      llvm::errs() << "--all-files: " << result.translated << " translated, "
+                   << result.failures.size() << " failed\n";
+    return result.failures.empty() ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
   auto target_code =

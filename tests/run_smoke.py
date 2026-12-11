@@ -7,6 +7,7 @@ import re
 import resource
 import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent
@@ -1258,6 +1259,63 @@ def main():
                                out / 'include-shadow.translate.log', 1)
                 assert b'[C2TC-UNSUPPORTED] shared -I paths change header lookup' in rejected.stdout
                 results.append(f'{name}/shadowed-header')
+        project = Path(tempfile.mkdtemp(prefix='all-files-source-', dir=out))
+        include = project / 'include'
+        source = project / 'src'
+        database = project / 'build'
+        for directory in (include, source, database):
+            directory.mkdir(parents=True, exist_ok=True)
+        (include / 'api.h').write_text(
+            '#pragma once\nint seed(void);\nint read_sample(void);\n')
+        (include / 'extra.h').write_text(
+            '#pragma once\n#include "api.h"\n'
+            'static inline int extra(void) { return read_sample(); }\n')
+        (source / 'a.c').write_text(
+            '#include "api.h"\nint seed(void) { return 3; }\n'
+            'int main(void) { return read_sample() != 3; }\n')
+        (source / 'b.c').write_text(
+            '#include "api.h"\nint read_sample(void) { return seed(); }\n')
+        (database / 'not-source.h').write_text('#error build directory should be skipped\n')
+        commands = [
+            {'directory': str(project), 'file': str(unit),
+             'arguments': ['cc', '-std=gnu11', '-I', 'include', '-c', str(unit)]}
+            for unit in (source / 'a.c', source / 'b.c')
+        ]
+        database_file = database / 'compile_commands.json'
+        database_file.write_text(json.dumps(commands))
+        files = project / 'translated'
+        convert = [*converter, '--dir', str(database) + '/', '--out-dir', str(files) + '/',
+                   '--all-files', str(project) + '/', '--rules', args.rules]
+        files.mkdir(exist_ok=True)
+        (files / 'not-source.h').write_text('#error output directory should be skipped\n')
+        result = run(convert, out / 'all-files.translate.log')
+        expected_files = {'src/a.tc', 'src/b.tc', 'include/api.th', 'include/extra.th'}
+        assert {path.relative_to(files).as_posix() for path in files.rglob('*.t[hc]')} == expected_files
+        assert b'4 translated, 0 failed' in result.stdout
+        assert '#include "api.th"' in (files / 'include/extra.th').read_text()
+        compile_run(files / 'src/a.tc', 0, [], extra_sources=[files / 'src/b.tc'])
+        extra_target_executables += 1
+        results.append('all-files/complete')
+        (files / 'not-source.h').unlink()
+
+        (include / 'cpp.h').write_text('#include <fstream>\n')
+        (source / 'unconfigured.c').write_text('int unconfigured(void) { return 0; }\n')
+        broken = source / 'z_broken.c'
+        broken.write_text('#error deliberately broken C source\n')
+        commands.append({'directory': str(project), 'file': str(broken),
+                         'arguments': ['cc', '-std=gnu11', '-I', 'include', '-c', str(broken)]})
+        database_file.write_text(json.dumps(commands))
+        # Use a clean directory to check that current successes are written.
+        partial = project / 'partial'
+        source_cmd = [*converter, '--dir', database, '--out-dir', partial,
+                      '--all-files', project, '--rules', args.rules]
+        result = run(source_cmd, out / 'all-files-partial.translate.log', 1)
+        assert {path.relative_to(partial).as_posix() for path in partial.rglob('*.t[hc]')} == expected_files
+        for failure in ('cpp.h', 'unconfigured.c', 'z_broken.c'):
+            assert failure.encode() in result.stdout
+        assert b"no compile command" in result.stdout
+        assert b"4 translated, 3 failed" in result.stdout
+        results.append('all-files/partial')
         projects = {
             'private_pointer_byte_repr': ('client', 'owner'),
             'header_prototype_variants': ('a', 'b', 'c'),

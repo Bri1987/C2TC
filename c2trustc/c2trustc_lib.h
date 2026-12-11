@@ -5,10 +5,12 @@
 
 #include <llvm/Support/Error.h>
 
+#include <cstddef>
 #include <filesystem>
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cpp2rust {
@@ -35,5 +37,18 @@ using TrustCOutputs = std::map<std::filesystem::path, std::string>;
 llvm::Expected<TrustCOutputs>
 TranspileFiles(std::string_view build_dir, const std::string &rules_dir,
                SourceLineFiles *source_lines = nullptr);
+
+struct ProjectTranslation {
+  TrustCOutputs outputs;
+  std::vector<std::pair<std::filesystem::path, std::string>> failures;
+  std::size_t translated = 0;
+};
+
+llvm::Expected<ProjectTranslation>
+TranspileAllFiles(std::string_view build_dir,
+                  const std::filesystem::path &source_root,
+                  const std::filesystem::path &output_dir,
+                  const std::string &rules_dir,
+                  SourceLineFiles *source_lines = nullptr);
 
 } // namespace cpp2rust

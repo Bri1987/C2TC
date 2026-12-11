@@ -307,7 +307,8 @@ void TrustCFiles::Append(const fs::path &input) {
 }
 
 llvm::Error TrustCFiles::Compose() {
-  root_ = units_.front().parent_path();
+  if (root_.empty())
+    root_ = units_.front().parent_path();
   for (const auto &[path, parts] : inputs_) {
     if (path.root_path() != root_.root_path())
       return llvm::createStringError(

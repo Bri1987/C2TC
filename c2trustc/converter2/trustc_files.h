@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <map>
+#include <utility>
 #include <variant>
 
 #include "converter2/source.h"
@@ -15,6 +16,8 @@ using TrustCFileMap = std::map<std::filesystem::path, std::vector<FilePart>>;
 
 class TrustCFiles {
 public:
+  explicit TrustCFiles(std::filesystem::path root = {})
+      : root_(std::move(root)) {}
   llvm::Error Add(const std::filesystem::path &main, llvm::StringRef text,
                   llvm::ArrayRef<IncludeBoundary> includes,
                   llvm::ArrayRef<DeclarationSpan> declarations = {},
@@ -23,6 +26,7 @@ public:
   const std::string &source() const { return source_; }
   const TrustCFileMap &files() const { return files_; }
   const std::vector<SourceLine> &lines() const { return lines_; }
+  const std::filesystem::path &root() const { return root_; }
 
 private:
   struct PrototypeSpelling {

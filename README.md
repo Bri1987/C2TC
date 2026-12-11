@@ -64,6 +64,14 @@ cmake --build "$TC_BUILD" --target clang clang-cpp clang-resource-headers
 
 `--file` 可配合 `--cflags=-Iinclude` 等编译参数使用；`--cflags` 可重复传入。`--dir` 从 `compile_commands.json` 读取配置，配合 `--out-dir` 分别生成 `.tc` 和 `.th`，保留相对路径。同一头文件在不同源文件中生成的内容有冲突时会报错。其他选项见 `--help`。
 
+批量评测需要检查整个 C 源码树时，给出源码根目录：
+
+```sh
+./build-trustc/c2trustc/c2trustc --dir build-input --out-dir translated --all-files path/to/source
+```
+
+`--all-files` 盘点源码根目录下的 `.c` 和 `.h`。构建目录、输出目录和 `.git` 不参加扫描，编译数据库显式列出的 C 文件仍会处理。已有构建命令的 C 文件按原参数转译。未被包含的头文件借用一条 C 编译命令的选项，通过临时翻译单元生成独立的 `.th`。缺编译命令或不能转译的文件会逐个报告，已成功处理的文件仍会输出。存在失败时退出码为非零。
+
 如果觉得生成的代码太长，可以`--pretty`
 
 可用 `--file foo.h --o foo.th` 单独转译 C 头文件。头文件按 C 解析，条件编译和包含路径由 `--cflags` 指定。生成的 `.th` 可由 TrustC 源文件包含。
