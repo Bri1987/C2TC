@@ -22,18 +22,17 @@ _Private:
 
 _Public:
     _Safe uintptr_t control_id(const This *_Borrow this) { return this->control; }
-    _Safe _Bool is_pending(const This *_Borrow this) { return !this->storage.is_empty(); }
+    _Safe _Bool is_pending(const This *_Borrow this) { return this->storage.ptr != nullptr; }
     _Safe C2TCHeapOwner<T> new( Value<FixedArray<T>> storage, size_t byte_size);
     _Safe Value<FixedArray<T>> take(This *_Borrow this);
     ~C2TCHeapOwner(C2TCHeapOwner<T> this) {
-        c2tc_check_heap_owner(!this.storage.is_empty(), this.byte_size);
+        c2tc_check_heap_owner(this.storage.ptr != nullptr, this.byte_size);
     }
 };
 
 _Safe C2TCHeapOwner<T> C2TCHeapOwner<T>::new(
     Value<FixedArray<T>> storage, size_t byte_size) {
-    void *identity = storage.identity();
-    uintptr_t control = __builtin_bit_cast(uintptr_t, identity);
+    uintptr_t control = __builtin_bit_cast(uintptr_t, storage.ptr);
     C2TCHeapOwner<T> owner = { .storage = storage, .control = control, .byte_size = byte_size };
     return owner;
 }
@@ -42,7 +41,7 @@ _Safe C2TCHeapOwner<T> C2TCHeapOwner<T>::new(
 // 返回的 Rc 由 free 路径析构.
 _Safe Value<FixedArray<T>> C2TCHeapOwner<T>::take(This *_Borrow this) {
     if (!this->is_pending()) c2tc_fail("C allocation owner already consumed");
-    Value<FixedArray<T>> taken = Value<FixedArray<T>>::empty();
+    Value<FixedArray<T>> taken = c2tc_empty_root_handle<Value<FixedArray<T>>>();
     safe_swap<Value<FixedArray<T>>>(&_Mut this->storage, &_Mut taken);
     return taken;
 }
@@ -59,7 +58,7 @@ _Safe Ptr<T> c2tc_alloc_c_array<T>(FixedArray<T> array) {
         "C allocation storage requires a character type");
     size_t byte_size = array.length();
     Value<FixedArray<T>> storage = Value<FixedArray<T>>::new(RefCell<FixedArray<T>>::new(array));
-    ValueWeak<FixedArray<T>> weak = ValueWeak<FixedArray<T>>::new(&_Const storage);
+    Weak<RefCell<FixedArray<T>>> weak = Weak<RefCell<FixedArray<T>>>::new(&_Const storage);
     C2TCHeapOwner<T> owner = C2TCHeapOwner<T>::new(storage, byte_size);
     if constexpr (is_same<T, unsigned char>()) c2tc_keep_c_u8(owner);
     else if constexpr (is_same<T, char>()) c2tc_keep_c_char(owner);

@@ -163,12 +163,12 @@ _Safe static void c2tc_keep_c_owner<T>(C2TCHeapOwner<T> owner) {
 
 _Safe static Value<FixedArray<T>> c2tc_take_c_owner<T>(uintptr_t control) {
     Option<RefMut<C2TCHeapContext>> access = c2tc_c_heap_borrow();
-    if (access.is_none()) return Value<FixedArray<T>>::empty();
+    if (access.is_none()) return c2tc_empty_root_handle<Value<FixedArray<T>>>();
     RefMut<C2TCHeapContext> guard = option_unwrap(access);
     C2TCHeapOwnerPool<T> *_Borrow pool = c2tc_c_owner_pool<T>(guard.deref());
     struct C2TCHeapOwnerLocation location = c2tc_c_owner_find<T>(&_Const *pool, control);
     size_t i = location.owner;
-    if (i == SIZE_MAX) return Value<FixedArray<T>>::empty();
+    if (i == SIZE_MAX) return c2tc_empty_root_handle<Value<FixedArray<T>>>();
     // 避免当前 Vec::remove 的重叠 memcpy；尾项移出后交换，恰好消费选中者。
     C2TCHeapOwner<T> owner = pool->owners.pop();
     if (i < pool->owners.length()) {
@@ -197,7 +197,7 @@ _Safe void c2tc_keep_c_char(C2TCHeapOwner<char> owner) {
 _Safe static _Bool c2tc_release_c_owner<T>(uintptr_t control) {
     // c2tc_take_c_owner 已结束对登记表的借用，Rc 随 owner 析构。
     Value<FixedArray<T>> owner = c2tc_take_c_owner<T>(control);
-    return !owner.is_empty();
+    return owner.ptr != nullptr;
 }
 
 // 调用者已校验基址及强引用计数。

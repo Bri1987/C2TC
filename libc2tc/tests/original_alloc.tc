@@ -2,8 +2,8 @@
 
 #include "byte_sample.th"
 _Safe OriginalAlloc single(const Value<unsigned int> *_Borrow owner) {
-    ValueWeak<unsigned int> weak = ValueWeak<unsigned int>::new(owner);
-    _Unsafe { OriginalAlloc alloc = c2tc_slice_original_alloc_erased<unsigned int, unsigned int>(weak.identity(), false, nullptr, 0, c2tc_typed_cell_ops<unsigned int>()); return alloc; }
+    Weak<RefCell<unsigned int>> weak = Weak<RefCell<unsigned int>>::new(owner);
+    _Unsafe { OriginalAlloc alloc = c2tc_slice_original_alloc_erased<unsigned int, unsigned int>(__builtin_bit_cast(void *, weak.ptr), false, nullptr, 0, c2tc_typed_cell_ops<unsigned int>()); return alloc; }
 }
 _Safe OriginalAlloc expired(void) {
     Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(1));
@@ -13,13 +13,13 @@ typedef struct ZeroBytes {} ZeroBytes;
 _Safe int zero_source_bytes(void) {
     if (c2tc_checked_byte_len(SIZE_MAX, 0) != 0) return 1;
     Value<ZeroBytes> owner = Value<ZeroBytes>::new(RefCell<ZeroBytes>::new((ZeroBytes){}));
-    ValueWeak<ZeroBytes> weak = ValueWeak<ZeroBytes>::new(&_Const owner);
+    Weak<RefCell<ZeroBytes>> weak = Weak<RefCell<ZeroBytes>>::new(&_Const owner);
     C2TCByteRepr<ZeroBytes> repr = { .byte_size = 0, .to_bytes = nullptr,
         .from_bytes = nullptr, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS };
     size_t length;
     _Unsafe {
         C2TCByteReprOps erased = c2tc_erase_byte_repr<ZeroBytes>(&_Const repr);
-        OriginalAlloc alloc = c2tc_slice_original_alloc_erased<ZeroBytes, ZeroBytes>(weak.identity(), false, &_Const erased, 0, c2tc_typed_cell_ops<ZeroBytes>());
+        OriginalAlloc alloc = c2tc_slice_original_alloc_erased<ZeroBytes, ZeroBytes>(__builtin_bit_cast(void *, weak.ptr), false, &_Const erased, 0, c2tc_typed_cell_ops<ZeroBytes>());
         unsigned char empty = 0;
         alloc.write_bytes(0, Slice<unsigned char>::new(&_Const empty, 0));
         alloc.read_bytes(0, SliceMut<unsigned char>::new(&_Mut empty, 0));
@@ -30,11 +30,11 @@ _Safe int zero_source_bytes(void) {
 _Safe OriginalAlloc heap_vec(void) {
     Vec<unsigned int> values = Vec<unsigned int>::new(); values.push(11u); values.push(22u);
     Value<Vec<unsigned int>> owner = Value<Vec<unsigned int>>::new(RefCell<Vec<unsigned int>>::new(values));
-    ValueWeak<Vec<unsigned int>> weak = ValueWeak<Vec<unsigned int>>::new(&_Const owner);
-    owner.into_raw();
+    Weak<RefCell<Vec<unsigned int>>> weak = Weak<RefCell<Vec<unsigned int>>>::new(&_Const owner);
+    forget<Value<Vec<unsigned int>>>(owner);
     _Unsafe {
         OriginalAlloc alloc = c2tc_slice_original_alloc_erased<unsigned int, Vec<unsigned int>>(
-            weak.identity(), true, nullptr, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<unsigned int>>());
+            __builtin_bit_cast(void *, weak.ptr), true, nullptr, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<unsigned int>>());
         return alloc;
     }
 }
@@ -65,10 +65,10 @@ _Safe int check(void) {
     Vec<unsigned int> words = Vec<unsigned int>::new(); words.push(0x01020304u); words.push(0x05060708u);
     Value<FixedArray<unsigned int>> array = Value<FixedArray<unsigned int>>::new(
         RefCell<FixedArray<unsigned int>>::new(FixedArray<unsigned int>::from_vec(words)));
-    ValueWeak<FixedArray<unsigned int>> weak = ValueWeak<FixedArray<unsigned int>>::new(&_Const array);
+    Weak<RefCell<FixedArray<unsigned int>>> weak = Weak<RefCell<FixedArray<unsigned int>>>::new(&_Const array);
     {
         OriginalAlloc slice = c2tc_slice_original_alloc_erased<unsigned int, FixedArray<unsigned int>>(
-            weak.identity(), false, nullptr, 0, c2tc_typed_cell_ops<FixedArray<unsigned int>>());
+            __builtin_bit_cast(void *, weak.ptr), false, nullptr, 0, c2tc_typed_cell_ops<FixedArray<unsigned int>>());
         unsigned int native[2] = {0x01020304u, 0x05060708u}; unsigned char bytes[2 * sizeof(unsigned int)] = {0};
         slice.read_bytes(0, SliceMut<unsigned char>::new(&_Mut bytes[0], sizeof(bytes))); if (memcmp(native, bytes, sizeof(bytes)) != 0) return 6;
         unsigned char update[2] = {0xab, 0xcd}; slice.write_bytes(sizeof(unsigned int) - 1, Slice<unsigned char>::new(&_Const update[0], 2));
@@ -78,18 +78,18 @@ _Safe int check(void) {
         if (bytes[sizeof(unsigned int) - 1] != 0xab || bytes[sizeof(unsigned int)] != 0xcd) return 7;
     }
     Value<_Bool> boolean = Value<_Bool>::new(RefCell<_Bool>::new(0));
-    ValueWeak<_Bool> bool_weak = ValueWeak<_Bool>::new(&_Const boolean);
+    Weak<RefCell<_Bool>> bool_weak = Weak<RefCell<_Bool>>::new(&_Const boolean);
     {
-        OriginalAlloc bool_bytes = c2tc_slice_original_alloc_erased<_Bool, _Bool>(bool_weak.identity(), false, nullptr, 0, c2tc_typed_cell_ops<_Bool>());
+        OriginalAlloc bool_bytes = c2tc_slice_original_alloc_erased<_Bool, _Bool>(__builtin_bit_cast(void *, bool_weak.ptr), false, nullptr, 0, c2tc_typed_cell_ops<_Bool>());
         unsigned char data = 91; bool_bytes.write_bytes(0, Slice<unsigned char>::new(&_Const data, 1)); data = 99; bool_bytes.read_bytes(0, SliceMut<unsigned char>::new(&_Mut data, 1));
         if (data != 1) return 8;
     }
     {
         Vec<_Bool> values = Vec<_Bool>::new(); values.push(0); values.push(0);
         Value<Vec<_Bool>> owner = Value<Vec<_Bool>>::new(RefCell<Vec<_Bool>>::new(values));
-        ValueWeak<Vec<_Bool>> weak = ValueWeak<Vec<_Bool>>::new(&_Const owner);
+        Weak<RefCell<Vec<_Bool>>> weak = Weak<RefCell<Vec<_Bool>>>::new(&_Const owner);
         OriginalAlloc bytes = c2tc_slice_original_alloc_erased<_Bool, Vec<_Bool>>(
-            weak.identity(), false, nullptr, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<_Bool>>());
+            __builtin_bit_cast(void *, weak.ptr), false, nullptr, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<_Bool>>());
         unsigned char update[2] = {91, 0}; bytes.write_bytes(0, Slice<unsigned char>::new(&_Const update[0], 2));
         unsigned char actual[2] = {0}; bytes.read_bytes(0, SliceMut<unsigned char>::new(&_Mut actual[0], 2));
         if (actual[0] != 1 || actual[1] != 0) return 16;
@@ -98,9 +98,9 @@ _Safe int check(void) {
         Vec<unsigned int> values = Vec<unsigned int>::new();
         Value<FixedArray<unsigned int>> owner = Value<FixedArray<unsigned int>>::new(
             RefCell<FixedArray<unsigned int>>::new(FixedArray<unsigned int>::from_vec(values)));
-        ValueWeak<FixedArray<unsigned int>> weak = ValueWeak<FixedArray<unsigned int>>::new(&_Const owner);
+        Weak<RefCell<FixedArray<unsigned int>>> weak = Weak<RefCell<FixedArray<unsigned int>>>::new(&_Const owner);
         OriginalAlloc bytes = c2tc_slice_original_alloc_erased<unsigned int, FixedArray<unsigned int>>(
-            weak.identity(), false, nullptr, 0, c2tc_typed_cell_ops<FixedArray<unsigned int>>());
+            __builtin_bit_cast(void *, weak.ptr), false, nullptr, 0, c2tc_typed_cell_ops<FixedArray<unsigned int>>());
         unsigned char empty = 0;
         bytes.read_bytes(0, SliceMut<unsigned char>::new(&_Mut empty, 0)); bytes.write_bytes(0, Slice<unsigned char>::new(&_Const empty, 0));
     }
@@ -108,9 +108,9 @@ _Safe int check(void) {
         float native[2] = {1.25f, -2.5f};
         Vec<float> values = Vec<float>::new(); values.push(native[0]); values.push(native[1]);
         Value<Vec<float>> owner = Value<Vec<float>>::new(RefCell<Vec<float>>::new(values));
-        ValueWeak<Vec<float>> weak = ValueWeak<Vec<float>>::new(&_Const owner);
+        Weak<RefCell<Vec<float>>> weak = Weak<RefCell<Vec<float>>>::new(&_Const owner);
         OriginalAlloc bytes = c2tc_slice_original_alloc_erased<float, Vec<float>>(
-            weak.identity(), false, nullptr, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<float>>());
+            __builtin_bit_cast(void *, weak.ptr), false, nullptr, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<float>>());
         unsigned char expected[sizeof(native)] = {0}; memcpy(expected, native, sizeof(native));
         unsigned char actual[sizeof(native)] = {0}; bytes.read_bytes(0, SliceMut<unsigned char>::new(&_Mut actual[0], sizeof(actual)));
         if (memcmp(actual, expected, sizeof(actual)) != 0) return 17;
@@ -134,28 +134,28 @@ _Safe int check(void) {
     C2TCByteReprOps erased_sample = c2tc_erase_byte_repr<ByteSample>(&_Const sample_ops);
     C2TCByteReprOps erased_decode = c2tc_erase_byte_repr<ByteSample>(&_Const decode_only);
     Value<ByteSample> record = Value<ByteSample>::new(RefCell<ByteSample>::new(sample(31, 41)));
-    ValueWeak<ByteSample> record_weak = ValueWeak<ByteSample>::new(&_Const record);
+    Weak<RefCell<ByteSample>> record_weak = Weak<RefCell<ByteSample>>::new(&_Const record);
     {
-        OriginalAlloc bytes = c2tc_slice_original_alloc_erased<ByteSample, ByteSample>(record_weak.identity(), false, &_Const erased_sample, 0, c2tc_typed_cell_ops<ByteSample>());
+        OriginalAlloc bytes = c2tc_slice_original_alloc_erased<ByteSample, ByteSample>(__builtin_bit_cast(void *, record_weak.ptr), false, &_Const erased_sample, 0, c2tc_typed_cell_ops<ByteSample>());
         int update = 51; int drops = sample_drops;
-        observed_control = (void *)record.identity(); require_mut = 1;
+        observed_control = __builtin_bit_cast(void *, record.ptr); require_mut = 1;
         bytes.write_bytes(sizeof(int), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update, sizeof(int))); require_mut = 0;
         RefImmut<ByteSample> guard = record.deref()->borrow_immut();
         if (guard.deref()->left != 31 || *guard.deref()->right.get(0) != 51 || sample_drops != drops + 1) return 11;
     }
     // 完整替换不先调用 to_bytes；复用的旧循环须对齐新版独立的 from_bytes 契约。
     {
-        OriginalAlloc bytes = c2tc_slice_original_alloc_erased<ByteSample, ByteSample>(record_weak.identity(), false, &_Const erased_decode, 0, c2tc_typed_cell_ops<ByteSample>());
+        OriginalAlloc bytes = c2tc_slice_original_alloc_erased<ByteSample, ByteSample>(__builtin_bit_cast(void *, record_weak.ptr), false, &_Const erased_decode, 0, c2tc_typed_cell_ops<ByteSample>());
         int update[2] = {61, 71}; bytes.write_bytes(0, Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update[0], sizeof(update)));
         RefImmut<ByteSample> guard = record.deref()->borrow_immut();
         if (guard.deref()->left != 61 || *guard.deref()->right.get(0) != 71) return 12;
     }
     Vec<ByteSample> records = Vec<ByteSample>::new(); records.push(sample(10, 20)); records.push(sample(30, 40));
     Value<Vec<ByteSample>> record_vec = Value<Vec<ByteSample>>::new(RefCell<Vec<ByteSample>>::new(records));
-    ValueWeak<Vec<ByteSample>> records_weak = ValueWeak<Vec<ByteSample>>::new(&_Const record_vec);
+    Weak<RefCell<Vec<ByteSample>>> records_weak = Weak<RefCell<Vec<ByteSample>>>::new(&_Const record_vec);
     {
         OriginalAlloc bytes = c2tc_slice_original_alloc_erased<ByteSample, Vec<ByteSample>>(
-            records_weak.identity(), false, &_Const erased_sample, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<ByteSample>>());
+            __builtin_bit_cast(void *, records_weak.ptr), false, &_Const erased_sample, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<ByteSample>>());
         int update[2] = {81, 91}; bytes.write_bytes(sizeof(int), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update[0], sizeof(update)));
         RefImmut<Vec<ByteSample>> guard = record_vec.deref()->borrow_immut();
         if (guard.deref()->get(0)->left != 10 || *guard.deref()->get(0)->right.get(0) != 81 ||
@@ -163,7 +163,7 @@ _Safe int check(void) {
     }
     {
         OriginalAlloc bytes = c2tc_slice_original_alloc_erased<ByteSample, Vec<ByteSample>>(
-            records_weak.identity(), false, &_Const erased_decode, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<ByteSample>>());
+            __builtin_bit_cast(void *, records_weak.ptr), false, &_Const erased_decode, C2TCVecRootRegion, c2tc_typed_cell_ops<Vec<ByteSample>>());
         int update[2] = {101, 111}; bytes.write_bytes(2 * sizeof(int), Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update[0], sizeof(update)));
         RefImmut<Vec<ByteSample>> guard = record_vec.deref()->borrow_immut();
         if (guard.deref()->get(1)->left != 101 || *guard.deref()->get(1)->right.get(0) != 111) return 14;

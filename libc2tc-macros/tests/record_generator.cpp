@@ -34,7 +34,7 @@ _Safe int field_rhs(const Value<struct FieldOwner> *_Borrow owner, int *_Borrow 
 _Safe int assign_value_fields(void) {
     Value<struct FieldOwner> owner = c2tc_value_new<struct FieldOwner>(
         (struct FieldOwner){.value = 4, .callback = nullptr});
-    ValueWeak<struct FieldOwner> weak = ValueWeak<struct FieldOwner>::new(&_Const owner);
+    Weak<RefCell<struct FieldOwner>> weak = Weak<RefCell<struct FieldOwner>>::new(&_Const owner);
     int order = 0;
     C2TC_WRITE_VALUE_FIELD_OWNED(field_owner(&_Const owner, &_Mut order), value,
                            field_rhs(&_Const owner, &_Mut order));
@@ -62,11 +62,11 @@ _Safe Value<int> owned_field_rhs(const Value<OwnedFieldOwner> *_Borrow owner) {
 }
 _Safe int replace_owned_fields(void) {
     Value<int> first = c2tc_value_new<int>(5);
-    ValueWeak<int> old = ValueWeak<int>::new(&_Const first);
+    Weak<RefCell<int>> old = Weak<RefCell<int>>::new(&_Const first);
     Value<OwnedFieldOwner> owner = c2tc_value_new<OwnedFieldOwner>(
         (OwnedFieldOwner){.value = first});
-    ValueWeak<OwnedFieldOwner> weak =
-        ValueWeak<OwnedFieldOwner>::new(&_Const owner);
+    Weak<RefCell<OwnedFieldOwner>> weak =
+        Weak<RefCell<OwnedFieldOwner>>::new(&_Const owner);
     C2TC_REPLACE_VALUE_FIELD(owner, value, owned_field_rhs(&_Const owner));
     Option<Value<int>> remaining = old.upgrade();
     if (remaining.is_some()) return 9;

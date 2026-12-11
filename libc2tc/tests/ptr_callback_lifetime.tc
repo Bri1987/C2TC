@@ -97,7 +97,7 @@ _Safe Ptr<CallbackPayload> as_pointer<X>(const Value<X> *_Borrow owner) {
 }
 _Safe int check<X>(Value<X> owner, int initial, _Bool read_last) {
     Ptr<CallbackPayload> pointer = as_pointer<X>(&_Const owner);
-    _Unsafe void *control = (void *)owner.identity();
+    void *control = __builtin_bit_cast(void *, owner.ptr);
     _Unsafe const Cell<int> *counter = (const Cell<int> *)&owner.deref()->borrow_count;
     {
         RefMut<X> guard = owner.deref()->borrow_mut();

@@ -131,7 +131,7 @@ _Public:
     }
 };
 
-_Safe StrongPtr<SelfObserver> last_strong_with_self_weak(void) {
+_Safe Value<SelfObserver> self_observing_value(void) {
     SelfObserver initial = { .self = c2tc_any_null() };
     Value<SelfObserver> value = c2tc_value_new<SelfObserver>(initial);
     Ptr<SelfObserver> pointer = Ptr<SelfObserver>::from_stack_single(&_Const value);
@@ -140,6 +140,12 @@ _Safe StrongPtr<SelfObserver> last_strong_with_self_weak(void) {
         AnyPtr reference = pointer.to_any();
         safe_swap<AnyPtr>(&_Mut guard.deref()->self, &_Mut reference);
     }
+    return value;
+}
+
+_Safe StrongPtr<SelfObserver> last_strong_with_self_weak(void) {
+    Value<SelfObserver> value = self_observing_value();
+    Ptr<SelfObserver> pointer = Ptr<SelfObserver>::from_stack_single(&_Const value);
     StrongPtr<SelfObserver> retained = pointer.upgrade();
     return retained;
 }
@@ -152,6 +158,11 @@ _Safe int check_self_observer(void) {
         }
         _Unsafe if (self_drops != i + 1 || live_during_drop != 0) return 13;
     }
+    {
+        Value<SelfObserver> value = self_observing_value();
+        _Unsafe if (self_drops != 16) return 14;
+    }
+    _Unsafe if (self_drops != 17 || live_during_drop != 0) return 15;
     return 0;
 }
 

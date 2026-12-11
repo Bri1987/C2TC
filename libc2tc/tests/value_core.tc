@@ -87,16 +87,16 @@ _Safe int main(void) {
         Value<int> left = Value<int>::new(RefCell<int>::new(1));
         Value<int> right = Value<int>::new(RefCell<int>::new(2));
         {
-            ValueWeak<int> old = ValueWeak<int>::new(&_Const left);
-            Value<ValueWeak<int>> holder =
-                Value<ValueWeak<int>>::new(
-                    RefCell<ValueWeak<int>>::new(old));
+            Weak<RefCell<int>> old = Weak<RefCell<int>>::new(&_Const left);
+            Value<Weak<RefCell<int>>> holder =
+                Value<Weak<RefCell<int>>>::new(
+                    RefCell<Weak<RefCell<int>>>::new(old));
             if (left.weak_ref_count() != 1) {
                 return 8;
             }
             {
-                ValueWeak<int> next = ValueWeak<int>::new(&_Const right);
-                c2tc_value_write<ValueWeak<int>>(&_Const holder, next);
+                Weak<RefCell<int>> next = Weak<RefCell<int>>::new(&_Const right);
+                c2tc_value_write<Weak<RefCell<int>>>(&_Const holder, next);
             }
             if (left.weak_ref_count() != 0 || right.weak_ref_count() != 1) {
                 return 9;

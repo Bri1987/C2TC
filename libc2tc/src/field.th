@@ -502,7 +502,7 @@ _Safe Ptr<T> c2tc_value_field<S, T, _Bool Elements>(const Value<S> *_Borrow base
             return c2tc_record_elements<S, T>(&_Const pointer, record, offset, FieldArray);
         }
     }
-    struct C2TCSliceRoot source = { base->identity(), c2tc_typed_cell_ops<S>() };
+    struct C2TCSliceRoot source = { __builtin_bit_cast(void *, base->ptr), c2tc_typed_cell_ops<S>() };
     _Unsafe ErasedRc root = c2tc_root_new<S, S>(source, record, 0, PtrStackSingle);
     Ptr<T> result = Ptr<T>::from_kind(PtrKind<T>::field_kind(root, offset, Elements ? FieldArray : FieldSingle));
     return result;

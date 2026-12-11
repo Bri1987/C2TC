@@ -110,12 +110,12 @@ _Safe int main(int argc, char **argv) {
     }
 
     // Region entries retain only weak roots; sweeping releases metadata after expiration.
-    ValueWeak<Vec<Vec<int>>> observed = ValueWeak<Vec<Vec<int>>>::empty();
+    Weak<RefCell<Vec<Vec<int>>>> observed = { .ptr = nullptr };
     Ptr<int> stale = Ptr<int>::null();
     {
         Value<Vec<Vec<int>>> local = c2tc_value_new<Vec<Vec<int>>>(matrix(41));
-        ValueWeak<Vec<Vec<int>>> weak = ValueWeak<Vec<Vec<int>>>::new(&_Const local);
-        safe_swap<ValueWeak<Vec<Vec<int>>> >(&_Mut observed, &_Mut weak);
+        Weak<RefCell<Vec<Vec<int>>>> weak = Weak<RefCell<Vec<Vec<int>>>>::new(&_Const local);
+        safe_swap<Weak<RefCell<Vec<Vec<int>>>>>(&_Mut observed, &_Mut weak);
         Ptr<Vec<int>> local_rows = elements<Vec<int>>(&_Const local);
         Ptr<int> local_first = c2tc_vec_decay<int>(&_Const local_rows);
         if (local.strong_ref_count() != 1) return 14;
@@ -126,7 +126,7 @@ _Safe int main(int argc, char **argv) {
     Ptr<int> empty = Ptr<int>::null(); safe_swap<Ptr<int>>(&_Mut stale, &_Mut empty);
     c2tc_discard<Ptr<int>>(empty);
     if (first.to_int() != address) return 16;
-    _Unsafe if (c2tc_test_weak_count<RefCell<Vec<Vec<int>>>>(observed.identity()) != 1) return 17;
+    _Unsafe if (c2tc_test_weak_count<RefCell<Vec<Vec<int>>>>(__builtin_bit_cast(void *, observed.ptr)) != 1) return 17;
 
     Ptr<Vec<int>> heap_owner = Ptr<Vec<int>>::alloc(numbers(51));
     Ptr<int> heap = c2tc_vec_decay<int>(&_Const heap_owner);

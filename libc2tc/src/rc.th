@@ -280,8 +280,6 @@ static inline _Safe void c2tc_assert(_Bool condition) {
 
 // 值的所有权与定长数组
 
-#include "value_owner.th"
-
 // 对应 Rc::new(RefCell::new(value))，接管调用者交来的值。
 _Safe Value<T> c2tc_value_new<T>(T value) {
     Value<T> owner = Value<T>::new(RefCell<T>::new(value));
@@ -851,10 +849,8 @@ _Unsafe static void c2tc_rc_lock_strong<R>(void *control) {
 }
 
 _Unsafe static void c2tc_rc_release_strong<R>(void *control) {
-    _Safe {
-        _Unsafe Rc<R> owner = { .ptr = (RcData<R> *)control };
-        c2tc_drop_guarded_owner<R>(&_Mut owner);
-    }
+    Rc<R> owner = { .ptr = (RcData<R> *)control };
+    c2tc_discard<Rc<R>>(owner);
 }
 
 _Unsafe static T *c2tc_rc_value<T>(void *control) {
@@ -1692,14 +1688,14 @@ _Public:
     _Safe PtrKind<T> null(void);
     _Safe PtrKind<T> address_only(void);
     _Safe _Bool is_null(const This *_Borrow this);
-    _Safe PtrKind<T> stack_single(ValueWeak<T> weak);
+    _Safe PtrKind<T> stack_single(Weak<RefCell<T>> weak);
     _Unsafe PtrKind<T> take_weak_root(struct C2TCSliceRoot source, enum PtrTag tag) {
         PtrSlot handle = PtrSlot::take_weak_root(source, (struct PtrSlotTag){ tag, FieldSingle });
         PtrKind<T> kind = { .stored = ErasedPtrKind::adopt(handle, sizeof(T)) };
         return kind;
     }
-    _Safe PtrKind<T> stack_array(ValueWeak<FixedArray<T>> weak);
-    _Safe PtrKind<T> heap_array(ValueWeak<FixedArray<T>> weak);
+    _Safe PtrKind<T> stack_array(Weak<RefCell<FixedArray<T>>> weak);
+    _Safe PtrKind<T> heap_array(Weak<RefCell<FixedArray<T>>> weak);
     _Unsafe PtrKind<T> clone_storage(const struct PtrStorage *state);
     _Safe void delete_at(const This *_Borrow this, size_t offset);
     _Safe OriginalAlloc original_alloc_at(const This *_Borrow this, size_t offset,
@@ -1769,11 +1765,11 @@ _Safe _Bool PtrKind<T>::is_null(const This *_Borrow this) {
 }
 
 _Safe static PtrKind<T> c2tc_take_native_weak<T, unsigned Tag>(
-    ValueWeak<NativeContainer<T, Tag>> weak) {
+    Weak<RefCell<NativeContainer<T, Tag>>> weak) {
     _Static_assert(Tag == PtrStackSingle || Tag == PtrHeapSingle ||
         Tag == PtrStackArray || Tag == PtrHeapArray, "native pointer tag");
     typedef Container = NativeContainer<T, Tag>;
-    void *control = weak.into_raw();
+    void *control = c2tc_handle_into_raw<Weak<RefCell<Container>>>(weak);
     _Unsafe {
         struct C2TCSliceRoot source = { control, c2tc_typed_cell_ops<Container>() };
         PtrKind<T> kind = PtrKind<T>::take_weak_root(source, (enum PtrTag)Tag);
@@ -1781,15 +1777,15 @@ _Safe static PtrKind<T> c2tc_take_native_weak<T, unsigned Tag>(
     }
 }
 
-_Safe PtrKind<T> PtrKind<T>::stack_single(ValueWeak<T> weak) {
+_Safe PtrKind<T> PtrKind<T>::stack_single(Weak<RefCell<T>> weak) {
     return c2tc_take_native_weak<T, PtrStackSingle>(weak);
 }
 
-_Safe PtrKind<T> PtrKind<T>::stack_array(ValueWeak<FixedArray<T>> weak) {
+_Safe PtrKind<T> PtrKind<T>::stack_array(Weak<RefCell<FixedArray<T>>> weak) {
     return c2tc_take_native_weak<T, PtrStackArray>(weak);
 }
 
-_Safe PtrKind<T> PtrKind<T>::heap_array(ValueWeak<FixedArray<T>> weak) {
+_Safe PtrKind<T> PtrKind<T>::heap_array(Weak<RefCell<FixedArray<T>>> weak) {
     return c2tc_take_native_weak<T, PtrHeapArray>(weak);
 }
 
@@ -2254,12 +2250,14 @@ _Safe Ptr<T> Ptr<T>::null(void) {
 }
 
 _Safe Ptr<T> Ptr<T>::from_stack_single(const Value<T> * _Borrow owner) {
-    ValueWeak<T> weak = ValueWeak<T>::new(owner);
+    if (owner->ptr == nullptr) rc_type_mismatch();
+    Weak<RefCell<T>> weak = Weak<RefCell<T>>::new(owner);
     return Ptr<T>::from_kind(PtrKind<T>::stack_single(weak));
 }
 
 _Safe Ptr<T> Ptr<T>::from_stack_array(const Value<FixedArray<T>> * _Borrow owner) {
-    ValueWeak<FixedArray<T>> weak = ValueWeak<FixedArray<T>>::new(owner);
+    if (owner->ptr == nullptr) rc_type_mismatch();
+    Weak<RefCell<FixedArray<T>>> weak = Weak<RefCell<FixedArray<T>>>::new(owner);
     return Ptr<T>::from_kind(PtrKind<T>::stack_array(weak));
 }
 
@@ -2283,15 +2281,15 @@ _Safe Ptr<T> Ptr<T>::from_optional_stack_single(
 
 _Safe Ptr<T> Ptr<T>::alloc(T value) {
     Value<T> owner = c2tc_value_new<T>(value);
-    ValueWeak<T> weak = ValueWeak<T>::new(&_Const owner);
-    owner.into_raw();
+    Weak<RefCell<T>> weak = Weak<RefCell<T>>::new(&_Const owner);
+    forget<Value<T>>(owner);
     return Ptr<T>::from_kind(c2tc_take_native_weak<T, PtrHeapSingle>(weak));
 }
 
 _Safe Ptr<T> Ptr<T>::alloc_array(FixedArray<T> array) {
     Value<FixedArray<T>> owner = c2tc_value_new<FixedArray<T>>(array);
-    ValueWeak<FixedArray<T>> weak = ValueWeak<FixedArray<T>>::new(&_Const owner);
-    owner.into_raw();
+    Weak<RefCell<FixedArray<T>>> weak = Weak<RefCell<FixedArray<T>>>::new(&_Const owner);
+    forget<Value<FixedArray<T>>>(owner);
     return Ptr<T>::from_kind(PtrKind<T>::heap_array(weak));
 }
 

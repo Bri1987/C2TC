@@ -54,20 +54,20 @@ _Unsafe static void *worker(void *unused) {
     initialize(999);
     Value<long> counter = c2tc_static_get<long>(&_Const counter_key);
     if (c2tc_value_read<long>(&_Const counter) != 11) abort();
-    ValueWeak<long> weak = ValueWeak<long>::new(&_Const counter);
+    Weak<RefCell<long>> weak = Weak<RefCell<long>>::new(&_Const counter);
     // 已接管的真实 Rc 不应依赖 complete 才能在线程退出时释放。
-    Vec<ValueWeak<int>> pending = Vec<ValueWeak<int>>::new();
+    Vec<Weak<RefCell<int>>> pending = Vec<Weak<RefCell<int>>>::new();
     for (size_t i = 0; i < 32; ++i) {
         Value<int> value = Value<int>::new(RefCell<int>::new((int)i));
-        ValueWeak<int> observer = ValueWeak<int>::new(&_Const value);
+        Weak<RefCell<int>> observer = Weak<RefCell<int>>::new(&_Const value);
         if (!c2tc_static_begin(&_Const pending_keys[i])) abort();
         c2tc_static_store<int>(&_Const pending_keys[i], value);
         if (i % 2 == 0) c2tc_static_complete(&_Const pending_keys[i]);
         pending.push(observer);
     }
-    Vec<ValueWeak<int>> *_Owned box = safe_malloc(pending);
+    Vec<Weak<RefCell<int>>> *_Owned box = safe_malloc(pending);
     pending_weaks = (void *)__move_to_raw(box);
-    void *erased = weak.into_raw();
+    void *erased = c2tc_handle_into_raw<Weak<RefCell<long>>>(weak);
     return erased;
 }
 
@@ -101,14 +101,14 @@ _Safe int main(int argc, const char *argv[]) {
             c2tc_discard<Value<long>>(unpublished);
         }
         initialize(41);
-        ValueWeak<TrackedStatic> cache = ValueWeak<TrackedStatic>::empty();
+        Weak<RefCell<TrackedStatic>> cache = { .ptr = nullptr };
         if (argc < 0)
             c2tc_discard<Value<TrackedStatic>>(c2tc_cached_global<TrackedStatic>(&_Mut cache, tracked_owner));
         if (cache_calls != 0) abort();
         {
             Value<TrackedStatic> first = c2tc_cached_global<TrackedStatic>(&_Mut cache, tracked_owner);
             Value<TrackedStatic> second = c2tc_cached_global<TrackedStatic>(&_Mut cache, tracked_owner);
-            if (cache_calls != 1 || first.identity() != second.identity() || first.strong_ref_count() != 3) abort();
+            if (cache_calls != 1 || first.ptr != second.ptr || first.strong_ref_count() != 3) abort();
         }
         if (argc == 5) {
             // 负例必须在还原 Value<double> 前报类型错误, 不能把 long 控制块误读.
@@ -133,8 +133,8 @@ _Safe int main(int argc, const char *argv[]) {
         if (pthread_create(&thread, NULL, worker, NULL) != 0 ||
             pthread_join(thread, &erased) != 0) abort();
         if (drops != 1 || observed != 12) abort();
-        Vec<ValueWeak<int>> *_Owned box = __take_from_raw((Vec<ValueWeak<int>> *)pending_weaks);
-        Vec<ValueWeak<int>> pending = *box; safe_free((void *_Owned)box);
+        Vec<Weak<RefCell<int>>> *_Owned box = __take_from_raw((Vec<Weak<RefCell<int>>> *)pending_weaks);
+        Vec<Weak<RefCell<int>>> pending = *box; safe_free((void *_Owned)box);
         for (size_t i = 0; i < pending.length(); ++i)
             if (pending.get(i)->strong_ref_count() != 0) abort();
         Weak<RefCell<long>> weak = { .ptr = (RcData<RefCell<long>> *)erased };

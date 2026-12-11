@@ -9,10 +9,8 @@ _Unsafe static Rc<AnyPtrState> c2tc_any_owner(void *control) {
 _Safe void AnyPtr::drop_control(AnyPtr this) {
     void *control = this.control;
     forget<AnyPtr>(this);
-    _Unsafe {
-        Rc<AnyPtrState> owner = c2tc_any_owner(control);
-        _Safe { c2tc_drop_guarded_owner<AnyPtrState>(&_Mut owner); }
-    }
+    _Unsafe Rc<AnyPtrState> owner = c2tc_any_owner(control);
+    c2tc_discard<Rc<AnyPtrState>>(owner);
 }
 
 _Safe AnyPtr AnyPtr::clone(const This *_Borrow this) {

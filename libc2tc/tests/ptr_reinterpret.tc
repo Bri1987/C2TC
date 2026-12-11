@@ -8,8 +8,8 @@ _Safe int check_single(void) {
 
     Value<unsigned int> owner =
         Value<unsigned int>::new(RefCell<unsigned int>::new(0x01020304u));
-    ValueWeak<unsigned int> weak =
-        ValueWeak<unsigned int>::new(&_Const owner);
+    Weak<RefCell<unsigned int>> weak =
+        Weak<RefCell<unsigned int>>::new(&_Const owner);
     Ptr<unsigned int> word =
         Ptr<unsigned int>::from_kind(PtrKind<unsigned int>::stack_single(weak));
     Ptr<unsigned char> bytes =
@@ -50,8 +50,8 @@ _Safe int check_array(void) {
     Value<FixedArray<unsigned int>> owner =
         Value<FixedArray<unsigned int>>::new(
             RefCell<FixedArray<unsigned int>>::new(fixed));
-    ValueWeak<FixedArray<unsigned int>> weak =
-        ValueWeak<FixedArray<unsigned int>>::new(&_Const owner);
+    Weak<RefCell<FixedArray<unsigned int>>> weak =
+        Weak<RefCell<FixedArray<unsigned int>>>::new(&_Const owner);
     Ptr<unsigned int> words =
         Ptr<unsigned int>::from_kind(PtrKind<unsigned int>::stack_array(weak));
     Ptr<unsigned char> bytes =
@@ -146,7 +146,7 @@ _Safe int check_vec_and_heap(void) {
 
 _Safe int check_bool(void) {
     Value<_Bool> owner = Value<_Bool>::new(RefCell<_Bool>::new(0));
-    ValueWeak<_Bool> weak = ValueWeak<_Bool>::new(&_Const owner);
+    Weak<RefCell<_Bool>> weak = Weak<RefCell<_Bool>>::new(&_Const owner);
     Ptr<_Bool> flag = Ptr<_Bool>::from_kind(PtrKind<_Bool>::stack_single(weak));
     Ptr<unsigned char> byte =
         c2tc_reinterpret_cast<_Bool, unsigned char>(&_Const flag);

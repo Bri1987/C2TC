@@ -98,7 +98,7 @@ static C2TC_DEFINE_GLOBAL_VALUE_NAMED(__c2tc_cjson_global_error_get, (cjson_erro
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_error_json, (cjson_error), (Ptr<unsigned char>), json)
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_error_position, (cjson_error), (unsigned long), position)
 _Safe Ptr<char> cJSON_GetErrorPtr(void) {
-  ValueWeak<cjson_error> __c2tc_cjson_global_error_cache = ValueWeak<cjson_error>::empty();
+  Weak<RefCell<cjson_error>> __c2tc_cjson_global_error_cache = {.ptr = nullptr};
 
   Ptr<char> __c2tc_return = c2tc_reinterpret_cast_owned<unsigned char, char>((c2tc_ptr_offset_by_owned<unsigned char>(
       __c2tc_cjson_error_json_read_value(
@@ -246,8 +246,7 @@ C2TC_DEFINE_FIELD_PLACE_FNPTR(__c2tc_cJSON_Hooks_free_fn_2, (struct cJSON_Hooks)
 C2TC_DEFINE_FIELD_PLACE_FNPTR(
     __c2tc_cjson_internal_hooks_deallocate, (struct cjson_internal_hooks), (__c2tc_cJSON_Hooks_free_fn), deallocate)
 _Safe void cJSON_InitHooks(Ptr<struct cJSON_Hooks> hooks) {
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   if ((hooks).is_null()) {
     /* Reset hooks */
@@ -321,8 +320,7 @@ C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_type, (cJSON), (int), type)
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_child, (cJSON), (Ptr<cJSON>), child)
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_string, (cJSON), (Ptr<char>), string)
 _Safe void cJSON_Delete(Ptr<cJSON> item) {
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   Ptr<cJSON> next = Ptr<cJSON>::null();
   while ((!((item).is_null()))) {
@@ -1562,9 +1560,8 @@ _Safe Ptr<cJSON> cJSON_ParseWithOpts(Ptr<char> value, Ptr<Ptr<char>> return_pars
 _Safe Ptr<cJSON> cJSON_ParseWithLengthOpts(
     Ptr<char> value, unsigned long buffer_length, Ptr<Ptr<char>> return_parse_end, int require_null_terminated) {
   unsigned int __c2tc_jump = 0;
-  ValueWeak<cjson_error> __c2tc_cjson_global_error_cache = ValueWeak<cjson_error>::empty();
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<cjson_error>> __c2tc_cjson_global_error_cache = {.ptr = nullptr};
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   Value<cjson_parse_buffer> buffer = c2tc_value_new<cjson_parse_buffer>(((cjson_parse_buffer){
       .content = Ptr<unsigned char>::null(),
@@ -1982,8 +1979,7 @@ _Safe Ptr<char> cJSON_PrintUnformatted(Ptr<cJSON> item) {
 }
 
 _Safe Ptr<char> cJSON_PrintBuffered(Ptr<cJSON> item, int prebuffer, int fmt) {
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   Value<cjson_printbuffer> p = c2tc_value_new<cjson_printbuffer>(((cjson_printbuffer){
       .buffer = Ptr<unsigned char>::null(),
@@ -3449,8 +3445,7 @@ _Safe int cJSON_AddItemReferenceToArray(Ptr<cJSON> array, Ptr<cJSON> item) {
 }
 
 _Safe int cJSON_AddItemReferenceToObject(Ptr<cJSON> object, Ptr<char> string, Ptr<cJSON> item) {
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   if (((object).is_null()) || ((string).is_null())) {
     int __c2tc_return = ((cJSON_bool)0);
@@ -3931,8 +3926,7 @@ _Safe Ptr<cJSON> cJSON_CreateNumber(double num) {
 }
 
 _Safe Ptr<cJSON> cJSON_CreateString(Ptr<char> string) {
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   Ptr<cJSON> item = cjson_New_Item(
       c2tc_ptr_from_value_owned<struct cjson_internal_hooks>(c2tc_cached_global<struct cjson_internal_hooks>(
@@ -4010,8 +4004,7 @@ _Safe Ptr<cJSON> cJSON_CreateArrayReference(Ptr<cJSON> child) {
 }
 
 _Safe Ptr<cJSON> cJSON_CreateRaw(Ptr<char> raw) {
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   Ptr<cJSON> item = cjson_New_Item(
       c2tc_ptr_from_value_owned<struct cjson_internal_hooks>(c2tc_cached_global<struct cjson_internal_hooks>(
@@ -4238,8 +4231,7 @@ _Safe Ptr<cJSON> cJSON_CreateStringArray(Ptr<Ptr<char>> strings, int count) {
 /* Duplication */
 _Safe Ptr<cJSON> cJSON_Duplicate(Ptr<cJSON> item, int recurse) {
   unsigned int __c2tc_jump = 0;
-  ValueWeak<struct cjson_internal_hooks> __c2tc_cjson_global_hooks_cache =
-      ValueWeak<struct cjson_internal_hooks>::empty();
+  Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
   Ptr<cJSON> newitem = Ptr<cJSON>::null();
   Ptr<cJSON> child = Ptr<cJSON>::null();

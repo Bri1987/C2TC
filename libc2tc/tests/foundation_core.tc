@@ -10,7 +10,7 @@ _Public:
 
 _Unsafe int check_handles(void) {
     Value<int> owner = c2tc_value_new<int>(7);
-    struct C2TCSliceRoot root = { owner.identity(), c2tc_typed_cell_ops<int>() };
+    struct C2TCSliceRoot root = { __builtin_bit_cast(void *, owner.ptr), c2tc_typed_cell_ops<int>() };
     {
         C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
         {
@@ -19,7 +19,7 @@ _Unsafe int check_handles(void) {
         }
         C2TCSliceStrong upgraded = C2TCSliceStrong::lock_source_root(weak.source_root());
         C2TCSliceStrong copy = upgraded.clone();
-        if (owner.strong_ref_count() != 3 || copy.identity() != owner.identity()) return 21;
+        if (owner.strong_ref_count() != 3 || copy.identity() != root.control) return 21;
     }
     if (owner.strong_ref_count() != 1 || owner.weak_ref_count() != 0) return 22;
     ProbeMetadata probe = { .header = C2TCMetadataHeader::empty(), .value = 7 };
@@ -87,9 +87,9 @@ _Safe int main(int argc, char **argv) {
     }
     if (argc == 4) _Unsafe {
         Value<int> owner = c2tc_value_new<int>(7);
-        struct C2TCSliceRoot root = { owner.identity(), c2tc_typed_cell_ops<int>() };
+        struct C2TCSliceRoot root = { __builtin_bit_cast(void *, owner.ptr), c2tc_typed_cell_ops<int>() };
         C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
-        c2tc_rc_release_strong<RefCell<int>>(owner.into_raw());
+        c2tc_rc_release_strong<RefCell<int>>(c2tc_handle_into_raw<Value<int>>(owner));
         C2TCSliceStrong invalid = C2TCSliceStrong::lock_source_root(weak.source_root());
         return 90;
     }
@@ -127,8 +127,8 @@ _Safe int main(int argc, char **argv) {
         C2TCHeapOwner<unsigned char> moved = owner;
         uintptr_t control = moved.control_id();
         Value<FixedArray<unsigned char>> taken = moved.take();
-        void *identity = taken.identity();
-        if (moved.control_id() != control || control != __builtin_bit_cast(uintptr_t, identity)) return 40;
+        if (moved.control_id() != control ||
+            control != __builtin_bit_cast(uintptr_t, taken.ptr)) return 40;
         RefImmut<FixedArray<unsigned char>> guard = taken.deref()->borrow_immut();
         if (*guard.deref()->get(0) != 7) return 41;
     }

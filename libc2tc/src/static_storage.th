@@ -18,18 +18,19 @@ _Safe Value<T> c2tc_static_get<T>(const struct C2TCStaticKey *_Borrow key) {
     // Lookup checks the type token and returns its own strong count.
     _Unsafe Rc<RefCell<T>> cell = { .ptr = (RcData<RefCell<T>> *)root.identity() };
     forget<C2TCSliceStrong>(root);
-    return Value<T>::from_cell(cell);
+    return cell;
 }
 
 // 空 Weak 的 ptr 为 nullptr，析构不访问控制块。命中时原地升级，
 // 缓存不持有强引用，静态负载仍由注册表在退出时析构。
 typedef C2TCStaticGetter<T> = _Safe Value<T> (*)(void);
 _Safe Value<T> c2tc_cached_global<T>(
-    ValueWeak<T> *_Borrow cache, C2TCStaticGetter<T> get) {
-    if (cache->is_empty()) {
+    Weak<RefCell<T>> *_Borrow cache, C2TCStaticGetter<T> get) {
+    if (cache->ptr == nullptr) {
         Value<T> owner = get();
-        ValueWeak<T> weak = ValueWeak<T>::new(&_Const owner);
-        safe_swap<ValueWeak<T>>(cache, &_Mut weak);
+        if (owner.ptr == nullptr) return owner;
+        Weak<RefCell<T>> weak = Weak<RefCell<T>>::new(&_Const owner);
+        safe_swap<Weak<RefCell<T>>>(cache, &_Mut weak);
         return owner;
     }
     return option_unwrap<Value<T>>(cache->upgrade());
@@ -40,7 +41,7 @@ _Safe void c2tc_static_store<T>(const struct C2TCStaticKey *_Borrow key,
     // A translated C static stores C values or checked handles, with no native
     // borrows to carry through erasure.
     _Unsafe {
-        void *control = owner.into_raw();
+        void *control = c2tc_handle_into_raw<Value<T>>(owner);
         struct C2TCSliceRoot root = { control, c2tc_typed_cell_ops<T>() };
         C2TCSliceStrong erased = C2TCSliceStrong::take_root(root);
         c2tc_static_publish(key, erased, c2tc_field_type_token<RefCell<T>>);

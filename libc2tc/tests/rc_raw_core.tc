@@ -56,18 +56,15 @@ _Unsafe int check_last_strong_and_drop(void) {
 }
 
 _Unsafe int check_nested_value(void) {
-    ValueWeak<long> empty = ValueWeak<long>::empty();
-    if (empty.weak_ref_count() != 0) return 15;
     Value<long> owner = Value<long>::new(RefCell<long>::new(29));
-    ValueWeak<long> weak = ValueWeak<long>::new(&_Const owner);
-    void *raw = owner.into_raw();
+    Weak<RefCell<long>> weak = Weak<RefCell<long>>::new(&_Const owner);
+    void *raw = c2tc_handle_into_raw<Value<long>>(owner);
 
     if (weak.strong_ref_count() != 1 || weak.weak_ref_count() != 1) {
         return 8;
     }
     {
-        Rc<RefCell<long>> cell = { .ptr = (RcData<RefCell<long>> *)raw };
-        Value<long> reclaimed = Value<long>::from_cell(cell);
+        Value<long> reclaimed = { .ptr = (RcData<RefCell<long>> *)raw };
         RefImmut<long> guard = reclaimed.deref()->borrow_immut();
         if (reclaimed.strong_ref_count() != 1 || *guard.deref() != 29) {
             return 9;

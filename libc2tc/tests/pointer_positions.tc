@@ -85,12 +85,12 @@ _Safe int main(int argc, char **argv) {
         if (lbits.bits() != encoded) return 15;
     }
     // Cached identity metadata cannot retain the object, and is swept after expiration.
-    ValueWeak<int> observed = ValueWeak<int>::empty();
+    Weak<RefCell<int>> observed = { .ptr = nullptr };
     size_t expired_bits = 0;
     {
         Value<int> local = c2tc_value_new<int>(7);
-        ValueWeak<int> watch = ValueWeak<int>::new(&_Const local);
-        safe_swap<ValueWeak<int>>(&_Mut observed, &_Mut watch);
+        Weak<RefCell<int>> watch = Weak<RefCell<int>>::new(&_Const local);
+        safe_swap<Weak<RefCell<int>>>(&_Mut observed, &_Mut watch);
         Ptr<int> local_pointer = Ptr<int>::from_stack_single(&_Const local);
         C2TCByteValue local_bits = C2TCByteValue::object(local_pointer.to_any());
         expired_bits = local_bits.bits();
@@ -100,7 +100,7 @@ _Safe int main(int argc, char **argv) {
     if (lbits.bits() != encoded) return 19;
     // The public count is zero after the payload dies. Inspect the retained
     // header here to verify that the identity cache released its observer.
-    _Unsafe if (c2tc_test_weak_count<RefCell<int>>(observed.identity()) != 1) return 20;
+    _Unsafe if (c2tc_test_weak_count<RefCell<int>>(__builtin_bit_cast(void *, observed.ptr)) != 1) return 20;
     {
         Value<int> local = c2tc_value_new<int>(7);
         Ptr<int> local_pointer = Ptr<int>::from_stack_single(&_Const local);

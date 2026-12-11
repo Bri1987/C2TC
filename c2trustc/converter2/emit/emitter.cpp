@@ -1028,11 +1028,9 @@ llvm::Expected<std::string> Emitter::Render(const ScopeStorage &storage,
     support_.RequireHeader("static_storage.th");
     auto type = GetUnboxedTypeAsString(decl->getType());
     auto name = GlobalCache(decl);
-    {
-      text += llvm::formatv("ValueWeak<{0}> {1} = ValueWeak<{0}>::empty();\n",
-                            type, name)
-                  .str();
-    }
+    text += llvm::formatv("Weak<RefCell<{0}>> {1} = {{ .ptr = nullptr };\n",
+                          type, name)
+                .str();
   }
   for (auto *param : storage.managed) {
     auto type = GetUnboxedTypeAsString(param->getType());

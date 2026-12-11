@@ -8,7 +8,7 @@ _Safe int main(int argc, char **argv) {
         Ptr<int> source = Ptr<int>::null();
         {
             Value<int> owner = Value<int>::new(RefCell<int>::new(7));
-            ValueWeak<int> weak = ValueWeak<int>::new(&_Const owner);
+            Weak<RefCell<int>> weak = Weak<RefCell<int>>::new(&_Const owner);
             source = Ptr<int>::from_kind(PtrKind<int>::stack_single(weak));
         }
         Ptr<unsigned char> bytes =
@@ -24,7 +24,7 @@ _Safe int main(int argc, char **argv) {
         BorrowRef<unsigned char> ref = strong.borrow();
     } else if (scenario == 'm') {
         Value<int> owner = Value<int>::new(RefCell<int>::new(7));
-        ValueWeak<int> weak = ValueWeak<int>::new(&_Const owner);
+        Weak<RefCell<int>> weak = Weak<RefCell<int>>::new(&_Const owner);
         Ptr<int> source = Ptr<int>::from_kind(PtrKind<int>::stack_single(weak));
         Ptr<unsigned char> bytes =
             c2tc_reinterpret_cast<int, unsigned char>(&_Const source);
@@ -32,7 +32,7 @@ _Safe int main(int argc, char **argv) {
         bytes.write(1);
     } else if (scenario == 's') {
         Value<int> owner = Value<int>::new(RefCell<int>::new(7));
-        ValueWeak<int> weak = ValueWeak<int>::new(&_Const owner);
+        Weak<RefCell<int>> weak = Weak<RefCell<int>>::new(&_Const owner);
         Ptr<int> source = Ptr<int>::from_kind(PtrKind<int>::stack_single(weak));
         Ptr<unsigned char> bytes =
             c2tc_reinterpret_cast<int, unsigned char>(&_Const source);

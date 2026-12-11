@@ -44,13 +44,13 @@ _Safe int main(int argc, char **argv) {
 
     // Expiration does not keep the referent alive, and the next operation
     // releases the registry's weak handle. New storage never reuses its number.
-    ValueWeak<int> observed = ValueWeak<int>::empty();
+    Weak<RefCell<int>> observed = { .ptr = nullptr };
     size_t previous = 0;
     for (int i = 0; i < 128; ++i) {
         {
             Value<int> temporary = c2tc_value_new<int>(i);
-            ValueWeak<int> next = ValueWeak<int>::new(&_Const temporary);
-            safe_swap<ValueWeak<int>>(&_Mut observed, &_Mut next);
+            Weak<RefCell<int>> next = Weak<RefCell<int>>::new(&_Const temporary);
+            safe_swap<Weak<RefCell<int>>>(&_Mut observed, &_Mut next);
             Ptr<int> local = Ptr<int>::from_stack_single(&_Const temporary);
             size_t current = local.to_int();
             if (current <= previous) return 5;
@@ -58,7 +58,7 @@ _Safe int main(int argc, char **argv) {
         }
         if (observed.strong_ref_count() != 0) return 6;
         if (pointer.to_int() != address) return 7;
-        _Unsafe if (c2tc_test_weak_count<RefCell<int>>(observed.identity()) != 1) return 8;
+        _Unsafe if (c2tc_test_weak_count<RefCell<int>>(__builtin_bit_cast(void *, observed.ptr)) != 1) return 8;
     }
 
     // An integer round trip must retain slot conversions even without ByteRepr.
