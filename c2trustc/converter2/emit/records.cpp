@@ -114,10 +114,39 @@ std::string Emitter::FieldHelper(const AccessInfo &access) {
                                                   "_is_null_callback",
                                                   "_is_null",
                                                   "_is_null_value",
+                                                  "_write",
                                                   "_write_ptr",
                                                   "_array_elem_type",
                                                   "_array_elem"};
   return names_.Helper(stem, identity, suffixes);
+}
+
+// Bind the getter, source offset and byte representation once per written
+// field. The typed parameter also performs the C assignment conversion.
+std::string Emitter::FieldWriter(const AccessInfo &access,
+                                 const std::string &helper) {
+  auto record = GetUnboxedTypeAsString(access.record);
+  auto field = access.place->getType();
+  auto type = GetUnboxedTypeAsString(field);
+  auto getter = helper + "_get_mut<" + record + ">";
+  const bool pointer =
+      field->isPointerType() && HasAggregateByteRepr(access.record);
+  std::string store;
+  if (access.WritesIntegerField() || pointer) {
+    auto repr = pointer ? BorrowByteRepr(ByteRepr(field)) : "nullptr";
+    store = llvm::formatv(
+                "c2tc_field_write_at<{0}, {1}>(base, {2}, {3}, value, {4})",
+                record, type, FieldOffset(access), getter, repr)
+                .str();
+  } else {
+    store = "c2tc_field_write(base, " + getter + ", value)";
+  }
+  return support_.DefineOnce(
+      helper + "_write",
+      llvm::formatv("static _Safe void {0}_write(const Ptr<{1}> *_Borrow base, "
+                    "{2} value) {{{3};}\n",
+                    helper, record, type, store)
+          .str());
 }
 
 llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
@@ -280,12 +309,15 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
             : "this->" + member + (OwnsValue(source_type) ? ".clone()" : "");
     auto width =
         names_.context().getTypeSizeInChars(storage_type).getQuantity();
+    const bool pointer_field = record.byte_repr && source_type->isPointerType() &&
+                               !rules_.IsNativePointer(source_type);
     auto kind = bit_field                     ? "BitField"
                 : volatile_field              ? "Volatile"
                 : source_type->isArrayType()  ? (width ? "Array" : "EmptyArray")
                 : source_type->isRecordType() ? "Record"
                 : source_type->isFunctionPointerType() ? "FunctionPointer"
-                                                       : "Leaf";
+                : pointer_field               ? "Pointer"
+                                              : "Leaf";
     overwrite_byte &= !bit_field && source_type->isBuiltinType() &&
                       source_type->isIntegerType();
     const auto bit_offset = layout.getFieldOffset(field->getFieldIndex());

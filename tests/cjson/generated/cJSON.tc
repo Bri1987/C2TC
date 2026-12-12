@@ -315,7 +315,15 @@ _Safe static Ptr<cJSON> cjson_New_Item(const Ptr<struct cjson_internal_hooks> ho
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_next, (cJSON), (Ptr<cJSON>), next)
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_type, (cJSON), (int), type)
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_child, (cJSON), (Ptr<cJSON>), child)
+static _Safe void __c2tc_cJSON_valuestring_write(const Ptr<cJSON> *_Borrow base, Ptr<char> value) {
+  c2tc_field_write_at<cJSON, Ptr<char>>(base, 32, __c2tc_cJSON_valuestring_get_mut<cJSON>, value,
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()));
+}
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_string, (cJSON), (Ptr<char>), string)
+static _Safe void __c2tc_cJSON_string_write(const Ptr<cJSON> *_Borrow base, Ptr<char> value) {
+  c2tc_field_write_at<cJSON, Ptr<char>>(base, 56, __c2tc_cJSON_string_get_mut<cJSON>, value,
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()));
+}
 _Safe void cJSON_Delete(Ptr<cJSON> item) {
   Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
@@ -336,7 +344,7 @@ _Safe void cJSON_Delete(Ptr<cJSON> item) {
       });
       {
         Ptr<char> __c2tc_rhs = Ptr<char>::null();
-        c2tc_field_write(&_Const(item), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_valuestring_write(&_Const(item), __c2tc_rhs);
       }
     }
     if (!(__c2tc_cJSON_type_read(&_Const(item)) & 512) && ((!(__c2tc_cJSON_string_is_null(&_Const(item)))))) {
@@ -350,7 +358,7 @@ _Safe void cJSON_Delete(Ptr<cJSON> item) {
       });
       {
         Ptr<char> __c2tc_rhs = Ptr<char>::null();
-        c2tc_field_write(&_Const(item), __c2tc_cJSON_string_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_string_write(&_Const(item), __c2tc_rhs);
       }
     }
     ({
@@ -406,16 +414,19 @@ C2TC_DEFINE_RECORD((cjson_parse_buffer), 56, __c2tc_cjson_parse_buffer_fields_se
 /* check if the given size is left to read in a given parse buffer (starting with 1) */
 
 /* Parse the input text to generate a number, and populate the result into item. */
-static _Safe Ptr<char> __c2tc_cast_unsigned_char_ptr_to_char_ptr(Ptr<unsigned char> __c2tc_source) {
-  return c2tc_reinterpret_cast_owned<unsigned char, char>(__c2tc_source);
-}
-static _Safe Ptr<unsigned char> __c2tc_cast_char_ptr_to_unsigned_char_ptr(Ptr<char> __c2tc_source) {
-  return c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_source);
-}
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_parse_buffer_content, (cjson_parse_buffer), (Ptr<unsigned char>), content)
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_parse_buffer_offset, (cjson_parse_buffer), (unsigned long), offset)
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_parse_buffer_length, (cjson_parse_buffer), (unsigned long), length)
+static _Safe void __c2tc_cJSON_valuedouble_write(const Ptr<cJSON> *_Borrow base, double value) {
+  c2tc_field_write(base, __c2tc_cJSON_valuedouble_get_mut<cJSON>, value);
+}
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_valueint, (cJSON), (int), valueint)
+static _Safe void __c2tc_cJSON_valueint_write(const Ptr<cJSON> *_Borrow base, int value) {
+  c2tc_field_write_at<cJSON, int>(base, 40, __c2tc_cJSON_valueint_get_mut<cJSON>, value, nullptr);
+}
+static _Safe void __c2tc_cJSON_type_write(const Ptr<cJSON> *_Borrow base, int value) {
+  c2tc_field_write_at<cJSON, int>(base, 24, __c2tc_cJSON_type_get_mut<cJSON>, value, nullptr);
+}
 _Safe static int cjson_parse_number(const Ptr<cJSON> item, const Ptr<cjson_parse_buffer> input_buffer) {
   double number = ((double)(0));
   Value<Ptr<unsigned char>> after_end =
@@ -485,25 +496,24 @@ loop_end : {
       c2tc_reinterpret_cast_owned<unsigned char, char>(c2tc_ptr_from_stack_array(&_Const(number_c_string))),
       c2tc_value_view_cast_owned<Ptr<unsigned char>, Ptr<char>>(
           c2tc_ptr_with_source_size(Ptr<Ptr<unsigned char>>::from_stack_single(&_Const(after_end)), 8),
-          __c2tc_cast_unsigned_char_ptr_to_char_ptr, __c2tc_cast_char_ptr_to_unsigned_char_ptr));
+          c2tc_reinterpret_cast_owned<unsigned char, char>, c2tc_reinterpret_cast_owned<char, unsigned char>));
   if (c2tc_ptr_eq_owned(c2tc_ptr_from_stack_array(&_Const(number_c_string)), c2tc_value_read(&_Const(after_end)))) {
     int __c2tc_return_2 = ((cJSON_bool)0);
     return __c2tc_return_2; /* parse_error */
   }
 
-  c2tc_field_write(&_Const(item), __c2tc_cJSON_valuedouble_get_mut<cJSON>, number);
+  __c2tc_cJSON_valuedouble_write(&_Const(item), number);
 
   /* use saturation in case of overflow */
   if (number >= ((double)(2147483647))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, 2147483647);
+    __c2tc_cJSON_valueint_write(&_Const(item), 2147483647);
   } else if (number <= (double)(-2147483647 - 1)) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, (-2147483647 - 1));
+    __c2tc_cJSON_valueint_write(&_Const(item), (-2147483647 - 1));
   } else {
-    c2tc_field_write_at<cJSON, int>(
-        &_Const(item), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, c2tc_float_to_int<int, double>(number));
+    __c2tc_cJSON_valueint_write(&_Const(item), c2tc_float_to_int<int, double>(number));
   }
 
-  c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 3));
+  __c2tc_cJSON_type_write(&_Const(item), (1 << 3));
 
   {
     unsigned long __c2tc_rhs = (size_t)(c2tc_ptr_difference_owned(
@@ -520,19 +530,18 @@ loop_end : {
 /* don't ask me, but the original cJSON_SetNumberValue returns an integer or double */
 _Safe double cJSON_SetNumberHelper(Ptr<cJSON> object, double number) {
   if (number >= ((double)(2147483647))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(object), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, 2147483647);
+    __c2tc_cJSON_valueint_write(&_Const(object), 2147483647);
   } else if (number <= (double)(-2147483647 - 1)) {
-    c2tc_field_write_at<cJSON, int>(&_Const(object), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, (-2147483647 - 1));
+    __c2tc_cJSON_valueint_write(&_Const(object), (-2147483647 - 1));
   } else {
-    c2tc_field_write_at<cJSON, int>(
-        &_Const(object), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, c2tc_float_to_int<int, double>(number));
+    __c2tc_cJSON_valueint_write(&_Const(object), c2tc_float_to_int<int, double>(number));
   }
 
   double __c2tc_return = ({
     double __c2tc_result = ((double)0);
     C2TC_EXPR_SCOPE {
       double __c2tc_rhs = number;
-      c2tc_field_write(&_Const(object), __c2tc_cJSON_valuedouble_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_valuedouble_write(&_Const(object), __c2tc_rhs);
       __c2tc_result = __c2tc_rhs;
     }
     __c2tc_result;
@@ -572,7 +581,7 @@ _Safe Ptr<char> cJSON_SetValuestring(Ptr<cJSON> object, Ptr<char> valuestring) {
   }
   {
     Ptr<char> __c2tc_rhs = (copy).clone();
-    c2tc_field_write(&_Const(object), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_valuestring_write(&_Const(object), __c2tc_rhs);
   }
 
   Ptr<char> __c2tc_return_5 = copy;
@@ -596,7 +605,7 @@ C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(cjson_printbuffer, __c2tc_cjson_printbuffer_
 #endif
 
 #define __c2tc_cjson_printbuffer_buffer_field(F)                                                                       \
-  F((Ptr<unsigned char>), buffer, 0, 8, (Ptr<unsigned char>::null()), (this->buffer.clone()), Leaf,                    \
+  F((Ptr<unsigned char>), buffer, 0, 8, (Ptr<unsigned char>::null()), (this->buffer.clone()), Pointer,                 \
       (c2tc_byte_repr_ops<C2TCPointerByteRepr<unsigned char, C2TCScalarByteRepr<unsigned char>>>()))
 #define __c2tc_cjson_printbuffer_length_field(F)                                                                       \
   F((unsigned long), length, 8, 8, (((unsigned long)0)), (this->length), Leaf,                                         \
@@ -643,6 +652,18 @@ C2TC_DEFINE_FIELD_PLACE_FNPTR(__c2tc_cjson_printbuffer_hooks_reallocate, (cjson_
     (__c2tc_cjson_internal_hooks_reallocate_fn), hooks.reallocate)
 C2TC_DEFINE_FIELD_PLACE_FNPTR(
     __c2tc_cjson_printbuffer_hooks_deallocate, (cjson_printbuffer), (__c2tc_cJSON_Hooks_free_fn), hooks.deallocate)
+static _Safe void __c2tc_cjson_printbuffer_length_write(
+    const Ptr<cjson_printbuffer> *_Borrow base, unsigned long value) {
+  c2tc_field_write_at<cjson_printbuffer, unsigned long>(
+      base, 8, __c2tc_cjson_printbuffer_length_get_mut<cjson_printbuffer>, value, nullptr);
+}
+static _Safe void __c2tc_cjson_printbuffer_buffer_write(
+    const Ptr<cjson_printbuffer> *_Borrow base, Ptr<unsigned char> value) {
+  c2tc_field_write_at<cjson_printbuffer, Ptr<unsigned char>>(base, 0,
+      __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, value,
+      C2TC_BORROW_BYTE_REPR(
+          c2tc_byte_repr_ops<C2TCPointerByteRepr<unsigned char, C2TCScalarByteRepr<unsigned char>>>()));
+}
 C2TC_DEFINE_FIELD_PLACE_FNPTR(
     __c2tc_cjson_printbuffer_hooks_allocate, (cjson_printbuffer), (__c2tc_cJSON_Hooks_malloc_fn), hooks.allocate)
 _Safe static Ptr<unsigned char> cjson_ensure(const Ptr<cjson_printbuffer> p, unsigned long needed) {
@@ -712,11 +733,10 @@ _Safe static Ptr<unsigned char> cjson_ensure(const Ptr<cjson_printbuffer> p, uns
         __c2tc_callee(c2tc_ptr_to_any_owned<unsigned char>(__c2tc_cjson_printbuffer_buffer_read(&_Const(p)), nullptr));
         (void)0;
       });
-      c2tc_field_write_at<cjson_printbuffer, unsigned long>(
-          &_Const(p), 8, __c2tc_cjson_printbuffer_length_get_mut<cjson_printbuffer>, 0);
+      __c2tc_cjson_printbuffer_length_write(&_Const(p), 0);
       {
         Ptr<unsigned char> __c2tc_rhs = Ptr<unsigned char>::null();
-        c2tc_field_write(&_Const(p), __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, __c2tc_rhs);
+        __c2tc_cjson_printbuffer_buffer_write(&_Const(p), __c2tc_rhs);
       }
 
       Ptr<unsigned char> __c2tc_return_7 = Ptr<unsigned char>::null();
@@ -740,11 +760,10 @@ _Safe static Ptr<unsigned char> cjson_ensure(const Ptr<cjson_printbuffer> p, uns
         __c2tc_callee(c2tc_ptr_to_any_owned<unsigned char>(__c2tc_cjson_printbuffer_buffer_read(&_Const(p)), nullptr));
         (void)0;
       });
-      c2tc_field_write_at<cjson_printbuffer, unsigned long>(
-          &_Const(p), 8, __c2tc_cjson_printbuffer_length_get_mut<cjson_printbuffer>, 0);
+      __c2tc_cjson_printbuffer_length_write(&_Const(p), 0);
       {
         Ptr<unsigned char> __c2tc_rhs = Ptr<unsigned char>::null();
-        c2tc_field_write(&_Const(p), __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, __c2tc_rhs);
+        __c2tc_cjson_printbuffer_buffer_write(&_Const(p), __c2tc_rhs);
       }
 
       Ptr<unsigned char> __c2tc_return_8 = Ptr<unsigned char>::null();
@@ -762,10 +781,10 @@ _Safe static Ptr<unsigned char> cjson_ensure(const Ptr<cjson_printbuffer> p, uns
       (void)0;
     });
   }
-  c2tc_field_write_at(&_Const(p), 8, __c2tc_cjson_printbuffer_length_get_mut<cjson_printbuffer>, newsize);
+  __c2tc_cjson_printbuffer_length_write(&_Const(p), newsize);
   {
     Ptr<unsigned char> __c2tc_rhs = (newbuffer).clone();
-    c2tc_field_write(&_Const(p), __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, __c2tc_rhs);
+    __c2tc_cjson_printbuffer_buffer_write(&_Const(p), __c2tc_rhs);
   }
 
   Ptr<unsigned char> __c2tc_return_9 = (newbuffer).offset_by(
@@ -838,7 +857,7 @@ _Safe static int cjson_print_number(const Ptr<cJSON> item, const Ptr<cjson_print
           FixedArray<VaArg> __c2tc_va_pack = C2TC_FIXED_ARRAY_BUILD(
               (VaArg), with_capacity(1),
               C2TC_FIXED_ARRAY_PUSH(VaArg::from_any(
-                  c2tc_ptr_to_any_default_owned<Ptr<double>>(Ptr<double>::from_stack_single(&_Const(test))))););
+                  c2tc_ptr_to_any_owned<double>(Ptr<double>::from_stack_single(&_Const(test)), nullptr))););
           VaArg __c2tc_empty_va = VaArg::from_int(0);
           Slice<VaArg> __c2tc_va_view = c2tc_va_pack_slice(&_Const __c2tc_va_pack, &_Const __c2tc_empty_va);
           typedef __typeof__(refcount_sscanf(
@@ -1104,6 +1123,11 @@ _Safe static unsigned char cjson_utf16_literal_to_utf8(const Ptr<unsigned char> 
 /* Parse the input text into an unescaped cinput, and populate item. */
 C2TC_DEFINE_FIELD_PLACE_FNPTR(
     __c2tc_cjson_parse_buffer_hooks_allocate, (cjson_parse_buffer), (__c2tc_cJSON_Hooks_malloc_fn), hooks.allocate)
+static _Safe void __c2tc_cjson_parse_buffer_offset_write(
+    const Ptr<cjson_parse_buffer> *_Borrow base, unsigned long value) {
+  c2tc_field_write_at<cjson_parse_buffer, unsigned long>(
+      base, 16, __c2tc_cjson_parse_buffer_offset_get_mut<cjson_parse_buffer>, value, nullptr);
+}
 C2TC_DEFINE_FIELD_PLACE_FNPTR(
     __c2tc_cjson_parse_buffer_hooks_deallocate, (cjson_parse_buffer), (__c2tc_cJSON_Hooks_free_fn), hooks.deallocate)
 _Safe static int cjson_parse_string(const Ptr<cJSON> item, const Ptr<cjson_parse_buffer> input_buffer) {
@@ -1246,16 +1270,15 @@ _Safe static int cjson_parse_string(const Ptr<cJSON> item, const Ptr<cjson_parse
   /* zero terminate the output */
   { C2TC_WRITE_VALUE_PTR((unsigned char), &_Const(output_pointer), ((unsigned char)('\0'))); }
 
-  c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 4));
+  __c2tc_cJSON_type_write(&_Const(item), (1 << 4));
   {
     Ptr<char> __c2tc_rhs = c2tc_reinterpret_cast<unsigned char, char>(&_Const(output));
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_valuestring_write(&_Const(item), __c2tc_rhs);
   }
 
-  c2tc_field_write_at<cjson_parse_buffer, unsigned long>(&_Const(input_buffer), 16,
-      __c2tc_cjson_parse_buffer_offset_get_mut<cjson_parse_buffer>,
-      (size_t)(c2tc_ptr_difference_owned(
-          (input_end).clone(), __c2tc_cjson_parse_buffer_content_read(&_Const(input_buffer)))));
+  __c2tc_cjson_parse_buffer_offset_write(
+      &_Const(input_buffer), (size_t)(c2tc_ptr_difference_owned(
+                                 (input_end).clone(), __c2tc_cjson_parse_buffer_content_read(&_Const(input_buffer)))));
   {
     C2TC_WITH_MUT((cjson_parse_buffer), &_Const(input_buffer), __c2tc_record, {
       unsigned long *_Borrow __c2tc_slot = &_Mut __c2tc_record->offset;
@@ -1279,10 +1302,9 @@ fail:
   }
 
   if ((!((input_pointer).is_null()))) {
-    c2tc_field_write_at<cjson_parse_buffer, unsigned long>(&_Const(input_buffer), 16,
-        __c2tc_cjson_parse_buffer_offset_get_mut<cjson_parse_buffer>,
-        (size_t)(c2tc_ptr_difference_owned(
-            (input_pointer).clone(), __c2tc_cjson_parse_buffer_content_read(&_Const(input_buffer)))));
+    __c2tc_cjson_parse_buffer_offset_write(
+        &_Const(input_buffer), (size_t)(c2tc_ptr_difference_owned((input_pointer).clone(),
+                                   __c2tc_cjson_parse_buffer_content_read(&_Const(input_buffer)))));
   }
 
   int __c2tc_return_2 = ((cJSON_bool)0);
@@ -1706,7 +1728,15 @@ _Safe Ptr<cJSON> cJSON_ParseWithLength(Ptr<char> value, unsigned long buffer_len
 }
 
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_printbuffer_format, (cjson_printbuffer), (int), format)
+static _Safe void __c2tc_cjson_printbuffer_format_write(const Ptr<cjson_printbuffer> *_Borrow base, int value) {
+  c2tc_field_write_at<cjson_printbuffer, int>(
+      base, 36, __c2tc_cjson_printbuffer_format_get_mut<cjson_printbuffer>, value, nullptr);
+}
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_printbuffer_hooks, (cjson_printbuffer), (struct cjson_internal_hooks), hooks)
+static _Safe void __c2tc_cjson_printbuffer_hooks_write(
+    const Ptr<cjson_printbuffer> *_Borrow base, struct cjson_internal_hooks value) {
+  c2tc_field_write(base, __c2tc_cjson_printbuffer_hooks_get_mut<cjson_printbuffer>, value);
+}
 C2TC_DEFINE_FIELD_PLACE_FNPTR(__c2tc_cjson_internal_hooks_reallocate, (struct cjson_internal_hooks),
     (__c2tc_cjson_internal_hooks_reallocate_fn), reallocate)
 static _Thread_local const unsigned long cjson_print_default_buffer_size = ((unsigned long)0x100ULL);
@@ -1737,27 +1767,25 @@ _Safe static Ptr<unsigned char> cjson_print(
     }),
         nullptr);
     Ptr<cjson_printbuffer> __c2tc_target = c2tc_ptr_with_source_size(c2tc_ptr_from_stack_array(&_Const(buffer)), 64);
-    c2tc_field_write(&_Const __c2tc_target, __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, __c2tc_rhs);
+    __c2tc_cjson_printbuffer_buffer_write(&_Const __c2tc_target, __c2tc_rhs);
     c2tc_discard(__c2tc_target);
   }
   {
     unsigned long __c2tc_rhs = cjson_print_default_buffer_size;
     Ptr<cjson_printbuffer> __c2tc_target = c2tc_ptr_with_source_size(c2tc_ptr_from_stack_array(&_Const(buffer)), 64);
-    c2tc_field_write_at(
-        &_Const __c2tc_target, 8, __c2tc_cjson_printbuffer_length_get_mut<cjson_printbuffer>, __c2tc_rhs);
+    __c2tc_cjson_printbuffer_length_write(&_Const __c2tc_target, __c2tc_rhs);
     c2tc_discard(__c2tc_target);
   }
   {
     int __c2tc_rhs = format;
     Ptr<cjson_printbuffer> __c2tc_target = c2tc_ptr_with_source_size(c2tc_ptr_from_stack_array(&_Const(buffer)), 64);
-    c2tc_field_write_at(
-        &_Const __c2tc_target, 36, __c2tc_cjson_printbuffer_format_get_mut<cjson_printbuffer>, __c2tc_rhs);
+    __c2tc_cjson_printbuffer_format_write(&_Const __c2tc_target, __c2tc_rhs);
     c2tc_discard(__c2tc_target);
   }
   {
     struct cjson_internal_hooks __c2tc_rhs = (hooks).read();
     Ptr<cjson_printbuffer> __c2tc_target = c2tc_ptr_with_source_size(c2tc_ptr_from_stack_array(&_Const(buffer)), 64);
-    c2tc_field_write(&_Const __c2tc_target, __c2tc_cjson_printbuffer_hooks_get_mut<cjson_printbuffer>, __c2tc_rhs);
+    __c2tc_cjson_printbuffer_hooks_write(&_Const __c2tc_target, __c2tc_rhs);
     c2tc_discard(__c2tc_target);
   }
   {
@@ -1809,8 +1837,7 @@ _Safe static Ptr<unsigned char> cjson_print(
             Ptr<unsigned char> __c2tc_rhs = Ptr<unsigned char>::null();
             Ptr<cjson_printbuffer> __c2tc_target =
                 c2tc_ptr_with_source_size(c2tc_ptr_from_stack_array(&_Const(buffer)), 64);
-            c2tc_field_write(
-                &_Const __c2tc_target, __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, __c2tc_rhs);
+            __c2tc_cjson_printbuffer_buffer_write(&_Const __c2tc_target, __c2tc_rhs);
             c2tc_discard(__c2tc_target);
           }
         } else /* otherwise copy the JSON over to a new buffer */
@@ -1868,8 +1895,7 @@ _Safe static Ptr<unsigned char> cjson_print(
             Ptr<unsigned char> __c2tc_rhs = Ptr<unsigned char>::null();
             Ptr<cjson_printbuffer> __c2tc_target =
                 c2tc_ptr_with_source_size(c2tc_ptr_from_stack_array(&_Const(buffer)), 64);
-            c2tc_field_write(
-                &_Const __c2tc_target, __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, __c2tc_rhs);
+            __c2tc_cjson_printbuffer_buffer_write(&_Const __c2tc_target, __c2tc_rhs);
             c2tc_discard(__c2tc_target);
           }
         }
@@ -1900,8 +1926,7 @@ _Safe static Ptr<unsigned char> cjson_print(
               Ptr<unsigned char> __c2tc_rhs = Ptr<unsigned char>::null();
               Ptr<cjson_printbuffer> __c2tc_target =
                   c2tc_ptr_with_source_size(c2tc_ptr_from_stack_array(&_Const(buffer)), 64);
-              c2tc_field_write(
-                  &_Const __c2tc_target, __c2tc_cjson_printbuffer_buffer_get_mut<cjson_printbuffer>, __c2tc_rhs);
+              __c2tc_cjson_printbuffer_buffer_write(&_Const __c2tc_target, __c2tc_rhs);
               c2tc_discard(__c2tc_target);
             }
           }
@@ -2087,7 +2112,7 @@ _Safe static int cjson_parse_value(const Ptr<cJSON> item, const Ptr<cjson_parse_
                                 c2tc_checked_offset<unsigned long, false>(
                                     __c2tc_cjson_parse_buffer_offset_read(&_Const((input_buffer))))))),
            c2tc_from_literal(&_Const "null"), 4) == 0)) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 2));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 2));
     {
       unsigned long __c2tc_rhs = 4;
       C2TC_WITH_MUT((cjson_parse_buffer), &_Const(input_buffer), __c2tc_record, {
@@ -2106,7 +2131,7 @@ _Safe static int cjson_parse_value(const Ptr<cJSON> item, const Ptr<cjson_parse_
                                 c2tc_checked_offset<unsigned long, false>(
                                     __c2tc_cjson_parse_buffer_offset_read(&_Const((input_buffer))))))),
            c2tc_from_literal(&_Const "false"), 5) == 0)) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 0));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 0));
     {
       unsigned long __c2tc_rhs = 5;
       C2TC_WITH_MUT((cjson_parse_buffer), &_Const(input_buffer), __c2tc_record, {
@@ -2125,8 +2150,8 @@ _Safe static int cjson_parse_value(const Ptr<cJSON> item, const Ptr<cjson_parse_
                                 c2tc_checked_offset<unsigned long, false>(
                                     __c2tc_cjson_parse_buffer_offset_read(&_Const((input_buffer))))))),
            c2tc_from_literal(&_Const "true"), 4) == 0)) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 1));
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, 1);
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 1));
+    __c2tc_cJSON_valueint_write(&_Const(item), 1);
     {
       unsigned long __c2tc_rhs = 4;
       C2TC_WITH_MUT((cjson_parse_buffer), &_Const(input_buffer), __c2tc_record, {
@@ -2294,7 +2319,19 @@ _Safe static int cjson_print_value(const Ptr<cJSON> item, const Ptr<cjson_printb
 
 /* Build an array from input text. */
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_parse_buffer_depth, (cjson_parse_buffer), (unsigned long), depth)
+static _Safe void __c2tc_cJSON_next_write(const Ptr<cJSON> *_Borrow base, Ptr<cJSON> value) {
+  c2tc_field_write_at<cJSON, Ptr<cJSON>>(base, 0, __c2tc_cJSON_next_get_mut<cJSON>, value,
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()));
+}
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_prev, (cJSON), (Ptr<cJSON>), prev)
+static _Safe void __c2tc_cJSON_prev_write(const Ptr<cJSON> *_Borrow base, Ptr<cJSON> value) {
+  c2tc_field_write_at<cJSON, Ptr<cJSON>>(base, 8, __c2tc_cJSON_prev_get_mut<cJSON>, value,
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()));
+}
+static _Safe void __c2tc_cJSON_child_write(const Ptr<cJSON> *_Borrow base, Ptr<cJSON> value) {
+  c2tc_field_write_at<cJSON, Ptr<cJSON>>(base, 16, __c2tc_cJSON_child_get_mut<cJSON>, value,
+      C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()));
+}
 _Safe static int cjson_parse_array(const Ptr<cJSON> item, const Ptr<cjson_parse_buffer> input_buffer) {
   unsigned int __c2tc_jump = 0;
 
@@ -2404,11 +2441,11 @@ _Safe static int cjson_parse_array(const Ptr<cJSON> item, const Ptr<cjson_parse_
                   /* add to the end and advance */
                   {
                     Ptr<cJSON> __c2tc_rhs = (new_item).clone();
-                    c2tc_field_write(&_Const(current_item), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+                    __c2tc_cJSON_next_write(&_Const(current_item), __c2tc_rhs);
                   }
                   {
                     Ptr<cJSON> __c2tc_rhs = (current_item).clone();
-                    c2tc_field_write(&_Const(new_item), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+                    __c2tc_cJSON_prev_write(&_Const(new_item), __c2tc_rhs);
                   }
                   current_item = (new_item).clone();
                 }
@@ -2472,14 +2509,14 @@ _Safe static int cjson_parse_array(const Ptr<cJSON> item, const Ptr<cjson_parse_
           if ((!((head).is_null()))) {
             {
               Ptr<cJSON> __c2tc_rhs = (current_item).clone();
-              c2tc_field_write(&_Const(head), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+              __c2tc_cJSON_prev_write(&_Const(head), __c2tc_rhs);
             }
           }
 
-          c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 5));
+          __c2tc_cJSON_type_write(&_Const(item), (1 << 5));
           {
             Ptr<cJSON> __c2tc_rhs = (head).clone();
-            c2tc_field_write(&_Const(item), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+            __c2tc_cJSON_child_write(&_Const(item), __c2tc_rhs);
           }
 
           {
@@ -2734,11 +2771,11 @@ _Safe static int cjson_parse_object(const Ptr<cJSON> item, const Ptr<cjson_parse
                   /* add to the end and advance */
                   {
                     Ptr<cJSON> __c2tc_rhs = (new_item).clone();
-                    c2tc_field_write(&_Const(current_item), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+                    __c2tc_cJSON_next_write(&_Const(current_item), __c2tc_rhs);
                   }
                   {
                     Ptr<cJSON> __c2tc_rhs = (current_item).clone();
-                    c2tc_field_write(&_Const(new_item), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+                    __c2tc_cJSON_prev_write(&_Const(new_item), __c2tc_rhs);
                   }
                   current_item = (new_item).clone();
                 }
@@ -2771,11 +2808,11 @@ _Safe static int cjson_parse_object(const Ptr<cJSON> item, const Ptr<cjson_parse
                 /* swap valuestring and string, because we parsed the name */
                 {
                   Ptr<char> __c2tc_rhs = __c2tc_cJSON_valuestring_read(&_Const(current_item));
-                  c2tc_field_write(&_Const(current_item), __c2tc_cJSON_string_get_mut<cJSON>, __c2tc_rhs);
+                  __c2tc_cJSON_string_write(&_Const(current_item), __c2tc_rhs);
                 }
                 {
                   Ptr<char> __c2tc_rhs = Ptr<char>::null();
-                  c2tc_field_write(&_Const(current_item), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+                  __c2tc_cJSON_valuestring_write(&_Const(current_item), __c2tc_rhs);
                 }
 
                 if ((!(((!((input_buffer).is_null()))) &&
@@ -2851,14 +2888,14 @@ _Safe static int cjson_parse_object(const Ptr<cJSON> item, const Ptr<cjson_parse
           if ((!((head).is_null()))) {
             {
               Ptr<cJSON> __c2tc_rhs = (current_item).clone();
-              c2tc_field_write(&_Const(head), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+              __c2tc_cJSON_prev_write(&_Const(head), __c2tc_rhs);
             }
           }
 
-          c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 6));
+          __c2tc_cJSON_type_write(&_Const(item), (1 << 6));
           {
             Ptr<cJSON> __c2tc_rhs = (head).clone();
-            c2tc_field_write(&_Const(item), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+            __c2tc_cJSON_child_write(&_Const(item), __c2tc_rhs);
           }
 
           {
@@ -3206,11 +3243,11 @@ _Safe int cJSON_HasObjectItem(Ptr<cJSON> object, Ptr<char> string) {
 _Safe static void cjson_suffix_object(Ptr<cJSON> prev, Ptr<cJSON> item) {
   {
     Ptr<cJSON> __c2tc_rhs = (item).clone();
-    c2tc_field_write(&_Const(prev), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_next_write(&_Const(prev), __c2tc_rhs);
   }
   {
     Ptr<cJSON> __c2tc_rhs = (prev).clone();
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_prev_write(&_Const(item), __c2tc_rhs);
   }
 }
 
@@ -3233,7 +3270,7 @@ _Safe static Ptr<cJSON> cjson_create_reference(Ptr<cJSON> item, const Ptr<struct
       (item).to_any_with_repr(C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>())), ((unsigned long)64)));
   {
     Ptr<char> __c2tc_rhs = Ptr<char>::null();
-    c2tc_field_write(&_Const(reference), __c2tc_cJSON_string_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_string_write(&_Const(reference), __c2tc_rhs);
   }
   {
     int __c2tc_rhs = 256;
@@ -3246,11 +3283,11 @@ _Safe static Ptr<cJSON> cjson_create_reference(Ptr<cJSON> item, const Ptr<struct
     Ptr<cJSON> __c2tc_rhs = ({
       Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
       C2TC_EXPR_SCOPE {
-        c2tc_field_write(&_Const(reference), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs.clone());
+        __c2tc_cJSON_prev_write(&_Const(reference), __c2tc_rhs.clone());
       }
       __c2tc_rhs;
     });
-    c2tc_field_write(&_Const(reference), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_next_write(&_Const(reference), __c2tc_rhs);
   }
   Ptr<cJSON> __c2tc_return_3 = reference;
   return __c2tc_return_3;
@@ -3272,15 +3309,15 @@ _Safe static int cjson_add_item_to_array(Ptr<cJSON> array, Ptr<cJSON> item) {
     /* list is empty, start new one */
     {
       Ptr<cJSON> __c2tc_rhs = (item).clone();
-      c2tc_field_write(&_Const(array), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_child_write(&_Const(array), __c2tc_rhs);
     }
     {
       Ptr<cJSON> __c2tc_rhs = (item).clone();
-      c2tc_field_write(&_Const(item), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const(item), __c2tc_rhs);
     }
     {
       Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
-      c2tc_field_write(&_Const(item), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_next_write(&_Const(item), __c2tc_rhs);
     }
   } else {
     /* append to the end */
@@ -3289,7 +3326,7 @@ _Safe static int cjson_add_item_to_array(Ptr<cJSON> array, Ptr<cJSON> item) {
       {
         Ptr<cJSON> __c2tc_rhs = (item).clone();
         Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(array));
-        c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
         c2tc_discard(__c2tc_target);
       }
     }
@@ -3353,9 +3390,9 @@ _Safe static int cjson_add_item_to_object(const Ptr<cJSON> object, const Ptr<cha
 
   {
     Ptr<char> __c2tc_rhs = (new_key).clone();
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_string_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_string_write(&_Const(item), __c2tc_rhs);
   }
-  c2tc_field_write_at(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, new_type);
+  __c2tc_cJSON_type_write(&_Const(item), new_type);
 
   int __c2tc_return_3 = cjson_add_item_to_array((object).clone(), (item).clone());
   return __c2tc_return_3;
@@ -3531,7 +3568,7 @@ _Safe Ptr<cJSON> cJSON_DetachItemViaPointer(Ptr<cJSON> parent, const Ptr<cJSON> 
     {
       Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(item));
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_prev_read(&_Const(item));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_next_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -3540,7 +3577,7 @@ _Safe Ptr<cJSON> cJSON_DetachItemViaPointer(Ptr<cJSON> parent, const Ptr<cJSON> 
     {
       Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_prev_read(&_Const(item));
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_next_read(&_Const(item));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -3549,14 +3586,14 @@ _Safe Ptr<cJSON> cJSON_DetachItemViaPointer(Ptr<cJSON> parent, const Ptr<cJSON> 
     /* first element */
     {
       Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(item));
-      c2tc_field_write(&_Const(parent), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_child_write(&_Const(parent), __c2tc_rhs);
     }
   } else if (__c2tc_cJSON_next_is_null(&_Const(item))) {
     /* last element */
     {
       Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_prev_read(&_Const(item));
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(parent));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -3564,11 +3601,11 @@ _Safe Ptr<cJSON> cJSON_DetachItemViaPointer(Ptr<cJSON> parent, const Ptr<cJSON> 
   /* make sure the detached item doesn't point anywhere anymore */
   {
     Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_prev_write(&_Const(item), __c2tc_rhs);
   }
   {
     Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_next_write(&_Const(item), __c2tc_rhs);
   }
 
   Ptr<cJSON> __c2tc_return_2 = (item).clone();
@@ -3636,26 +3673,26 @@ _Safe int cJSON_InsertItemInArray(Ptr<cJSON> array, int which, Ptr<cJSON> newite
 
   {
     Ptr<cJSON> __c2tc_rhs = (after_inserted).clone();
-    c2tc_field_write(&_Const(newitem), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_next_write(&_Const(newitem), __c2tc_rhs);
   }
   {
     Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_prev_read(&_Const(after_inserted));
-    c2tc_field_write(&_Const(newitem), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_prev_write(&_Const(newitem), __c2tc_rhs);
   }
   {
     Ptr<cJSON> __c2tc_rhs = (newitem).clone();
-    c2tc_field_write(&_Const(after_inserted), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_prev_write(&_Const(after_inserted), __c2tc_rhs);
   }
   if (c2tc_ptr_eq_owned((after_inserted).clone(), __c2tc_cJSON_child_read(&_Const(array)))) {
     {
       Ptr<cJSON> __c2tc_rhs = (newitem).clone();
-      c2tc_field_write(&_Const(array), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_child_write(&_Const(array), __c2tc_rhs);
     }
   } else {
     {
       Ptr<cJSON> __c2tc_rhs = (newitem).clone();
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_prev_read(&_Const(newitem));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_next_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -3677,18 +3714,18 @@ _Safe int cJSON_ReplaceItemViaPointer(const Ptr<cJSON> parent, const Ptr<cJSON> 
 
   {
     Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(item));
-    c2tc_field_write(&_Const(replacement), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_next_write(&_Const(replacement), __c2tc_rhs);
   }
   {
     Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_prev_read(&_Const(item));
-    c2tc_field_write(&_Const(replacement), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_prev_write(&_Const(replacement), __c2tc_rhs);
   }
 
   if ((!(__c2tc_cJSON_next_is_null(&_Const(replacement))))) {
     {
       Ptr<cJSON> __c2tc_rhs = (replacement).clone();
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_next_read(&_Const(replacement));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -3697,12 +3734,12 @@ _Safe int cJSON_ReplaceItemViaPointer(const Ptr<cJSON> parent, const Ptr<cJSON> 
             __c2tc_cJSON_child_read(&_Const(parent)))) {
       {
         Ptr<cJSON> __c2tc_rhs = (replacement).clone();
-        c2tc_field_write(&_Const(replacement), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_prev_write(&_Const(replacement), __c2tc_rhs);
       }
     }
     {
       Ptr<cJSON> __c2tc_rhs = (replacement).clone();
-      c2tc_field_write(&_Const(parent), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_child_write(&_Const(parent), __c2tc_rhs);
     }
   } else { /*
             * To find the last item in array quickly, we use prev in array.
@@ -3712,7 +3749,7 @@ _Safe int cJSON_ReplaceItemViaPointer(const Ptr<cJSON> parent, const Ptr<cJSON> 
       {
         Ptr<cJSON> __c2tc_rhs = (replacement).clone();
         Ptr<cJSON> __c2tc_target = __c2tc_cJSON_prev_read(&_Const(replacement));
-        c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_next_write(&_Const __c2tc_target, __c2tc_rhs);
         c2tc_discard(__c2tc_target);
       }
     }
@@ -3720,7 +3757,7 @@ _Safe int cJSON_ReplaceItemViaPointer(const Ptr<cJSON> parent, const Ptr<cJSON> 
       {
         Ptr<cJSON> __c2tc_rhs = (replacement).clone();
         Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(parent));
-        c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
         c2tc_discard(__c2tc_target);
       }
     }
@@ -3728,11 +3765,11 @@ _Safe int cJSON_ReplaceItemViaPointer(const Ptr<cJSON> parent, const Ptr<cJSON> 
 
   {
     Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_next_write(&_Const(item), __c2tc_rhs);
   }
   {
     Ptr<cJSON> __c2tc_rhs = Ptr<cJSON>::null();
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_prev_write(&_Const(item), __c2tc_rhs);
   }
   cJSON_Delete((item).clone());
 
@@ -3767,7 +3804,7 @@ _Safe static int cjson_replace_item_in_object(
     Ptr<char> __c2tc_rhs = c2tc_reinterpret_cast_owned<unsigned char, char>(
         cjson_strdup(c2tc_reinterpret_cast<char, unsigned char>(&_Const(string)),
             c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get())));
-    c2tc_field_write(&_Const(replacement), __c2tc_cJSON_string_get_mut<cJSON>, __c2tc_rhs);
+    __c2tc_cJSON_string_write(&_Const(replacement), __c2tc_rhs);
   }
   if (__c2tc_cJSON_string_is_null(&_Const(replacement))) {
     int __c2tc_return_2 = ((cJSON_bool)0);
@@ -3803,7 +3840,7 @@ _Safe int cJSON_ReplaceItemInObjectCaseSensitive(Ptr<cJSON> object, Ptr<char> st
 _Safe Ptr<cJSON> cJSON_CreateNull(void) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 2));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 2));
   }
 
   Ptr<cJSON> __c2tc_return = item;
@@ -3813,7 +3850,7 @@ _Safe Ptr<cJSON> cJSON_CreateNull(void) {
 _Safe Ptr<cJSON> cJSON_CreateTrue(void) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 1));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 1));
   }
 
   Ptr<cJSON> __c2tc_return = item;
@@ -3823,7 +3860,7 @@ _Safe Ptr<cJSON> cJSON_CreateTrue(void) {
 _Safe Ptr<cJSON> cJSON_CreateFalse(void) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 0));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 0));
   }
 
   Ptr<cJSON> __c2tc_return = item;
@@ -3833,7 +3870,7 @@ _Safe Ptr<cJSON> cJSON_CreateFalse(void) {
 _Safe Ptr<cJSON> cJSON_CreateBool(int boolean) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, boolean ? (1 << 1) : (1 << 0));
+    __c2tc_cJSON_type_write(&_Const(item), boolean ? (1 << 1) : (1 << 0));
   }
 
   Ptr<cJSON> __c2tc_return = item;
@@ -3843,17 +3880,16 @@ _Safe Ptr<cJSON> cJSON_CreateBool(int boolean) {
 _Safe Ptr<cJSON> cJSON_CreateNumber(double num) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 3));
-    c2tc_field_write(&_Const(item), __c2tc_cJSON_valuedouble_get_mut<cJSON>, num);
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 3));
+    __c2tc_cJSON_valuedouble_write(&_Const(item), num);
 
     /* use saturation in case of overflow */
     if (num >= ((double)(2147483647))) {
-      c2tc_field_write_at<cJSON, int>(&_Const(item), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, 2147483647);
+      __c2tc_cJSON_valueint_write(&_Const(item), 2147483647);
     } else if (num <= (double)(-2147483647 - 1)) {
-      c2tc_field_write_at<cJSON, int>(&_Const(item), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, (-2147483647 - 1));
+      __c2tc_cJSON_valueint_write(&_Const(item), (-2147483647 - 1));
     } else {
-      c2tc_field_write_at<cJSON, int>(
-          &_Const(item), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, c2tc_float_to_int<int, double>(num));
+      __c2tc_cJSON_valueint_write(&_Const(item), c2tc_float_to_int<int, double>(num));
     }
   }
 
@@ -3867,13 +3903,13 @@ _Safe Ptr<cJSON> cJSON_CreateString(Ptr<char> string) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(
       c2tc_cached_global(&_Mut __c2tc_cjson_global_hooks_cache, __c2tc_cjson_global_hooks_get)));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 4));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 4));
     {
       Ptr<char> __c2tc_rhs = c2tc_reinterpret_cast_owned<unsigned char, char>(
           cjson_strdup(c2tc_reinterpret_cast<char, unsigned char>(&_Const(string)),
               c2tc_ptr_from_value_owned(
                   c2tc_cached_global(&_Mut __c2tc_cjson_global_hooks_cache, __c2tc_cjson_global_hooks_get))));
-      c2tc_field_write(&_Const(item), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_valuestring_write(&_Const(item), __c2tc_rhs);
     }
     if (__c2tc_cJSON_valuestring_is_null(&_Const(item))) {
       cJSON_Delete((item).clone());
@@ -3889,10 +3925,10 @@ _Safe Ptr<cJSON> cJSON_CreateString(Ptr<char> string) {
 _Safe Ptr<cJSON> cJSON_CreateStringReference(Ptr<char> string) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 4) | 256);
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 4) | 256);
     {
       Ptr<char> __c2tc_rhs = c2tc_ptr_from_any_owned<char>(cjson_cast_away_const((string).to_any()), nullptr);
-      c2tc_field_write(&_Const(item), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_valuestring_write(&_Const(item), __c2tc_rhs);
     }
   }
 
@@ -3903,13 +3939,13 @@ _Safe Ptr<cJSON> cJSON_CreateStringReference(Ptr<char> string) {
 _Safe Ptr<cJSON> cJSON_CreateObjectReference(Ptr<cJSON> child) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 6) | 256);
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 6) | 256);
     {
       Ptr<cJSON> __c2tc_rhs = c2tc_ptr_from_any_owned<cJSON>(
           cjson_cast_away_const(
               (child).to_any_with_repr(C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>()))),
           C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>()));
-      c2tc_field_write(&_Const(item), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_child_write(&_Const(item), __c2tc_rhs);
     }
   }
 
@@ -3920,13 +3956,13 @@ _Safe Ptr<cJSON> cJSON_CreateObjectReference(Ptr<cJSON> child) {
 _Safe Ptr<cJSON> cJSON_CreateArrayReference(Ptr<cJSON> child) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 5) | 256);
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 5) | 256);
     {
       Ptr<cJSON> __c2tc_rhs = c2tc_ptr_from_any_owned<cJSON>(
           cjson_cast_away_const(
               (child).to_any_with_repr(C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>()))),
           C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<__c2tc_cJSON_repr>()));
-      c2tc_field_write(&_Const(item), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_child_write(&_Const(item), __c2tc_rhs);
     }
   }
 
@@ -3940,13 +3976,13 @@ _Safe Ptr<cJSON> cJSON_CreateRaw(Ptr<char> raw) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(
       c2tc_cached_global(&_Mut __c2tc_cjson_global_hooks_cache, __c2tc_cjson_global_hooks_get)));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 7));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 7));
     {
       Ptr<char> __c2tc_rhs = c2tc_reinterpret_cast_owned<unsigned char, char>(
           cjson_strdup(c2tc_reinterpret_cast<char, unsigned char>(&_Const(raw)),
               c2tc_ptr_from_value_owned(
                   c2tc_cached_global(&_Mut __c2tc_cjson_global_hooks_cache, __c2tc_cjson_global_hooks_get))));
-      c2tc_field_write(&_Const(item), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_valuestring_write(&_Const(item), __c2tc_rhs);
     }
     if (__c2tc_cJSON_valuestring_is_null(&_Const(item))) {
       cJSON_Delete((item).clone());
@@ -3962,7 +3998,7 @@ _Safe Ptr<cJSON> cJSON_CreateRaw(Ptr<char> raw) {
 _Safe Ptr<cJSON> cJSON_CreateArray(void) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 5));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 5));
   }
 
   Ptr<cJSON> __c2tc_return = item;
@@ -3972,7 +4008,7 @@ _Safe Ptr<cJSON> cJSON_CreateArray(void) {
 _Safe Ptr<cJSON> cJSON_CreateObject(void) {
   Ptr<cJSON> item = cjson_New_Item(c2tc_ptr_from_value_owned(__c2tc_cjson_global_hooks_get()));
   if ((!((item).is_null()))) {
-    c2tc_field_write_at<cJSON, int>(&_Const(item), 24, __c2tc_cJSON_type_get_mut<cJSON>, (1 << 6));
+    __c2tc_cJSON_type_write(&_Const(item), (1 << 6));
   }
 
   Ptr<cJSON> __c2tc_return = item;
@@ -4003,7 +4039,7 @@ _Safe Ptr<cJSON> cJSON_CreateIntArray(Ptr<int> numbers, int count) {
     if (!i) {
       {
         Ptr<cJSON> __c2tc_rhs = (n).clone();
-        c2tc_field_write(&_Const(a), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_child_write(&_Const(a), __c2tc_rhs);
       }
     } else {
       cjson_suffix_object((p).clone(), (n).clone());
@@ -4015,7 +4051,7 @@ _Safe Ptr<cJSON> cJSON_CreateIntArray(Ptr<int> numbers, int count) {
     {
       Ptr<cJSON> __c2tc_rhs = (n).clone();
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(a));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -4047,7 +4083,7 @@ _Safe Ptr<cJSON> cJSON_CreateFloatArray(Ptr<float> numbers, int count) {
     if (!i) {
       {
         Ptr<cJSON> __c2tc_rhs = (n).clone();
-        c2tc_field_write(&_Const(a), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_child_write(&_Const(a), __c2tc_rhs);
       }
     } else {
       cjson_suffix_object((p).clone(), (n).clone());
@@ -4059,7 +4095,7 @@ _Safe Ptr<cJSON> cJSON_CreateFloatArray(Ptr<float> numbers, int count) {
     {
       Ptr<cJSON> __c2tc_rhs = (n).clone();
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(a));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -4091,7 +4127,7 @@ _Safe Ptr<cJSON> cJSON_CreateDoubleArray(Ptr<double> numbers, int count) {
     if (!i) {
       {
         Ptr<cJSON> __c2tc_rhs = (n).clone();
-        c2tc_field_write(&_Const(a), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_child_write(&_Const(a), __c2tc_rhs);
       }
     } else {
       cjson_suffix_object((p).clone(), (n).clone());
@@ -4103,7 +4139,7 @@ _Safe Ptr<cJSON> cJSON_CreateDoubleArray(Ptr<double> numbers, int count) {
     {
       Ptr<cJSON> __c2tc_rhs = (n).clone();
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(a));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -4135,7 +4171,7 @@ _Safe Ptr<cJSON> cJSON_CreateStringArray(Ptr<Ptr<char>> strings, int count) {
     if (!i) {
       {
         Ptr<cJSON> __c2tc_rhs = (n).clone();
-        c2tc_field_write(&_Const(a), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+        __c2tc_cJSON_child_write(&_Const(a), __c2tc_rhs);
       }
     } else {
       cjson_suffix_object((p).clone(), (n).clone());
@@ -4147,7 +4183,7 @@ _Safe Ptr<cJSON> cJSON_CreateStringArray(Ptr<Ptr<char>> strings, int count) {
     {
       Ptr<cJSON> __c2tc_rhs = (n).clone();
       Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(a));
-      c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+      __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
       c2tc_discard(__c2tc_target);
     }
   }
@@ -4186,19 +4222,16 @@ _Safe Ptr<cJSON> cJSON_Duplicate(Ptr<cJSON> item, int recurse) {
           }
         }
         /* Copy over all vars */
-        c2tc_field_write_at<cJSON, int>(
-            &_Const(newitem), 24, __c2tc_cJSON_type_get_mut<cJSON>, __c2tc_cJSON_type_read(&_Const(item)) & (~256));
-        c2tc_field_write_at(
-            &_Const(newitem), 40, __c2tc_cJSON_valueint_get_mut<cJSON>, __c2tc_cJSON_valueint_read(&_Const(item)));
-        c2tc_field_write(
-            &_Const(newitem), __c2tc_cJSON_valuedouble_get_mut<cJSON>, __c2tc_cJSON_valuedouble_read(&_Const(item)));
+        __c2tc_cJSON_type_write(&_Const(newitem), __c2tc_cJSON_type_read(&_Const(item)) & (~256));
+        __c2tc_cJSON_valueint_write(&_Const(newitem), __c2tc_cJSON_valueint_read(&_Const(item)));
+        __c2tc_cJSON_valuedouble_write(&_Const(newitem), __c2tc_cJSON_valuedouble_read(&_Const(item)));
         if ((!(__c2tc_cJSON_valuestring_is_null(&_Const(item))))) {
           {
             Ptr<char> __c2tc_rhs = c2tc_reinterpret_cast_owned<unsigned char, char>(cjson_strdup(
                 c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(item))),
                 c2tc_ptr_from_value_owned(
                     c2tc_cached_global(&_Mut __c2tc_cjson_global_hooks_cache, __c2tc_cjson_global_hooks_get))));
-            c2tc_field_write(&_Const(newitem), __c2tc_cJSON_valuestring_get_mut<cJSON>, __c2tc_rhs);
+            __c2tc_cJSON_valuestring_write(&_Const(newitem), __c2tc_rhs);
           }
           if (__c2tc_cJSON_valuestring_is_null(&_Const(newitem))) {
             {
@@ -4216,7 +4249,7 @@ _Safe Ptr<cJSON> cJSON_Duplicate(Ptr<cJSON> item, int recurse) {
                           c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(item))),
                           c2tc_ptr_from_value_owned(c2tc_cached_global(
                               &_Mut __c2tc_cjson_global_hooks_cache, __c2tc_cjson_global_hooks_get))));
-            c2tc_field_write(&_Const(newitem), __c2tc_cJSON_string_get_mut<cJSON>, __c2tc_rhs);
+            __c2tc_cJSON_string_write(&_Const(newitem), __c2tc_rhs);
           }
           if (__c2tc_cJSON_string_is_null(&_Const(newitem))) {
             {
@@ -4247,18 +4280,18 @@ _Safe Ptr<cJSON> cJSON_Duplicate(Ptr<cJSON> item, int recurse) {
                 /* If newitem->child already set, then crosswire ->prev and ->next and move on */
                 {
                   Ptr<cJSON> __c2tc_rhs = (newchild).clone();
-                  c2tc_field_write(&_Const(next), __c2tc_cJSON_next_get_mut<cJSON>, __c2tc_rhs);
+                  __c2tc_cJSON_next_write(&_Const(next), __c2tc_rhs);
                 }
                 {
                   Ptr<cJSON> __c2tc_rhs = (next).clone();
-                  c2tc_field_write(&_Const(newchild), __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+                  __c2tc_cJSON_prev_write(&_Const(newchild), __c2tc_rhs);
                 }
                 next = (newchild).clone();
               } else {
                 /* Set newitem->child and move to it */
                 {
                   Ptr<cJSON> __c2tc_rhs = (newchild).clone();
-                  c2tc_field_write(&_Const(newitem), __c2tc_cJSON_child_get_mut<cJSON>, __c2tc_rhs);
+                  __c2tc_cJSON_child_write(&_Const(newitem), __c2tc_rhs);
                 }
                 next = (newchild).clone();
               }
@@ -4279,7 +4312,7 @@ _Safe Ptr<cJSON> cJSON_Duplicate(Ptr<cJSON> item, int recurse) {
           {
             Ptr<cJSON> __c2tc_rhs = (newchild).clone();
             Ptr<cJSON> __c2tc_target = __c2tc_cJSON_child_read(&_Const(newitem));
-            c2tc_field_write(&_Const __c2tc_target, __c2tc_cJSON_prev_get_mut<cJSON>, __c2tc_rhs);
+            __c2tc_cJSON_prev_write(&_Const __c2tc_target, __c2tc_rhs);
             c2tc_discard(__c2tc_target);
           }
         }

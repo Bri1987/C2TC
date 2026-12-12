@@ -264,6 +264,7 @@ def main():
                                          ('d', -6, 'whose lifetime has ended')],
                 'pointer_byte_storage': [('d', -6, 'whose lifetime has ended'),
                     ('s', -6, 'whose lifetime has ended'), ('r', -6, 'whose lifetime has ended'),
+                    ('u', -6, 'integer address does not identify a live object'),
                     ('w', -6, 'pointer byte provenance'), ('m', -6, 'pointer byte provenance')],
                 'function_pointer_bytes': [('f', -6, 'pointer byte provenance'),
                     ('s', -6, 'function pointer byte type mismatch'),
@@ -276,7 +277,7 @@ def main():
                 'pointer_object_copy': [('o', -6, 'Read is out of bounds'),
                                         ('s', -6, 'whose lifetime has ended'),
                                         ('d', -6, 'whose lifetime has ended'),
-                                        ('b', -6, 'pointer byte provenance')],
+                                        ('b', -6, 'integer address does not identify a live object')],
                 'value_view_bytes': [('o', -6, 'Read is out of bounds'),
                     ('b', -6, 'pointer byte provenance'), ('s', -6, 'whose lifetime has ended'),
                     ('d', -6, 'whose lifetime has ended')],
@@ -620,14 +621,14 @@ def main():
                 assert '(p).is_null()' in compact, target
                 assert '(p).write(7)' in compact, target
                 assert '__c2tc_index=(ptrdiff_t)(1);(p).write_at(__c2tc_index,value)' in compact, target
-                assert 'c2tc_field_write_at<structItem,int>(&_Const(record),0,__c2tc_Item_value_get_mut<structItem>,11)' in compact, target
+                assert '__c2tc_Item_value_write(&_Const(record),11)' in compact, target
                 assert re.search(r'__c2tc_rhs=answer(?:_\d+)?\(\)', compact), target
             if name == 'global_identity' and model == 'refcount':
                 for var in ('values', 'rows', 'cell'):
                     assert re.search(rf'C2TC_DEFINE_GLOBAL_VALUE_NAMED\(\s*__c2tc_{var}_get\b', text), target
             if name == 'global_value_access' and model == 'refcount':
                 assert 'C2TC_WITH_VALUE_PTR_OWNED(' in text, target
-                assert 'c2tc_value_ptr_read_owned(' in text, target
+                assert 'c2tc_value_ptr_read_at_owned(' in text, target
             if name == 'void_roundtrip' and model == 'refcount':
                 assert text.count('c2tc_ptr_from_any_slot<') == 2, target
             if name == 'expressions':
@@ -863,14 +864,12 @@ def main():
                     assert re.search(r'Value<\s*int\s*>\s+value\s*=', text), target
                 assert not re.search(r'\b(?:C2TC_score|c2tc_score|rustls_score|c2tc_counter)_\b', text), target
             if name == 'field_pointer_write' and model == 'refcount':
-                assert 'c2tc_field_write(' in text, target
+                assert '__c2tc_Node_child_write(' in text, target
             if name == 'field_value_write' and model == 'refcount':
                 for field in ('number', 'small', 'flag', 'fraction', 'phase', 'state', 'plain', 'hooks'):
-                    operation = 'c2tc_field_write_at' if field in ('number', 'small', 'flag') else 'c2tc_field_write'
-                    inferred = field in ('state', 'plain', 'hooks')
-                    call = operation + (r'\(' if inferred else r'<Fields, ')
-                    assert re.search(call + r'[^;]+_Fields_' + field + r'_get_mut<', text), target
-                assert 'c2tc_field_write_at(' in text, target
+                    writer = '__c2tc_Fields_' + field + '_write'
+                    assert text.count(writer + '(') >= 2, (target, writer)
+                assert 'c2tc_field_write_at<Fields, AnyPtr>' in text, target
             if name == 'field_null' and model == 'refcount':
                 assert re.search(r'\b__c2tc_\w+_is_null(?:_value)?\(', text), target
                 assert not re.search(r'c2tc_ptr_is_null_owned(?:<Ptr<[^>]+>>)?\(\s*__c2tc_\w+_read', text), target
@@ -1025,7 +1024,7 @@ def main():
         run([*converter, '--file', source, '--o', target, '--rules', args.rules,
              '--pretty', '--source-lines'], out / 'source-lines-nested.log')
         mapped = [(filename, number) for line, filename, number in locations(target)
-                  if 'c2tc_ptr_read_owned(' in line or '_value_read(' in line]
+                  if 'c2tc_ptr_read_at_owned(' in line or '_value_read(' in line]
         assert mapped == [(str(source), 3), (str(source), 4)], (target, mapped)
 
         source = SECURITY_SOURCES['t01_uaf'].resolve()
@@ -1033,7 +1032,7 @@ def main():
         run([*converter, '--file', source, '--o', target, '--rules', args.rules,
              '--pretty', '--source-lines'], out / 'source-lines-t01.log')
         assert 'c2tc_ptr_with_source_size(' in target.read_text(), target
-        assert any('c2tc_ptr_read_owned(' in line and
+        assert any('c2tc_ptr_read_at_owned(' in line and
                    filename == str(source) and number == 31
                    for line, filename, number in locations(target)), target
         results.append('source-lines/refcount')
@@ -1930,8 +1929,7 @@ def main():
         run([native], out / 'union-shared-native.run.log')
         extra_native_oracles += 1
         for model in models:
-            targets = [translate(source, model, source.stem)[0] for source in shared_sources]
-            compile_run(targets[0], 0, [], extra_sources=targets[1:])
+            compile_shared_case(shared_sources, model, 'union-shared')
             extra_target_executables += 1
             results.append(f'union-shared/{model}')
         # 一个单元只见不透明声明，另一个提供定义；合并后必须使用完整定义。

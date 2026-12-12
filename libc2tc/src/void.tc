@@ -84,11 +84,36 @@ _Safe Ptr<unsigned char> AnyPtr::as_bytes(const This * _Borrow this) {
     return result;
 }
 
-// 源 C 字符串的 Ptr<char> 可直接按字符访问。
+// A single uintptr_t has no fragment storage. Arrays must retain fragments
+// so that partial copies can be reassembled before decoding a pointer.
+_Safe static _Bool c2tc_address_word(const AnyPtrState *_Borrow state) {
+    enum PtrTag tag = state->stored_pointer()->kind.tag();
+    return (tag == PtrStackSingle || tag == PtrHeapSingle) &&
+        state->matches_type_token(c2tc_any_type_token<uintptr_t>);
+}
+
 _Safe void AnyPtr::memcpy(const This *_Borrow this, const AnyPtr *_Borrow src, size_t length) {
     const AnyPtrState *_Borrow _Nullable dst = this->borrow_state();
     const AnyPtrState *_Borrow _Nullable source = src->borrow_state();
-    if (dst != nullptr && source != nullptr) { dst->memcpy(source, length); return; }
+    if (dst != nullptr && source != nullptr) {
+        if (length == sizeof(uintptr_t)) {
+            if (source->has_slots() && c2tc_address_word(dst)) {
+                Ptr<AnyPtr> slot = source->as_slots();
+                AnyPtr value = slot.read();
+                Ptr<uintptr_t> word = c2tc_any_recover_checked<uintptr_t>(dst);
+                word.write(value.to_int());
+                return;
+            }
+            if (dst->has_slots() && c2tc_address_word(source)) {
+                Ptr<uintptr_t> word = c2tc_any_recover_checked<uintptr_t>(source);
+                Ptr<AnyPtr> slot = dst->as_slots();
+                slot.write(AnyPtr::from_int(word.read()));
+                return;
+            }
+        }
+        dst->memcpy(source, length);
+        return;
+    }
     Ptr<unsigned char> left = this->as_bytes(), right = src->as_bytes();
     left.memcpy(&_Const right, length);
 }
@@ -312,6 +337,9 @@ _Safe AnyPtr AnyPtr::from_int(size_t value) {
             }
         }
     }
+    return AnyPtr::address_only(value);
+}
+_Safe AnyPtr AnyPtr::address_only(size_t value) {
     Ptr<unsigned char> pointer = Ptr<unsigned char>::address_only(value);
     AnyPtr result = pointer.to_any();
     return result;

@@ -428,6 +428,23 @@ _Safe Ptr<T> c2tc_ptr_from_any_slot<T>(const Value<AnyPtr> *_Borrow slot) {
     return result;
 }
 
+_Safe AnyPtr AnyPtr::address_only(size_t value);
+
+// Rebuilding a record can precede the first write to a pointer field.
+// Preserve raw bits without resolving them to a live object. Even one
+// tracked byte requires the normal, complete pointer representation.
+_Safe T c2tc_decode_pointer_field<T, Bytes>(const C2TCByteRepr<T> *_Borrow repr, Bytes bytes,
+    C2TCValueConvert<size_t, T> address_only) {
+    if constexpr (is_same<Bytes, C2TCObjectSlice>()) {
+        if (!bytes.has_provenance()) {
+            size_t bits = c2tc_byte_repr_decode<size_t>(nullptr, bytes);
+            T value = address_only(bits); return value;
+        }
+    }
+    T result = c2tc_byte_repr_from<T>(repr, bytes);
+    return result;
+}
+
 // 对象指针的 C 表示携带原句柄来源，不复制 Ptr/AnyPtr 的目标控制块。
 _Safe void c2tc_pointer_to_object<T, Repr>(const Ptr<T> *_Borrow value, C2TCObjectSliceMut out) {
     C2TCByteRepr<T> pointee = c2tc_byte_repr_ops<Repr>();
@@ -458,6 +475,10 @@ static inline _Safe void c2tc_any_to_object(const AnyPtr *_Borrow value, C2TCObj
     out.pointer(value->clone());
 }
 static inline _Safe AnyPtr c2tc_any_from_object(C2TCObjectSlice bytes) {
+    if (bytes.fragments != nullptr && !bytes.has_provenance()) {
+        size_t bits = c2tc_byte_repr_decode<size_t>(nullptr, bytes);
+        AnyPtr raw = AnyPtr::address_only(bits); return raw;
+    }
     AnyPtr value = bytes.pointer(); return value;
 }
 static inline _Safe void c2tc_any_to_bytes(const AnyPtr *_Borrow value, SliceMut<unsigned char> out) {

@@ -20,7 +20,7 @@ static void bump_counter(struct Counter *counter) { counter->count += 3; }
 /* Runtime entry names must not capture ordinary source functions. */
 static int c2tc_store(int value) { return value + 1; }
 static int c2tc_field_write(int value) { return value + 4; }
-static int c2tc_value_ptr_read_owned(int value) { return value + 2; }
+static int c2tc_value_ptr_read_at_owned(int value) { return value + 2; }
 static int C2TC_WRITE_VALUE_FIELD_OWNED(int value) { return value + 3; }
 
 int main(void) {
@@ -45,7 +45,7 @@ int main(void) {
         || *methods.pointer != 7 || methods.c2tc_encode_object != 2
         || methods.c2tc_decode_object != 3 || size != 4
         || status.code != 3 || Ticket.count != 4
-        || c2tc_store(7) != 8 || c2tc_value_ptr_read_owned(7) != 9
+        || c2tc_store(7) != 8 || c2tc_value_ptr_read_at_owned(7) != 9
         || c2tc_field_write(7) != 11
         || C2TC_WRITE_VALUE_FIELD_OWNED(7) != 10
         || C2TC_score != 3 || c2tc_score != 4 || rustls_score != 5;

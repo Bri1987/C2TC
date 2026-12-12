@@ -1,3 +1,5 @@
+#include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,6 +18,21 @@ static int *stack_pointer(void) {
 
 int main(int argc, char **argv) {
     int value = 19;
+    struct Item filled;
+    memset(&filled, 0xff, sizeof filled);
+    filled.number = 1;
+    filled.pointer = &value;
+    filled.next = NULL;
+    if (filled.number != 1 || *filled.pointer != 19 || filled.next) return 10;
+
+    // Reuse a byte buffer after part of the old pointer has been overwritten.
+    unsigned char *buffer = allocate(sizeof filled);
+    memcpy(buffer, &filled, sizeof filled);
+    memset(buffer + offsetof(struct Item, pointer), 0xff, sizeof(int *) / 2);
+    struct Item *reuse = (struct Item *)buffer;
+    reuse->pointer = &value;
+    if (reuse->number != 1 || *reuse->pointer != 19 || reuse->next) return 11;
+    free(buffer);
     struct Item *heap = allocator(2 * sizeof *heap);
     heap[0].number = 7;
     heap[0].pointer = &value;
@@ -70,6 +87,15 @@ int main(int argc, char **argv) {
         if (argv[1][0] == 'd') { free(heap); return heap[0].number; }
         if (argv[1][0] == 's') return *stack_pointer();
         if (argv[1][0] == 'r') return heap[1].next->number;
+        if (argv[1][0] == 'u') {
+            // Even the bits of a registered address do not give a raw record
+            // field permission to access the object.
+            uintptr_t address = (uintptr_t)&value;
+            unsigned char raw[sizeof filled] = {0};
+            memcpy(raw + offsetof(struct Item, pointer), &address, sizeof address);
+            memcpy(&filled, raw, sizeof filled);
+            return *filled.pointer;
+        }
         if (argv[1][0] == 'w') {
             fragments[0] = 255;
             memcpy(&result, fragments, sizeof result);

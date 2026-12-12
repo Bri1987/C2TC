@@ -49,7 +49,10 @@ int main(int argc, char **argv) {
             free(heap);
             return *copy;
         }
-        if (argv[1][0] == 'b') memset(&dest, 255, sizeof dest);
+        if (argv[1][0] == 'b') {
+            memset(&dest, 255, sizeof dest);
+            return *dest.pointer;
+        }
         return 90;
     }
     memset(&dest, 0, sizeof dest);

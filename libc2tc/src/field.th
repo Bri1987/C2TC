@@ -622,18 +622,22 @@ _Safe void c2tc_field_write<S, T>(const Ptr<S> *_Borrow base, C2TCFieldGetMut<S,
     C2TCFieldWriteContext<S, T> context = { .get = get, .value = value };
     c2tc_ptr_with_mut<S, void, C2TCFieldWriteContext<S, T>>(base, c2tc_field_store<S, T>, &_Mut context);
 }
-// A field write into a byte-backed record touches only the field's source bytes.
+// Encode just the overwritten field. Reused storage may still contain
+// fragments of unrelated pointers, which must not be decoded as a record.
 _Safe void c2tc_field_write_at<S, T>(const Ptr<S> *_Borrow base, size_t field,
-    C2TCFieldGetMut<S, T> get, T value) {
+    C2TCFieldGetMut<S, T> get, T value, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
     if (base->is_reinterpreted()) {
         size_t offset = 0;
         OriginalAlloc allocation = base->original_alloc(nullptr, &_Mut offset);
         if (allocation.can_overwrite_byte()) {
             size_t width = c2tc_reinterpreted_access_width(allocation.byte_length(), offset, base->element_size());
-            c2tc_original_check_range(width, field, sizeof(T), "Write is out of bounds for this field.");
+            size_t size = c2tc_byte_repr_size<T>(repr);
+            c2tc_original_check_range(width, field, size, "Write is out of bounds for this field.");
             unsigned char storage[sizeof(T)];
-            c2tc_scalar_to_bytes<T>(&_Const value, (SliceMut<unsigned char>){ &_Mut storage[0], sizeof(T) });
-            allocation.write_bytes(offset + field, (Slice<unsigned char>){ &_Const storage[0], sizeof(T) });
+            C2TCByteProvenance fragments = C2TCByteProvenance::empty();
+            C2TCObjectSliceMut out = { { &_Mut storage[0], sizeof(T) }, &_Mut fragments, 0 };
+            c2tc_byte_repr_encode<T>(repr, &_Const value, out.sub_mut(0, size));
+            allocation.write_object(offset + field, out.sub(0, size));
             return;
         }
     }

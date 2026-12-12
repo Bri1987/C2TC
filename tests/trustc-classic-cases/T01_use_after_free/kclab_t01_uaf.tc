@@ -80,8 +80,8 @@ _Safe static int kclab_reclaim_audit_completion_1(Ptr<kclab_reclaim_audit_ticket
     return __c2tc_return_0;
   }
 
-  int __c2tc_return_1 = c2tc_ptr_read_owned<int>(
-      __c2tc_field_kclab_reclaim_audit_ticket_144_completion_snapshot_read(&_Const(ticket)));
+  int __c2tc_return_1 = c2tc_ptr_read_at_owned<int>(
+      __c2tc_field_kclab_reclaim_audit_ticket_144_completion_snapshot_read(&_Const(ticket)), 0);
   return __c2tc_return_1;
 }
 

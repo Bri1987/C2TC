@@ -242,6 +242,7 @@ private:
   llvm::Expected<FieldSelection> SelectField(AccessInfo access,
                                              llvm::ArrayRef<SourceEdit> edits);
   std::string FieldHelper(const AccessInfo &access);
+  std::string FieldWriter(const AccessInfo &access, const std::string &helper);
   llvm::Expected<std::string> Render(RecordDefinition record,
                                      clang::CharSourceRange range,
                                      llvm::ArrayRef<SourceEdit> edits);

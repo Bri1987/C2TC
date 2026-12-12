@@ -241,19 +241,22 @@ llvm::Expected<std::string> Emitter::Render(Signature signature,
       if (!access.UsesFieldHelper(types_))
         continue;
       auto helper = FieldHelper(access);
-      if (!field_helpers_.insert(helper).second)
-        continue;
-      support_.RequireHeader("rc.th");
-      support_.RequireHeader("libc2tc_macros.th");
-      prefix += support_.DefineOnce(
-          helper,
-          llvm::formatv(
-              "C2TC_DEFINE_FIELD_PLACE{0}({1}, ({2}), ({3}), {4})\n",
-              access.place->getType()->isFunctionPointerType() ? "_FNPTR" : "",
-              helper, GetUnboxedTypeAsString(access.record),
-              GetUnboxedTypeAsString(access.place->getType()),
-              FieldPath(access))
-              .str());
+      if (field_helpers_.insert(helper).second) {
+        support_.RequireHeader("rc.th");
+        support_.RequireHeader("libc2tc_macros.th");
+        prefix += support_.DefineOnce(
+            helper,
+            llvm::formatv(
+                "C2TC_DEFINE_FIELD_PLACE{0}({1}, ({2}), ({3}), {4})\n",
+                access.place->getType()->isFunctionPointerType() ? "_FNPTR" : "",
+                helper, GetUnboxedTypeAsString(access.record),
+                GetUnboxedTypeAsString(access.place->getType()),
+                FieldPath(access))
+                .str());
+      }
+      if (access.UsesFieldWrite(types_) &&
+          field_helpers_.insert(helper + "_write").second)
+        prefix += FieldWriter(access, helper);
     }
     for (auto *global : signature.body->forward_globals) {
       support_.RequireHeader("static_storage.th");

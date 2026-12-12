@@ -360,6 +360,13 @@ std::string Emitter::PointerValueConversion(clang::QualType from,
           .str();
     }
   }
+  if (from->getPointeeType()->isArithmeticType() &&
+      to->getPointeeType()->isArithmeticType()) {
+    support_.RequireHeader("rc.th");
+    return llvm::formatv("c2tc_reinterpret_cast_owned<{0}, {1}>",
+                         ConvertPointeeType(from), ConvertPointeeType(to))
+        .str();
+  }
   auto key = std::make_pair(from.getCanonicalType(), to.getCanonicalType());
   auto [found, inserted] = pointer_casts_.try_emplace(
       key, names_.Helper(
@@ -542,10 +549,10 @@ std::string Emitter::ConvertVariadicArg(clang::QualType type,
   if (type->isVoidPointerType())
     return "VaArg::from_any(" + value + ")";
   if (type->isPointerType())
-    return llvm::formatv(
-               "VaArg::from_any({0}({1}))",
-               PointerValueConversion(type, names_.context().VoidPtrTy), value)
-        .str();
+    return "VaArg::from_any(" +
+           BuildPointerCastCall(type, names_.context().VoidPtrTy,
+                                AccessReceiver::Temporary, std::move(value)) +
+           ")";
   if (type->isRecordType())
     return "(" + value + ").to_va_arg()";
   return llvm::formatv("c2tc_va_from_{0}<{1}>({2})",
@@ -643,11 +650,9 @@ std::string Emitter::ReadVariadicArgument(clang::QualType type,
   else if (type->isVoidPointerType())
     reader = "c2tc_va_get_any";
   else if (type->isPointerType())
-    return llvm::formatv(
-               "{0}({1}<AnyPtr>({2}, c2tc_va_get_any))",
-               PointerValueConversion(names_.context().VoidPtrTy, type),
-               take, cursor)
-        .str();
+    return BuildPointerCastCall(
+        names_.context().VoidPtrTy, type, AccessReceiver::Temporary,
+        llvm::formatv("{0}<AnyPtr>({1}, c2tc_va_get_any)", take, cursor).str());
   else if (auto *record = type->getAsRecordDecl())
     reader = LayoutType(*record) + "::get_va_arg";
   else
@@ -1525,34 +1530,21 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
         return "c2tc_clone(&_Const (" + place + "))";
       return llvm::formatv("({0}).clone()", place).str();
     }
-    if (!index.empty()) {
-      if (access.receiver == AccessReceiver::Local)
-        return llvm::formatv("({0}).read_at({1})", place, index).str();
-      // Keep scalar reads on the live slot when evaluating the index cannot
-      // replace that pointer. Effectful indices still capture an owned Ptr
-      // before the indexed access, without holding a slot borrow across them.
-      if (type->isRealType() && !type.isVolatileQualified() &&
-          !access.index->HasSideEffects(names_.context())) {
-        if (access.receiver == AccessReceiver::Slot)
-          return "c2tc_value_ptr_read_at(&_Const (" + place + "), " + index +
-                 ")";
-        if (access.receiver == AccessReceiver::StaticSlot)
-          return "c2tc_value_ptr_read_at_owned(" + place + ", " + index + ")";
-      }
-      auto base = CopyPointer(place, access.receiver);
-      return "c2tc_ptr_read_at_owned(" + base + ", " + index + ")";
+    if (access.receiver == AccessReceiver::Local)
+      return index.empty() ? "(" + place + ").read()"
+                           : "(" + place + ").read_at(" + index + ")";
+    // Capture the pointer before evaluating an index that may replace it.
+    if (index.empty() || (type->isRealType() && !type.isVolatileQualified() &&
+                          !access.index->HasSideEffects(names_.context()))) {
+      if (index.empty())
+        index = "0";
+      if (access.receiver == AccessReceiver::Slot)
+        return "c2tc_value_ptr_read_at(&_Const (" + place + "), " + index + ")";
+      if (access.receiver == AccessReceiver::StaticSlot)
+        return "c2tc_value_ptr_read_at_owned(" + place + ", " + index + ")";
     }
-    switch (access.receiver) {
-    case AccessReceiver::Local:
-      return "(" + place + ").read()";
-    case AccessReceiver::Slot:
-      return "c2tc_value_ptr_read(&_Const (" + place + "))";
-    case AccessReceiver::StaticSlot:
-      return "c2tc_value_ptr_read_owned(" + place + ")";
-    case AccessReceiver::Temporary:
-      return "c2tc_ptr_read_owned(" + place + ")";
-    }
-    llvm_unreachable("[C2TC-INTERNAL] unknown pointer receiver");
+    return "c2tc_ptr_read_at_owned(" +
+           CopyPointer(std::move(place), access.receiver) + ", " + index + ")";
   case AccessKind::Write: {
     if (access.bit_field)
       return WriteBitField(access, place, index, *field, edits);
@@ -2133,27 +2125,14 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
   if (access.UsesFieldWrite(types_)) {
     support_.RequireHeader("field.th");
     auto root = GetUnboxedTypeAsString(access.record);
-    auto getter = FieldHelper(access) + "_get_mut<" + root + ">";
-    std::string operation = "c2tc_field_write";
-    std::string coordinate;
-    if (access.WritesIntegerField()) {
-      operation = "c2tc_field_write_at";
-      coordinate = llvm::formatv("{0}, ", FieldOffset(access)).str();
-    }
+    auto writer = FieldHelper(access) + "_write";
     auto *assignment = clang::cast<clang::BinaryOperator>(access.operation);
     const bool direct = !access.result_used &&
                         access.receiver == AccessReceiver::Local &&
                         index.empty() && !OwnsValue(access.place->getType()) &&
                         !assignment->getRHS()->HasSideEffects(names_.context());
-    // A simple load and __c2tc_rhs already have the field type. Other
-    // direct expressions may need a conversion, e.g. 0 to unsigned long.
-    const auto *load =
-        clang::dyn_cast<clang::ImplicitCastExpr>(assignment->getRHS());
-    if (direct && (!load || load->getCastKind() != clang::CK_LValueToRValue))
-      operation += "<" + root + ", " + type + ">";
     auto write = [&](const std::string &pointer, const std::string &value) {
-      return operation + "(" + pointer + ", " + coordinate + getter + ", " +
-             value + ")";
+      return writer + "(" + pointer + ", " + value + ")";
     };
     if (direct) {
       auto expression = write("&_Const (" + place + ")", rhs);

@@ -28,7 +28,7 @@ int main(void) {
                             9, 10, 11, 12, 13, 14, 15, 16,
                             17, 18, 19, 20, 21, 22, 23, 24, 25, 26};
     int Ptr = 1, Ptr_ = 2, int32_t = 3;
-    int C2TCFn0 = 4, C2TCFn0_ = 5, c2tc_ptr_read_owned = 6;
+    int C2TCFn0 = 4, C2TCFn0_ = 5, c2tc_ptr_read_at_owned = 6;
     int BorrowRef = 7, BorrowMut = 8, C2TCStrongRoot = 9;
     int (*call)(void) = get_value;
     int *pointer = &Ptr;
@@ -37,7 +37,7 @@ int main(void) {
         || value.let != 7 || value.let_ != 8
         || operator(8) != 9 || operator_(8) != 10 || constexpr != 10
         || *pointer != 1 || Ptr_ != 2 || int32_t != 3
-        || call() != 7 || C2TCFn0 != 4 || C2TCFn0_ != 5 || c2tc_ptr_read_owned != 6
+        || call() != 7 || C2TCFn0 != 4 || C2TCFn0_ != 5 || c2tc_ptr_read_at_owned != 6
         || BorrowRef != 7 || BorrowMut != 8 || C2TCStrongRoot != 9
         || value.clone != 9 || value.clone_ != 10
         || value.default_value != 11 || value.byte_repr != 12 || value.record != 13

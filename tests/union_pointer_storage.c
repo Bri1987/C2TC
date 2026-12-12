@@ -23,6 +23,9 @@ static int *expired(void) {
 }
 
 int main(int argc, char **argv) {
+    // A sentinel may be copied without ever dereferencing it.
+    union Choice sentinel = {.pointer = (int *)1};
+    if (copy(sentinel).pointer != (int *)1) return 7;
     int values[2] = {17, 23};
     union Choice choice = {.pointer = values};
     if (*choice.pointer != 17 || choice.erased != values || make(values).pointer != values) return 1;

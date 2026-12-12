@@ -10,7 +10,21 @@ static void *once(void *pointer) { ++calls; return pointer; }
 static uintptr_t identity(uintptr_t value) { return value; }
 static uintptr_t expired(void) { int local = 7; return (uintptr_t)&local; }
 
+static void *align_word(void *p) {
+    uintptr_t bits;
+    memcpy(&bits, &p, sizeof bits);
+    bits = (bits + sizeof(uintptr_t) - 1) & ~(uintptr_t)(sizeof(uintptr_t) - 1);
+    memcpy(&p, &bits, sizeof p);
+    return p;
+}
+
 int main(int argc, char **argv) {
+    uintptr_t words[3] = {0};
+    uintptr_t *aligned = align_word((unsigned char *)words + 1);
+    if (aligned != words + 1 || align_word(NULL)) return 30;
+    *aligned = 42;
+    if (words[1] != 42) return 31;
+
     int x = 17, y = 23;
     uintptr_t a = (uintptr_t)once(&x), b = (uintptr_t)&y;
     if (calls != 1 || a == 0 || a == b || a != (uintptr_t)&x) return 1;

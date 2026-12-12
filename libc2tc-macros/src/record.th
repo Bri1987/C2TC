@@ -32,8 +32,11 @@
     }
 #define C2TC_LOCATE_MUT_EmptyArray C2TC_LOCATE_MUT_Leaf
 #define C2TC_LEN_Leaf(field_type, name, start, width)
+#define C2TC_LOCATE_Pointer C2TC_LOCATE_Leaf
 #define C2TC_LOCATE_FunctionPointer C2TC_LOCATE_Leaf
+#define C2TC_LOCATE_MUT_Pointer C2TC_LOCATE_MUT_Leaf
 #define C2TC_LOCATE_MUT_FunctionPointer C2TC_LOCATE_MUT_Leaf
+#define C2TC_LEN_Pointer C2TC_LEN_Leaf
 #define C2TC_LEN_FunctionPointer C2TC_LEN_Leaf
 // The converter uses a concrete qualified lvalue while borrowing its parent.
 // A raw offset lookup cannot restore that qualifier.
@@ -65,6 +68,7 @@
 #define C2TC_RECORD_AT_Leaf(field_type, name, start, width)
 #define C2TC_RECORD_AT_Array C2TC_RECORD_AT_Leaf
 #define C2TC_RECORD_AT_EmptyArray C2TC_RECORD_AT_Leaf
+#define C2TC_RECORD_AT_Pointer C2TC_RECORD_AT_Leaf
 #define C2TC_RECORD_AT_FunctionPointer C2TC_RECORD_AT_Leaf
 #define C2TC_RECORD_AT_Volatile C2TC_RECORD_AT_Leaf
 #define C2TC_RECORD_AT_BitField C2TC_RECORD_AT_Leaf

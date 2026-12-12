@@ -2425,15 +2425,14 @@ _Safe ptrdiff_t c2tc_checked_offset<T, _Bool Negate>(T value) {
     return result;
 }
 
-// TrustC 适配：临时 Ptr 按值交接，不遗漏析构。
-_Safe Ptr<T> c2tc_ptr_offset_by_owned<T>(Ptr<T> pointer, ptrdiff_t delta) {
-    Ptr<T> result = pointer.offset_by(delta);
-    return result;
-}
-
 // 普通分支使用元素偏移。
 _Safe void Ptr<T>::advance(This * _Borrow this, ptrdiff_t delta) {
     this->offset = this->offset + (size_t)delta * this->elem_step();
+}
+
+_Safe Ptr<T> c2tc_ptr_offset_by_owned<T>(Ptr<T> pointer, ptrdiff_t delta) {
+    pointer.advance(delta);
+    return pointer;
 }
 
 _Safe ptrdiff_t Ptr<T>::difference(const This * _Borrow this,
@@ -2621,24 +2620,9 @@ _Safe void Ptr<T>::write(const This * _Borrow this, T value) {
     this->kind.write(this->offset, value);
 }
 
-// TrustC 适配：按值消费临时 Ptr，读取后正常析构。
-_Safe T c2tc_ptr_read_owned<T>(Ptr<T> pointer) {
-    T value = pointer.read();
-    return value;
-}
-
 // 消费临时句柄并直接索引，不为单次读取复制一个偏移后的 Ptr。
 _Safe T c2tc_ptr_read_at_owned<T>(Ptr<T> pointer, ptrdiff_t index) {
     T value = pointer.read_at(index);
-    return value;
-}
-
-_Safe T c2tc_value_ptr_read<T>(const Value<Ptr<T>> *_Borrow owner) {
-    RefImmut<Ptr<T>> guard = owner->deref()->borrow_immut();
-    return guard.deref()->read();
-}
-_Safe T c2tc_value_ptr_read_owned<T>(Value<Ptr<T>> owner) {
-    T value = c2tc_value_ptr_read<T>(&_Const owner);
     return value;
 }
 
@@ -2673,7 +2657,7 @@ _Safe T c2tc_ptr_indirect_read<T>(const Ptr<Ptr<T>> *_Borrow slot, ptrdiff_t ind
         c2tc_discard<C2TCSliceStrong>(owner);
         return copy.read();
     }
-    return c2tc_ptr_read_owned<T>(slot->read_at(index));
+    return c2tc_ptr_read_at_owned<T>(slot->read_at(index), 0);
 }
 
 // 字节重解释与容器退化
