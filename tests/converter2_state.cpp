@@ -1037,6 +1037,20 @@ int main() {
   Check(TargetIdentifier("c2tc_ptr_storage_address") ==
             "c2tc_ptr_storage_address_",
         "runtime helper names are reserved");
+  for (auto name :
+       {"c2tc_checked_offset", "c2tc_missing_return", "c2tc_value_write",
+        "c2tc_value_postfix_inc_owned", "refcount_memcpy"})
+    Check(IsRuntimeFunction(name) &&
+              TargetIdentifier(name) == std::string(name) + "_",
+          "runtime functions share the identifier table");
+  for (auto name :
+       {"C2TC_WITH_MUT", "C2TCByteProvenance", "RcSlot", "c2tc_read_context"})
+    Check(!IsRuntimeFunction(name) &&
+              TargetIdentifier(name) == std::string(name) + "_",
+          "runtime macros, types and globals are not functions");
+  Check(TargetIdentifier("c2tc_checked_offset_") == "c2tc_checked_offset__" &&
+            TargetIdentifier("c2tc_score") == "c2tc_score",
+        "only runtime names and their underscore suffixes are escaped");
   {
     UnitComposition composition({"example.c", "support.c"});
     UnitInterface interface;

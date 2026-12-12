@@ -82,6 +82,13 @@ enum class AccessPath {
   CheckedPointer
 };
 enum class AccessReceiver { Temporary, Local, Slot, StaticSlot };
+enum class FieldAccessKind { None, Read, Write };
+
+inline bool IsPointerSlot(AccessReceiver receiver) {
+  return receiver == AccessReceiver::Slot ||
+         receiver == AccessReceiver::StaticSlot;
+}
+
 using ProjectionStep =
     std::variant<const clang::FieldDecl *, const clang::ArraySubscriptExpr *>;
 
@@ -124,37 +131,35 @@ struct AccessInfo {
     return type->isIntegerType() && !type->isEnumeralType();
   }
 
-  bool UsesFieldWrite(const TypeFacts &types) const {
-    if (bit_field || kind != AccessKind::Write ||
-        path != AccessPath::CheckedPointer ||
-        (index && !WritesIntegerField()) || union_member ||
+  FieldAccessKind ClassifyFieldAccess(const TypeFacts &types) const {
+    if (live_volatile_field || bit_field || union_member ||
         projection.empty() || has_projected_index ||
-        place->getType().hasQualifiers() || !FieldHelperTypeIsVisible(types))
-      return false;
-    // Native values have no owned payload to destroy; Ptr/AnyPtr replacement
-    // only releases pointer metadata. Keep owning records, mapped handles and
-    // function-pointer signatures on their existing cleanup/copy paths.
-    auto type = place->getType();
-    auto value = types.lookup(type);
-    return value == ValueRepresentation::CheckedPointer ||
-           (value == ValueRepresentation::Native &&
-            (type->isArithmeticType() || type->isEnumeralType() ||
-             type->isRecordType()));
-  }
+        path == AccessPath::FixedArrayElement ||
+        path == AccessPath::DirectProjection ||
+        !FieldHelperTypeIsVisible(types))
+      return FieldAccessKind::None;
 
-  bool UsesFieldHelper(const TypeFacts &types) const {
-    // The bit-field is accessed on the borrowed record and has no address.
-    if (live_volatile_field || bit_field)
-      return false;
-    return UsesFieldWrite(types) ||
-           ((kind == AccessKind::Read || kind == AccessKind::IsNull) &&
-            !union_member && !projection.empty() && !has_projected_index &&
-            path != AccessPath::FixedArrayElement &&
-            path != AccessPath::DirectProjection &&
-            FieldHelperTypeIsVisible(types) &&
-            (path != AccessPath::ManagedObject ||
-             (types.lookup(place->getType()) != ValueRepresentation::Native &&
-              !place->getType()->isFunctionPointerType())));
+    const auto type = place->getType();
+    const auto value = types.lookup(type);
+    if (kind == AccessKind::Read || kind == AccessKind::IsNull) {
+      if (path == AccessPath::ManagedObject &&
+          (value == ValueRepresentation::Native ||
+           type->isFunctionPointerType()))
+        return FieldAccessKind::None;
+      return FieldAccessKind::Read;
+    }
+
+    // Only integer fields support indexed writes. Owning records, mapped
+    // handles and function pointers need their own cleanup or copy paths.
+    if (kind != AccessKind::Write || path != AccessPath::CheckedPointer ||
+        type.hasQualifiers() || (index && !WritesIntegerField()))
+      return FieldAccessKind::None;
+    if (value == ValueRepresentation::CheckedPointer ||
+        (value == ValueRepresentation::Native &&
+         (type->isArithmeticType() || type->isEnumeralType() ||
+          type->isRecordType())))
+      return FieldAccessKind::Write;
+    return FieldAccessKind::None;
   }
 };
 
@@ -335,8 +340,13 @@ struct FunctionAnalysis {
   bool lower_jumps = false;
   bool owns_varargs = false;
 
-  // 按声明身份找结果；不属于本次函数分析的声明返回 nullptr。
+  // Keep indices rather than pointers while the object vector grows.
+  void AddObject(ObjectInfo object);
+  ObjectInfo *FindObject(const clang::VarDecl *decl);
   const ObjectInfo *FindObject(const clang::VarDecl *decl) const;
+
+private:
+  llvm::DenseMap<const clang::VarDecl *, size_t> object_indices_;
 };
 
 struct FunctionInfo {

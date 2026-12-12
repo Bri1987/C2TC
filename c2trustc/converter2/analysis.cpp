@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include <utility>
 
 #include "converter2/ast_helpers.h"
 #include "converter2/rules/registry.h"
@@ -134,7 +135,7 @@ bool SupportedRecordAttributes(const clang::RecordDecl &record) {
   });
 }
 
-// 每次分析一个函数；成功后只交出事实，遍历中的索引和错误不会留在 Analysis 中。
+// 每次分析一个函数；对象索引随分析结果交给后续阶段。
 class FunctionAnalyzer {
 public:
   FunctionAnalyzer(const RuleRegistry &rules, const BoxedVars &boxed,
@@ -721,11 +722,24 @@ private:
                                        "owner requires hoisted initialization");
     if (external || storage == ObjectStorage::ThreadLocal)
       hoist = nullptr;
-    objects_.try_emplace(decl, result_.objects.size());
-    result_.objects.push_back(
-        {decl, statement, storage, {}, hoist, native_array});
+    result_.AddObject({decl, statement, storage, {}, hoist, native_array});
     return storage == ObjectStorage::ThreadLocal ||
            Expression(decl->getInit(), true);
+  }
+
+  // Only record a use after selecting the access path. A speculative
+  // lookup (for example, to check an array) must not count as a read.
+  bool UseObject(const clang::VarDecl *decl, const clang::DeclRefExpr *ref,
+                 AccessInfo &access) {
+    auto *object = result_.FindObject(decl);
+    if (!object)
+      return false;
+    object->uses.push_back(ref);
+    if (object->storage == ObjectStorage::Managed)
+      access.path = AccessPath::ManagedObject;
+    else if (object->storage == ObjectStorage::Static)
+      access.path = AccessPath::StaticObject;
+    return true;
   }
 
   // 保留原位置和求值关系，不把 *p 的基址提升到语句外，也不生成访问字符串。
@@ -749,9 +763,7 @@ private:
       const auto *array_decl =
           array_ref ? clang::dyn_cast<clang::VarDecl>(array_ref->getDecl())
                     : nullptr;
-      auto array = objects_.find(array_decl);
-      auto *object =
-          array != objects_.end() ? &result_.objects[array->second] : nullptr;
+      auto *object = result_.FindObject(array_decl);
       if (kind != AccessKind::Address && kind != AccessKind::Decay &&
           CanUseNativeArray(index->getBase())) {
         if (!NativeSubscript(*index, kind))
@@ -848,24 +860,19 @@ private:
         access.projection.pop_back();
     } else if (auto *ref = clang::dyn_cast<clang::DeclRefExpr>(inner)) {
       auto *decl = clang::dyn_cast<clang::VarDecl>(ref->getDecl());
-      auto object = objects_.find(decl);
-      if (object != objects_.end()) {
-        auto &info = result_.objects[object->second];
-        info.uses.push_back(ref);
-        if (info.storage == ObjectStorage::Managed)
-          access.path = AccessPath::ManagedObject;
-        else if (info.storage == ObjectStorage::Static)
-          access.path = AccessPath::StaticObject;
-      } else if (decl && globals_.count(decl->getCanonicalDecl())) {
-        if (!decl->getType()->isAtomicType())
-          access.path = AccessPath::StaticObject;
-      } else if (const auto *rule = rules_.GetExprRule(ref);
-                 rule && rule->returns_place) {
-        access.path = AccessPath::CheckedPointer;
-        access.place_rule = rule;
-      } else {
-        return Fail(ref->getExprLoc(), "[C2TC-UNSUPPORTED] access to an object "
-                                       "without a definition in this input");
+      if (!UseObject(decl, ref, access)) {
+        if (decl && globals_.count(decl->getCanonicalDecl())) {
+          if (!decl->getType()->isAtomicType())
+            access.path = AccessPath::StaticObject;
+        } else if (const auto *rule = rules_.GetExprRule(ref);
+                   rule && rule->returns_place) {
+          access.path = AccessPath::CheckedPointer;
+          access.place_rule = rule;
+        } else {
+          return Fail(ref->getExprLoc(),
+                      "[C2TC-UNSUPPORTED] access to an object "
+                      "without a definition in this input");
+        }
       }
     } else if (clang::isa<clang::StringLiteral, clang::PredefinedExpr>(inner) &&
                kind == AccessKind::Decay) {
@@ -989,7 +996,7 @@ private:
       expr = parent->IgnoreParens();
     if (auto *ref = clang::dyn_cast<clang::DeclRefExpr>(expr)) {
       auto *object = clang::dyn_cast<clang::VarDecl>(ref->getDecl());
-      return objects_.count(object) ||
+      return result_.FindObject(object) ||
              (object && globals_.count(object->getCanonicalDecl()));
     }
     auto *member = clang::dyn_cast<clang::MemberExpr>(expr);
@@ -1143,15 +1150,14 @@ private:
       const auto *ref = clang::dyn_cast<clang::DeclRefExpr>(array);
       const auto *var =
           ref ? clang::dyn_cast<clang::VarDecl>(ref->getDecl()) : nullptr;
-      auto object = objects_.find(var);
+      auto *object = result_.FindObject(var);
       access.index = sub->getIdx();
-      if (!escapes && object != objects_.end() &&
-          result_.objects[object->second].storage == ObjectStorage::Direct &&
+      if (!escapes && object && object->storage == ObjectStorage::Direct &&
           var->getType()->isConstantArrayType()) {
         access.path = AccessPath::FixedArrayElement;
         access.receiver = AccessReceiver::Local;
         access.base = array;
-        result_.objects[object->second].uses.push_back(ref);
+        object->uses.push_back(ref);
         if (!FitsSizeIndex(access.index) || !Expression(access.index, true))
           return false;
       } else {
@@ -1178,19 +1184,13 @@ private:
         const auto *ref = clang::dyn_cast<clang::DeclRefExpr>(access.base);
         const auto *var =
             ref ? clang::dyn_cast<clang::VarDecl>(ref->getDecl()) : nullptr;
-        auto object = objects_.find(var);
-        if (object != objects_.end()) {
-          auto &info = result_.objects[object->second];
-          info.uses.push_back(ref);
-          if (info.storage == ObjectStorage::Managed)
-            access.path = AccessPath::ManagedObject;
-          else if (info.storage == ObjectStorage::Static)
-            access.path = AccessPath::StaticObject;
-          else if (!escapes)
+        if (UseObject(var, ref, access)) {
+          if (access.path == AccessPath::Direct) {
+            if (escapes)
+              return Fail(place.getExprLoc(),
+                          "checked field has no managed storage");
             access.path = AccessPath::DirectProjection;
-          else
-            return Fail(place.getExprLoc(),
-                        "checked field has no managed storage");
+          }
         } else if (var && globals_.count(var->getCanonicalDecl())) {
           access.path = AccessPath::StaticObject;
         } else {
@@ -1264,9 +1264,8 @@ private:
     expr = expr->IgnoreParens();
     if (const auto *ref = clang::dyn_cast<clang::DeclRefExpr>(expr)) {
       const auto *decl = clang::dyn_cast<clang::VarDecl>(ref->getDecl());
-      auto object = objects_.find(decl);
-      return object != objects_.end() &&
-             result_.objects[object->second].storage == ObjectStorage::Direct;
+      auto *object = result_.FindObject(decl);
+      return object && object->storage == ObjectStorage::Direct;
     }
     if (const auto *member = clang::dyn_cast<clang::MemberExpr>(expr))
       return !member->isArrow() && (!member->getBase()->isLValue() ||
@@ -1279,10 +1278,9 @@ private:
   bool CanUseNativeArray(const clang::Expr *base) const {
     base = base->IgnoreParenImpCasts();
     if (const auto *ref = clang::dyn_cast<clang::DeclRefExpr>(base)) {
-      auto object =
-          objects_.find(clang::dyn_cast<clang::VarDecl>(ref->getDecl()));
-      return object != objects_.end() &&
-             result_.objects[object->second].native_array;
+      auto *object =
+          result_.FindObject(clang::dyn_cast<clang::VarDecl>(ref->getDecl()));
+      return object && object->native_array;
     }
     if (const auto *member = clang::dyn_cast<clang::MemberExpr>(base);
         member && OwnsRecordArrayField(*member))
@@ -1314,9 +1312,9 @@ private:
       return Expression(expr, true);
     if (const auto *ref = clang::dyn_cast<clang::DeclRefExpr>(expr)) {
       const auto *decl = clang::dyn_cast<clang::VarDecl>(ref->getDecl());
-      auto object = objects_.find(decl);
-      if (object != objects_.end()) {
-        result_.objects[object->second].uses.push_back(ref);
+      auto *object = result_.FindObject(decl);
+      if (object) {
+        object->uses.push_back(ref);
         return true;
       }
       if (decl && globals_.count(decl->getCanonicalDecl()))
@@ -1478,10 +1476,10 @@ private:
     auto *ref =
         clang::dyn_cast<clang::DeclRefExpr>(expr->IgnoreParenImpCasts());
     auto *var = ref ? clang::dyn_cast<clang::VarDecl>(ref->getDecl()) : nullptr;
-    auto found = objects_.find(var);
-    return found != objects_.end() && var->getType()->isPointerType() &&
+    auto *found = result_.FindObject(var);
+    return found && var->getType()->isPointerType() &&
            !var->getType().isVolatileQualified() &&
-           result_.objects[found->second].storage == ObjectStorage::Direct;
+           found->storage == ObjectStorage::Direct;
   }
 
   bool IsManagedPointerField(const clang::MemberExpr *member) const {
@@ -1495,9 +1493,8 @@ private:
     auto *ref = clang::dyn_cast<clang::DeclRefExpr>(root);
     auto *decl =
         ref ? clang::dyn_cast<clang::VarDecl>(ref->getDecl()) : nullptr;
-    auto found = objects_.find(decl);
-    return found != objects_.end() &&
-           result_.objects[found->second].storage == ObjectStorage::Managed;
+    auto *found = result_.FindObject(decl);
+    return found && found->storage == ObjectStorage::Managed;
   }
 
   // Reuse a live pointer slot for an immediate access. Other expressions
@@ -1526,9 +1523,9 @@ private:
           sub->getBase()->IgnoreParenImpCasts());
       auto *decl =
           array ? clang::dyn_cast<clang::VarDecl>(array->getDecl()) : nullptr;
-      auto object = objects_.find(decl);
-      if (object != objects_.end() && decl->getType()->isConstantArrayType() &&
-          result_.objects[object->second].storage == ObjectStorage::Direct) {
+      auto *object = result_.FindObject(decl);
+      if (object && decl->getType()->isConstantArrayType() &&
+          object->storage == ObjectStorage::Direct) {
         receiver = AccessReceiver::Local;
         return Access(inner, inner, AccessKind::Borrow, true);
       }
@@ -1539,28 +1536,24 @@ private:
     if (!decl || !decl->getType()->isPointerType() ||
         decl->getType().isVolatileQualified())
       return Expression(expr, true);
-    auto found = objects_.find(decl);
     if (allow_static_slot && globals_.count(decl->getCanonicalDecl())) {
       receiver = AccessReceiver::StaticSlot;
       StaticUse(ref);
       return Spelled(expr) && Spelled(ref);
     }
-    if (found == objects_.end())
+    auto *object = result_.FindObject(decl);
+    if (!object)
       return Expression(expr, true);
     if (!Spelled(expr) || !Spelled(ref))
       return false;
-    auto &object = result_.objects[found->second];
-    if (object.storage == ObjectStorage::Static) {
-      if (allow_static_slot) {
-        object.uses.push_back(ref);
-        receiver = AccessReceiver::StaticSlot;
-        return true;
-      }
+    if (object->storage == ObjectStorage::Static && !allow_static_slot)
       return Expression(expr, true);
-    }
-    object.uses.push_back(ref);
-    receiver = object.storage == ObjectStorage::Managed ? AccessReceiver::Slot
-                                                        : AccessReceiver::Local;
+    object->uses.push_back(ref);
+    receiver = object->storage == ObjectStorage::Static
+                   ? AccessReceiver::StaticSlot
+                   : object->storage == ObjectStorage::Managed
+                         ? AccessReceiver::Slot
+                         : AccessReceiver::Local;
     return true;
   }
 
@@ -1598,7 +1591,8 @@ private:
           std::ranges::find(result_.expressions.accesses, left->IgnoreParens(),
                             &AccessInfo::operation);
       if (found != result_.expressions.accesses.end() &&
-          found->kind == AccessKind::Read && found->UsesFieldHelper(types_) &&
+          found->kind == AccessKind::Read &&
+          found->ClassifyFieldAccess(types_) == FieldAccessKind::Read &&
           !found->place->getType().isVolatileQualified() &&
           !found->place->getType()->isAtomicType()) {
         found->kind = AccessKind::IsNull;
@@ -2250,14 +2244,13 @@ private:
         const auto *array =
             reference ? clang::dyn_cast<clang::VarDecl>(reference->getDecl())
                       : nullptr;
-        const auto found = objects_.find(array);
-        if (found == objects_.end())
+        const auto *found = result_.FindObject(array);
+        if (!found)
           return Fail(trait->getExprLoc(),
                       "[C2TC-UNSUPPORTED] sizeof a variable-length array "
                       "requires its local object");
         result_.expressions.variable_array_sizes.push_back(
-            {trait,
-             result_.objects[found->second].storage == ObjectStorage::Managed});
+            {trait, found->storage == ObjectStorage::Managed});
         return true;
       }
       ValueRepresentation ignored;
@@ -2627,9 +2620,8 @@ private:
             clang::dyn_cast<clang::DeclRefExpr>(value->IgnoreParenImpCasts());
         auto *decl =
             ref ? clang::dyn_cast<clang::VarDecl>(ref->getDecl()) : nullptr;
-        auto found = objects_.find(decl);
-        if (found != objects_.end() &&
-            result_.objects[found->second].storage == ObjectStorage::Direct &&
+        auto *found = result_.FindObject(decl);
+        if (found && found->storage == ObjectStorage::Direct &&
             !decl->getType().isConstQualified() &&
             !decl->getType().isVolatileQualified() &&
             !rules_.IsNativePointer(decl->getType()) &&
@@ -2657,7 +2649,6 @@ private:
   TypeFacts &types_;
   const GlobalObjects &globals_;
   FunctionAnalysis result_;
-  llvm::DenseMap<const clang::VarDecl *, size_t> objects_;
   llvm::DenseMap<const clang::DeclStmt *, const clang::SwitchStmt *>
       switch_declarations_;
   std::vector<const clang::DeclRefExpr *> global_uses_;
@@ -2693,10 +2684,19 @@ void PlanStaticInitializers(GlobalObjects &objects) {
 
 } // namespace
 
+void FunctionAnalysis::AddObject(ObjectInfo object) {
+  object_indices_.try_emplace(object.decl, objects.size());
+  objects.push_back(std::move(object));
+}
+
 const ObjectInfo *
 FunctionAnalysis::FindObject(const clang::VarDecl *decl) const {
-  auto found = std::ranges::find(objects, decl, &ObjectInfo::decl);
-  return found == objects.end() ? nullptr : &*found;
+  auto found = object_indices_.find(decl);
+  return found == object_indices_.end() ? nullptr : &objects[found->second];
+}
+
+ObjectInfo *FunctionAnalysis::FindObject(const clang::VarDecl *decl) {
+  return const_cast<ObjectInfo *>(std::as_const(*this).FindObject(decl));
 }
 
 Analysis::Analysis(const RuleRegistry &rules) : rules_(rules), boxed_(rules) {}

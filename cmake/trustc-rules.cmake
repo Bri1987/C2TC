@@ -26,6 +26,8 @@ endif()
 set(TRUSTC_RULE_FLAGS "" CACHE STRING "Additional target flags for TrustC rule extraction")
 separate_arguments(rule_extra_flags NATIVE_COMMAND "${TRUSTC_RULE_FLAGS}")
 list(APPEND rule_ast_flags ${rule_extra_flags})
+# Use the same platform selection and include paths as target rule extraction.
+set(symbol_includes "#include \"libc2tc.th\"\n#include \"libc2tc_macros.th\"\n#include \"cast.th\"\n")
 foreach(module_dir IN LISTS rule_modules)
   if(NOT EXISTS "${module_dir}/src.c")
     continue()
@@ -33,6 +35,9 @@ foreach(module_dir IN LISTS rule_modules)
   get_filename_component(module "${module_dir}" NAME)
   if(module MATCHES "^(eventfd|getrandom)$" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     continue()
+  endif()
+  if(EXISTS "${module_dir}/${module}.th")
+    string(APPEND symbol_includes "#include \"${module}/${module}.th\"\n")
   endif()
   set(part "${CMAKE_BINARY_DIR}/rules_index/parts/${module}.json")
   add_custom_command(OUTPUT "${part}"
@@ -56,6 +61,23 @@ foreach(module_dir IN LISTS rule_modules)
     endif()
   endforeach()
 endforeach()
+# Preprocess declarations directly. The rule indexer itself links converter2.
+set(symbol_source "${CMAKE_CURRENT_BINARY_DIR}/runtime_symbols.tc")
+set(symbol_table "${CMAKE_CURRENT_BINARY_DIR}/runtime_symbols.inc")
+set(symbol_generator "${PROJECT_SOURCE_DIR}/c2trustc/converter2/runtime_symbols.py")
+file(GENERATE OUTPUT "${symbol_source}" CONTENT "${symbol_includes}")
+add_custom_command(OUTPUT "${symbol_table}"
+  COMMAND "${Python3_EXECUTABLE}" "${symbol_generator}"
+          "${TRUSTC_CLANG}" "${symbol_source}" "${symbol_table}"
+          "${C2TC_RUNTIME_SRC}" "${PROJECT_SOURCE_DIR}/libc2tc-macros"
+          "${PROJECT_SOURCE_DIR}/rules_trustc" "-I${C2TC_RUNTIME_SRC}" ${rule_ast_flags}
+  DEPENDS "${symbol_generator}" "${symbol_source}" "${TRUSTC_CLANG}"
+  DEPFILE "${symbol_table}.d"
+  VERBATIM)
+add_custom_target(runtime-symbols DEPENDS "${symbol_table}")
+add_dependencies(c2trustc_converter2 runtime-symbols)
+target_include_directories(c2trustc_converter2 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
 set(rule_indexes "${CMAKE_BINARY_DIR}/rules_index/c.json" "${CMAKE_BINARY_DIR}/rules_index/cpp.json")
 file(GLOB generated_parts "${CMAKE_BINARY_DIR}/rules_index/parts/*.json")
 foreach(part IN LISTS generated_parts)

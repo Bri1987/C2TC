@@ -1312,7 +1312,7 @@ Emitter::AccessOperands(const AccessInfo &access,
   return std::pair(std::move(*place), std::move(index));
 }
 
-llvm::Expected<std::string> Emitter::Render(AccessInfo access,
+llvm::Expected<std::string> Emitter::Render(const AccessInfo &access,
                                             clang::CharSourceRange,
                                             llvm::ArrayRef<SourceEdit> edits) {
   auto result = RenderAccess(access, edits);
@@ -1574,7 +1574,8 @@ std::string Emitter::PointerCopyResult(const std::string &type,
       .str();
 }
 
-std::string Emitter::ReadBorrowedFunction(AccessInfo access, std::string place,
+std::string Emitter::ReadBorrowedFunction(const AccessInfo &access,
+                                          std::string place,
                                           const std::string &index,
                                           const std::string &type) {
   auto copy = [](const std::string &source) {
@@ -1718,7 +1719,7 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
                          field.path)
         .str();
   }
-  if (access.UsesFieldHelper(types_)) {
+  if (access.ClassifyFieldAccess(types_) == FieldAccessKind::Read) {
     auto helper = FieldHelper(access);
     auto action = access.kind == AccessKind::IsNull ? "is_null" : "read";
     if (access.path == AccessPath::ManagedObject ||
@@ -1874,8 +1875,7 @@ std::string Emitter::WithBorrowedPointer(AccessReceiver receiver,
                                          const std::string &type,
                                          const std::string &place,
                                          const auto &use) {
-  if (receiver == AccessReceiver::StaticSlot ||
-      receiver == AccessReceiver::Slot)
+  if (IsPointerSlot(receiver))
     return WithPointerSlot(receiver, type, place, use("__c2tc_ptr"));
   if (receiver == AccessReceiver::Local)
     return use("&_Const (" + place + ")");
@@ -1908,7 +1908,7 @@ std::string Emitter::WithPointerMutation(AccessReceiver receiver,
   return setup + WithBorrowedPointer(receiver, type, place, mutate);
 }
 
-std::string Emitter::ScopedAccess(AccessInfo access, std::string body,
+std::string Emitter::ScopedAccess(const AccessInfo &access, std::string body,
                                   const std::string &type) {
   auto block = "{ " + body + " }";
   if (access.standalone)
@@ -1918,7 +1918,7 @@ std::string Emitter::ScopedAccess(AccessInfo access, std::string body,
 
 // Assignment always has its converted RHS. Keep that owned value outside
 // the cleanup scope and hand it out directly after the write has finished.
-std::string Emitter::ScopedWrite(AccessInfo access, std::string initial,
+std::string Emitter::ScopedWrite(const AccessInfo &access, std::string initial,
                                  std::string body, const std::string &type) {
   if (access.result_used && OwnsValue(access.place->getType())) {
     support_.RequireHeader("libc2tc_macros.th");
@@ -2033,7 +2033,7 @@ llvm::Expected<std::string> Emitter::Render(StatementResult result,
   return CaptureResult(result.value->getType(), true, std::move(*value));
 }
 
-std::string Emitter::Write(AccessInfo access, const std::string &place,
+std::string Emitter::Write(const AccessInfo &access, const std::string &place,
                            std::string rhs, const std::string &type,
                            bool effects, const std::string &index,
                            const FieldSelection &field) {
@@ -2042,7 +2042,8 @@ std::string Emitter::Write(AccessInfo access, const std::string &place,
       !access.projection.empty() ||
       (access.path != AccessPath::Direct &&
        RequiresBorrowedFunctionCopy(access.place->getType())))
-    return WriteProjection(access, place, type, index, field, std::move(rhs));
+    return WriteProjection(access, place, type, index, field, std::move(rhs),
+                           effects);
   std::string initial;
   std::string setup;
   std::string finish;
@@ -2051,8 +2052,7 @@ std::string Emitter::Write(AccessInfo access, const std::string &place,
                          access.receiver == AccessReceiver::Temporary;
   const bool stored = access.path == AccessPath::StaticObject;
   const bool slot = access.path == AccessPath::CheckedPointer &&
-                    (access.receiver == AccessReceiver::Slot ||
-                     access.receiver == AccessReceiver::StaticSlot);
+                    IsPointerSlot(access.receiver);
   const bool keep_result = access.result_used;
   const auto *assignment =
       clang::dyn_cast<clang::BinaryOperator>(access.operation);
@@ -2116,21 +2116,21 @@ std::string Emitter::Write(AccessInfo access, const std::string &place,
   return ScopedWrite(access, initial, setup + write + "; " + finish, type);
 }
 
-std::string
-Emitter::WriteProjection(AccessInfo access, const std::string &place,
-                         const std::string &type, const std::string &index,
-                         const FieldSelection &field, std::string rhs) {
+std::string Emitter::WriteProjection(const AccessInfo &access,
+                                     const std::string &place,
+                                     const std::string &type,
+                                     const std::string &index,
+                                     const FieldSelection &field,
+                                     std::string rhs, bool effects) {
   auto initial = llvm::formatv("{0} __c2tc_rhs = {1}; ", type, rhs).str();
   std::string setup;
-  if (access.UsesFieldWrite(types_)) {
+  if (access.ClassifyFieldAccess(types_) == FieldAccessKind::Write) {
     support_.RequireHeader("field.th");
     auto root = GetUnboxedTypeAsString(access.record);
     auto writer = FieldHelper(access) + "_write";
-    auto *assignment = clang::cast<clang::BinaryOperator>(access.operation);
-    const bool direct = !access.result_used &&
-                        access.receiver == AccessReceiver::Local &&
-                        index.empty() && !OwnsValue(access.place->getType()) &&
-                        !assignment->getRHS()->HasSideEffects(names_.context());
+    const bool direct =
+        !access.result_used && access.receiver == AccessReceiver::Local &&
+        index.empty() && !OwnsValue(access.place->getType()) && !effects;
     auto write = [&](const std::string &pointer, const std::string &value) {
       return writer + "(" + pointer + ", " + value + ")";
     };
@@ -2159,8 +2159,7 @@ Emitter::WriteProjection(AccessInfo access, const std::string &place,
   if (!access.result_used && access.path == AccessPath::FixedArrayElement &&
       access.projection.empty() &&
       !RequiresBorrowedFunctionCopy(access.place->getType()) &&
-      (access.receiver == AccessReceiver::Slot ||
-       access.receiver == AccessReceiver::StaticSlot)) {
+      IsPointerSlot(access.receiver)) {
     const bool owned = access.receiver == AccessReceiver::StaticSlot;
     return ScopedAccess(
         access,
@@ -2293,7 +2292,7 @@ Emitter::WriteBitField(AccessInfo access, const std::string &place,
   return ScopedAccess(access, std::move(setup), name);
 }
 
-std::string Emitter::WithPositionMutation(AccessInfo access,
+std::string Emitter::WithPositionMutation(const AccessInfo &access,
                                           const std::string &place,
                                           const std::string &type,
                                           const std::string &index,
@@ -2312,7 +2311,7 @@ std::string Emitter::WithPositionMutation(AccessInfo access,
 
 // As in ConverterRefCount::EmitProjectionUpdate, use the borrowed callback
 // for native function pointer slots, including those with owned parameters.
-std::string Emitter::WriteBorrowedFunctionPointer(AccessInfo access,
+std::string Emitter::WriteBorrowedFunctionPointer(const AccessInfo &access,
                                                   const std::string &place,
                                                   const std::string &type,
                                                   const std::string &index,
@@ -2334,7 +2333,7 @@ std::string Emitter::WriteBorrowedFunctionPointer(AccessInfo access,
   return ScopedAccess(access, setup + WriteResult(access), type);
 }
 
-std::string Emitter::WithArrayElement(AccessInfo access,
+std::string Emitter::WithArrayElement(const AccessInfo &access,
                                       const std::string &place,
                                       const std::string &type,
                                       const std::string &index,
@@ -2353,11 +2352,10 @@ std::string Emitter::WithArrayElement(AccessInfo access,
                            access.receiver == AccessReceiver::StaticSlot);
 }
 
-std::string Emitter::WithField(AccessInfo access, const std::string &place,
-                               const std::string &type,
-                               const std::string &index,
-                               const FieldSelection &field,
-                               const std::string &body) {
+std::string
+Emitter::WithField(const AccessInfo &access, const std::string &place,
+                   const std::string &type, const std::string &index,
+                   const FieldSelection &field, const std::string &body) {
   auto slot_type = access.live_volatile_field ? "volatile " + type : type;
   auto slot_at = [&](const std::string &base) {
     auto slot = field.Slot(base, true);
@@ -2412,15 +2410,15 @@ std::string Emitter::WithValueMutation(const std::string &root,
   return text;
 }
 
-std::string Emitter::WriteResult(AccessInfo access) const {
+std::string Emitter::WriteResult(const AccessInfo &access) const {
   if (!access.result_used)
     return {};
   return CaptureResult(access.place->getType(), true, "__c2tc_rhs") + "; ";
 }
 
 // 调用方负责准备受检访问的位置和右值。
-std::string Emitter::UpdateValue(AccessInfo access, const std::string &lhs,
-                                 const std::string &rhs,
+std::string Emitter::UpdateValue(const AccessInfo &access,
+                                 const std::string &lhs, const std::string &rhs,
                                  const std::string &type) {
   auto value_type = access.place->getType();
   if (auto *update = clang::dyn_cast<clang::UnaryOperator>(access.operation)) {
@@ -2489,7 +2487,7 @@ std::string Emitter::UpdateValue(AccessInfo access, const std::string &lhs,
 }
 
 llvm::Expected<std::string>
-Emitter::Update(AccessInfo access, const std::string &place,
+Emitter::Update(const AccessInfo &access, const std::string &place,
                 const std::string &type, const std::string &index,
                 const FieldSelection &field, llvm::ArrayRef<SourceEdit> edits) {
   std::string setup;
@@ -2595,7 +2593,7 @@ Emitter::Update(AccessInfo access, const std::string &place,
       type);
 }
 
-std::string Emitter::PointerMutation(AccessInfo access,
+std::string Emitter::PointerMutation(const AccessInfo &access,
                                      const std::string &place,
                                      const std::string &delta) {
   auto receiver = "(" + place + ")";

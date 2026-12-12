@@ -238,7 +238,8 @@ llvm::Expected<std::string> Emitter::Render(Signature signature,
       return wrappers.takeError();
     prefix += *wrappers;
     for (const auto &access : signature.body->expressions.accesses) {
-      if (!access.UsesFieldHelper(types_))
+      const auto kind = access.ClassifyFieldAccess(types_);
+      if (kind == FieldAccessKind::None)
         continue;
       auto helper = FieldHelper(access);
       if (field_helpers_.insert(helper).second) {
@@ -254,7 +255,7 @@ llvm::Expected<std::string> Emitter::Render(Signature signature,
                 FieldPath(access))
                 .str());
       }
-      if (access.UsesFieldWrite(types_) &&
+      if (kind == FieldAccessKind::Write &&
           field_helpers_.insert(helper + "_write").second)
         prefix += FieldWriter(access, helper);
     }

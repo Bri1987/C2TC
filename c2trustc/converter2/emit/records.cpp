@@ -29,7 +29,8 @@ bool Emitter::HasFieldName(const clang::FieldDecl &field) const {
 }
 
 llvm::Expected<Emitter::FieldSelection>
-Emitter::SelectField(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
+Emitter::SelectField(const AccessInfo &access,
+                     llvm::ArrayRef<SourceEdit> edits) {
   FieldSelection selection;
   if (!access.has_projected_index) {
     selection.path = FieldPath(access);

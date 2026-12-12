@@ -656,6 +656,11 @@ private:
           std::ranges::find(candidates, sequence) == candidates.end())
         candidates.push_back(sequence);
     }
+    if (candidates.empty())
+      return true;
+    llvm::DenseMap<const clang::Expr *, const AccessInfo *> by_operation;
+    for (const auto &access : expressions.accesses)
+      by_operation.try_emplace(access.operation, &access);
     for (const auto *candidate : candidates) {
       AssignmentSequence sequence;
       auto collect = [&](auto &&self, const clang::Expr *expr) -> bool {
@@ -666,9 +671,8 @@ private:
         if (const auto *comma = clang::dyn_cast<clang::BinaryOperator>(expr);
             comma && comma->getOpcode() == clang::BO_Comma)
           return self(self, comma->getLHS()) && self(self, comma->getRHS());
-        auto found = std::ranges::find(expressions.accesses, expr,
-                                       &AccessInfo::operation);
-        if (found == expressions.accesses.end() || !eligible(*found))
+        const auto *found = by_operation.lookup(expr);
+        if (!found || !eligible(*found))
           return false;
         sequence.operations.push_back(expr);
         return true;
@@ -720,7 +724,7 @@ private:
         op.standalone = true;
         if (!Expression(op.operation, op))
           return false;
-      } else if (!AccessChange(op))
+      } else if (!AccessChange(std::move(op)))
         return false;
     }
     for (auto test : expressions.pointer_tests)
@@ -1640,22 +1644,30 @@ private:
             "[C2TC-UNSUPPORTED] rewritten object group also defines a type");
       ObjectDeclarations declarations;
       declarations.initialize_only = initialize_only;
-      for (const auto &item : body.objects)
-        if (item.statement == group) {
-          if (const auto *init = item.decl->getInit()) {
-            const auto &sm = ctx_.getSourceManager();
-            if (std::ranges::any_of(item.uses, [&](const auto *ref) {
-                  return !sm.isBeforeInTranslationUnit(ref->getLocation(),
-                                                       init->getBeginLoc()) &&
-                         !sm.isBeforeInTranslationUnit(init->getEndLoc(),
-                                                       ref->getLocation());
-                }))
-              return Fail(init->getBeginLoc(),
-                          "[C2TC-UNSUPPORTED] self reference in a rewritten "
-                          "initializer");
-          }
-          declarations.objects.push_back(&item);
+      // Visit this declaration's siblings in source order, including native
+      // variables that share the same type spelling with a managed object.
+      for (const auto *decl : group->decls()) {
+        const auto *var = clang::dyn_cast<clang::VarDecl>(decl);
+        if (!var)
+          continue;
+        const auto *item = body.FindObject(var);
+        if (!item)
+          return Fail(var->getLocation(),
+                      "[C2TC-INTERNAL] Missing object in declaration group.");
+        if (const auto *init = var->getInit()) {
+          const auto &sm = ctx_.getSourceManager();
+          if (std::ranges::any_of(item->uses, [&](const auto *ref) {
+                return !sm.isBeforeInTranslationUnit(ref->getLocation(),
+                                                     init->getBeginLoc()) &&
+                       !sm.isBeforeInTranslationUnit(init->getEndLoc(),
+                                                     ref->getLocation());
+              }))
+            return Fail(init->getBeginLoc(),
+                        "[C2TC-UNSUPPORTED] self reference in a rewritten "
+                        "initializer");
         }
+        declarations.objects.push_back(item);
+      }
       if (auto *loop = parents[0].get<clang::ForStmt>())
         if (!Add(StatementRange(*loop), loop, 2))
           return false;
@@ -1715,7 +1727,8 @@ private:
                      (access.path != AccessPath::Direct &&
                       !access.projection.empty() &&
                       (access.path == AccessPath::StaticObject ||
-                       !access.UsesFieldHelper(unit_.types))) ||
+                       access.ClassifyFieldAccess(unit_.types) ==
+                           FieldAccessKind::None)) ||
                      (access.path != AccessPath::Direct &&
                       (access.kind == AccessKind::Write ||
                        access.kind == AccessKind::ReadWrite)));

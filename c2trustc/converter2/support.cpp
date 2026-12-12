@@ -5,6 +5,7 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/Builtins.h>
 #include <clang/Basic/SourceManager.h>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/ErrorHandling.h>
 
 #include <algorithm>
@@ -57,11 +58,10 @@ static constexpr std::string_view target_keywords[] = {"operator",
                                                        "__array_rank",
                                                        "__array_extent"};
 
-// Reserve individual runtime identifiers so other names can keep their
-// spelling.
-static constexpr std::string_view target_runtime_types[] = {
-    "Ptr",
-    "Value",
+#include "runtime_symbols.inc"
+
+// libtc and platform names are outside the project's generated tables.
+static constexpr std::string_view external_names[] = {
     "Box",
     "Rc",
     "Weak",
@@ -73,69 +73,9 @@ static constexpr std::string_view target_runtime_types[] = {
     "Option",
     "Result",
     "Slice",
-    "FixedArray",
-    "StrongPtr",
-    "BorrowRef",
-    "BorrowMut",
-    "AnyPtr",
-    "VaArg",
-    "OriginalAlloc",
-    "OriginalAllocOps",
-    "FieldPlace",
-    "ElemPlace",
-    "AnyPtrState",
-    "C2TCAnyOps",
-    "C2TCTypeToken",
-    "c2tc_any_ops",
-    "PtrKind",
-    "PtrSlotTag",
-    "PtrSlot",
-    "ErasedPtrKind",
-    "ErasedPtr",
-    "PtrStorage",
-    "StrongPtrStorage",
-    "PtrParentRequest",
-    "NativeContainer",
-    "PtrAccessTarget",
-    "ProjectionBorrow",
-    "BorrowGuard",
-    "GuardProjection",
-    "PtrAccessCallback",
-    "AccessResult",
-    "FieldAccess",
-    "PtrOrdering",
-    "PtrTag",
-    "C2TCPlaceRoot",
-    "C2TCNativeBorrow",
-    "C2TCBorrowAnchor",
-    "C2TCBoundaryLease",
-    "C2TCBoundaryBorrows",
-    "C2TCBoundaryArgument",
-    "ReinterpretedView",
-    "ByteSliceBorrow",
     "CStringIterator",
     "SliceMut",
     "This",
-    "CDir",
-    "CFile",
-    "Dirent",
-    "Ifaddrs",
-    "InAddr",
-    "In6Addr",
-    "Addrinfo",
-    "Pollfd",
-    "Passwd",
-    "Sockaddr",
-    "SockaddrIn",
-    "SockaddrIn6",
-    "SockaddrUn",
-    "SockaddrStorage",
-    "Stat",
-    "Termios",
-    "Winsize",
-    "Tm",
-    "Timeval",
-    "Timespec",
     "int8_t",
     "uint8_t",
     "int16_t",
@@ -162,103 +102,7 @@ static constexpr std::string_view target_runtime_types[] = {
     "va_list",
     "FILE",
     "DIR",
-    "fd_set",
-    "option_unwrap",
-    "safe_swap",
-    "c2tc_store",
-    "c2tc_field_write",
-    "c2tc_field_write_at",
-    "c2tc_discard",
-    "c2tc_clone",
-    "c2tc_elem_place",
-    "c2tc_place_read_pointer",
-    "c2tc_pointer_copy_into",
-    "c2tc_value_from_pointer",
-    "c2tc_value_read",
-    "c2tc_ptr_indirect_read",
-    "c2tc_free_typed",
-    "c2tc_fixed_array",
-    "c2tc_align_array",
-    "c2tc_option_insert",
-    "c2tc_static_store",
-    "c2tc_static_initialize",
-    "c2tc_postfix_inc",
-    "c2tc_postfix_dec",
-    "c2tc_prefix_inc",
-    "c2tc_prefix_dec",
-    "c2tc_ptr_read_at_owned",
-    "c2tc_ptr_storage_address",
-    "c2tc_ptr_to_any_owned",
-    "c2tc_ptr_to_any_default_owned",
-    "c2tc_ptr_from_any",
-    "c2tc_ptr_from_any_owned",
-    "c2tc_ptr_from_any_default_owned",
-    "c2tc_ptr_to_any_with_slots",
-    "c2tc_ptr_to_any_with_slots_owned",
-    "c2tc_ptr_from_any_with_slots",
-    "c2tc_ptr_from_any_with_slots_owned",
-    "c2tc_ptr_from_any_slot",
-    "c2tc_function_to_any",
-    "c2tc_ptr_with_source_size",
-    "c2tc_ptr_offset_by_owned",
-    "c2tc_ptr_eq_owned",
-    "c2tc_ptr_partial_cmp_owned",
-    "c2tc_ptr_difference_owned",
-    "c2tc_ptr_is_null_owned",
-    "c2tc_ptr_from_value_owned",
-    "c2tc_ptr_from_stack_array",
-    "c2tc_ptr_from_stack_array_owned",
-    "c2tc_reinterpret_cast_owned",
-    "c2tc_value_view_cast_owned",
-    "refcount_strlen_borrowed",
-    "refcount_strlen_array",
-    "refcount_strcmp_borrowed",
-    "refcount_memset_array",
-    "refcount_memcmp_array",
-    "c2tc_native_sprintf",
-    "c2tc_native_fprintf_direct",
-    "c2tc_native_dprintf",
-    "c2tc_native_asprintf",
-    "c2tc_value_ptr_read_at",
-    "c2tc_value_ptr_read_at_owned",
-    "C2TCStaticGetter",
-    "c2tc_cached_global",
-    "c2tc_value_read_owned",
-    "c2tc_value_postfix_inc",
-    "c2tc_value_postfix_dec",
-    "c2tc_value_prefix_inc",
-    "c2tc_value_prefix_dec",
-    "c2tc_value_postfix_inc_owned",
-    "c2tc_value_postfix_dec_owned",
-    "c2tc_value_prefix_inc_owned",
-    "c2tc_value_prefix_dec_owned",
-    "c2tc_value_ptr_advance",
-    "c2tc_value_ptr_advance_owned",
-    "c2tc_value_read_at_owned",
-    "c2tc_value_write_at",
-    "c2tc_value_write_at_owned",
-    "c2tc_union_read",
-    "c2tc_union_write",
-    "c2tc_reinterpret_cast_with_repr",
-    "c2tc_reinterpret_cast_with_repr_owned",
-    "c2tc_project_record_field",
-    "c2tc_project_owned_record_field",
-    "c2tc_slice_codec_access",
-    "c2tc_apply_field_access",
-    "c2tc_read_context",
-    "c2tc_heap_delete_at",
-    "c2tc_alloc_delete",
-    "C2TC_READ_VALUE_FIELD",
-    "C2TC_READ_VALUE_ELEM",
-    "C2TC_WITH_READ_AT",
-    "C2TC_WRITE_VALUE_FIELD",
-    "C2TC_REPLACE_VALUE_FIELD",
-    "C2TC_WRITE_VALUE_FIELD_OWNED",
-    "C2TC_WITH_VALUE_PTR",
-    "C2TC_WITH_VALUE_PTR_OWNED",
-    "C2TC_WRITE_VALUE_PTR",
-    "C2TC_WRITE_VALUE_PTR_OWNED",
-    "C2TC_EXPR_SCOPE"};
+    "fd_set"};
 
 // 对应 libc2tc-macros 的记录派生方法。成员不能重名；同名源类型也会
 // 干扰 TrustC 对 T::record() 等调用的解析，沿用同一套转义。
@@ -455,35 +299,22 @@ std::string Names::FunctionPointerName(clang::QualType type) {
 }
 
 bool IsRuntimeFunction(std::string_view name) {
-  if (name == "option_unwrap" || name == "safe_swap")
-    return true;
-  return name.starts_with("c2tc_") &&
-         std::ranges::find(target_runtime_types, name) !=
-             std::end(target_runtime_types);
+  return name == "option_unwrap" || name == "safe_swap" ||
+         std::ranges::binary_search(runtime_functions, name);
 }
 
 void EscapeTargetIdentifier(std::string &name, bool member_or_type) {
-  if (!name.empty() &&
-      std::ranges::all_of(name, [](char c) { return c == '_'; })) {
+  // Escape the whole family (Ptr, Ptr_, ...) to keep source names distinct.
+  std::string_view base = name;
+  while (!base.empty() && base.back() == '_')
+    base.remove_suffix(1);
+  if ((!name.empty() && base.empty()) ||
+      llvm::is_contained(target_keywords, base) ||
+      llvm::is_contained(external_names, base) ||
+      IsRuntimeFunction(base) ||
+      std::ranges::binary_search(runtime_identifiers, base) ||
+      (member_or_type && llvm::is_contained(target_record_methods, base)))
     name += '_';
-  }
-  auto escape = [&](auto &reserved) {
-    for (auto keyword : reserved) {
-      if (!name.starts_with(keyword))
-        continue;
-      auto suffix = std::string_view(name).substr(keyword.size());
-      if (std::ranges::all_of(suffix, [](char c) { return c == '_'; })) {
-        name += '_';
-        return true;
-      }
-    }
-    return false;
-  };
-  if (escape(target_keywords) || escape(target_runtime_types))
-    return;
-
-  if (member_or_type)
-    escape(target_record_methods);
 }
 
 std::string Names::GetName(const clang::NamedDecl *decl) {

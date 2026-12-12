@@ -239,7 +239,7 @@ private:
   // Record layout and field projections.
   std::string FieldPath(const AccessInfo &access);
   bool HasFieldName(const clang::FieldDecl &field) const;
-  llvm::Expected<FieldSelection> SelectField(AccessInfo access,
+  llvm::Expected<FieldSelection> SelectField(const AccessInfo &access,
                                              llvm::ArrayRef<SourceEdit> edits);
   std::string FieldHelper(const AccessInfo &access);
   std::string FieldWriter(const AccessInfo &access, const std::string &helper);
@@ -360,12 +360,13 @@ private:
   std::string DecayPointer(clang::QualType type, const std::string &pointer);
   llvm::Expected<std::pair<std::string, std::string>>
   AccessOperands(const AccessInfo &access, llvm::ArrayRef<SourceEdit> edits);
-  llvm::Expected<std::string> Render(AccessInfo access, clang::CharSourceRange,
+  llvm::Expected<std::string> Render(const AccessInfo &access,
+                                     clang::CharSourceRange,
                                      llvm::ArrayRef<SourceEdit> edits);
   llvm::Expected<std::string> RenderAccess(AccessInfo access,
                                            llvm::ArrayRef<SourceEdit> edits);
   std::string PointerCopyResult(const std::string &type, std::string copy);
-  std::string ReadBorrowedFunction(AccessInfo access, std::string place,
+  std::string ReadBorrowedFunction(const AccessInfo &access, std::string place,
                                    const std::string &index,
                                    const std::string &type);
   std::string UnionMemberPointer(const AccessInfo &access, clang::QualType type,
@@ -391,9 +392,9 @@ private:
                                   const std::string &index,
                                   const std::string &name,
                                   const std::string &body, bool live = false);
-  std::string ScopedAccess(AccessInfo access, std::string body,
+  std::string ScopedAccess(const AccessInfo &access, std::string body,
                            const std::string &type);
-  std::string ScopedWrite(AccessInfo access, std::string initial,
+  std::string ScopedWrite(const AccessInfo &access, std::string initial,
                           std::string body, const std::string &type);
   std::string ScopedResult(const std::string &block, const std::string &type,
                            clang::QualType source_type, bool used);
@@ -412,31 +413,33 @@ private:
   llvm::Expected<std::string> Render(StatementResult result,
                                      clang::CharSourceRange range,
                                      llvm::ArrayRef<SourceEdit> edits);
-  std::string Write(AccessInfo access, const std::string &place,
+  std::string Write(const AccessInfo &access, const std::string &place,
                     std::string rhs, const std::string &type, bool effects,
                     const std::string &index, const FieldSelection &field);
-  std::string WriteProjection(AccessInfo access, const std::string &place,
-                              const std::string &type, const std::string &index,
-                              const FieldSelection &field, std::string rhs);
+  std::string WriteProjection(const AccessInfo &access,
+                              const std::string &place, const std::string &type,
+                              const std::string &index,
+                              const FieldSelection &field, std::string rhs,
+                              bool effects);
   llvm::Expected<std::string> WriteBitField(AccessInfo access,
                                             const std::string &place,
                                             const std::string &index,
                                             const FieldSelection &field,
                                             llvm::ArrayRef<SourceEdit> edits);
-  std::string WithPositionMutation(AccessInfo access, const std::string &place,
-                                   const std::string &type,
-                                   const std::string &index,
-                                   const FieldSelection &field,
-                                   const std::string &body);
-  std::string WriteBorrowedFunctionPointer(AccessInfo access,
+  std::string
+  WithPositionMutation(const AccessInfo &access, const std::string &place,
+                       const std::string &type, const std::string &index,
+                       const FieldSelection &field, const std::string &body);
+  std::string WriteBorrowedFunctionPointer(const AccessInfo &access,
                                            const std::string &place,
                                            const std::string &type,
                                            const std::string &index,
                                            std::string setup);
-  std::string WithArrayElement(AccessInfo access, const std::string &place,
+  std::string WithArrayElement(const AccessInfo &access,
+                               const std::string &place,
                                const std::string &type,
                                const std::string &index, std::string body);
-  std::string WithField(AccessInfo access, const std::string &place,
+  std::string WithField(const AccessInfo &access, const std::string &place,
                         const std::string &type, const std::string &index,
                         const FieldSelection &field, const std::string &body);
   std::string WithValueMutation(const std::string &root,
@@ -444,14 +447,15 @@ private:
                                 const std::string &type,
                                 const std::string &slot,
                                 const std::string &body, bool stored);
-  std::string WriteResult(AccessInfo access) const;
-  std::string UpdateValue(AccessInfo access, const std::string &lhs,
+  std::string WriteResult(const AccessInfo &access) const;
+  std::string UpdateValue(const AccessInfo &access, const std::string &lhs,
                           const std::string &rhs, const std::string &type);
   llvm::Expected<std::string>
-  Update(AccessInfo access, const std::string &place, const std::string &type,
-         const std::string &index, const FieldSelection &field,
-         llvm::ArrayRef<SourceEdit> edits);
-  std::string PointerMutation(AccessInfo access, const std::string &place,
+  Update(const AccessInfo &access, const std::string &place,
+         const std::string &type, const std::string &index,
+         const FieldSelection &field, llvm::ArrayRef<SourceEdit> edits);
+  std::string PointerMutation(const AccessInfo &access,
+                              const std::string &place,
                               const std::string &delta);
   std::string WithBorrowedPointer(AccessReceiver receiver,
                                   const std::string &type,
