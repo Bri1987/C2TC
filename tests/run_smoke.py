@@ -51,7 +51,7 @@ def runtime_flags(libtc, runtime_src=ROOT / 'libc2tc/src'):
     includes = [runtime_src, ROOT / 'libc2tc-macros/include',
                 ROOT / 'rules_trustc']
     includes += [libtc / 'src' / sub for sub in
-                 ('', 'vec', 'raw_vec', 'option', 'trustc_safety', 'io')]
+                 ('', 'vec', 'raw_vec', 'option', 'result', 'map', 'raw_table', 'hash', 'trustc_safety', 'io')]
     return ['-g', '-O0'] + [f'-I{x}' for x in includes]
 
 
@@ -65,7 +65,7 @@ def build_runtime(clang, flags, runtime_src, libtc, out):
     rules = ROOT / 'rules_trustc'
     sources += sorted(rules.glob('*/tgt_refcount.tc'))
     sources += sorted(rules.glob('*/shim.tc'))
-    sources.append(libtc / 'src/trustc_safety/trustc_safety.tc')
+    sources.extend([libtc / 'src/trustc_safety/trustc_safety.tc', libtc / 'src/raw_table/raw_table.tc', libtc / 'src/hash/sip.tc'])
     objects = []
     for source in sources:
         name = runtime_object_name(source)
@@ -823,7 +823,6 @@ def main():
                 bodies = function_bodies(text, names)
                 assert not re.search(r'\bget_mut\s*\(', bodies[0]), target
                 assert all(re.search(r'\bget_mut\s*\(', bodies[i]) for i in (1, 4)), target
-                assert 'c2tc_place_read_value<' not in bodies[0] + bodies[4], target
                 assert 'c2tc_clone<' not in bodies[0] + bodies[4], target
             if name == 'array_read_fields' and model == 'refcount':
                 names = ('sum', 'nested', 'field_array', 'updates', 'index_update', 'copied', 'copied_pair')

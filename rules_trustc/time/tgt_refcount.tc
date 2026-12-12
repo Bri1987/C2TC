@@ -80,7 +80,7 @@ _Safe static Ptr<Tm> time_shared_decode(Ptr<time_t> timer, _Bool local) {
     if (c2tc_static_begin(&_Const key)) {
         struct tm zero = {0};
         Tm initial = c2tc_time_value(&_Const zero, Ptr<char>::null());
-        Value<Tm> value = c2tc_value_new<Tm>(initial);
+        Value<Tm> value = Rc<RefCell<Tm>>::new(RefCell<Tm>::new(initial));
         c2tc_static_store<Tm>(&_Const key, value);
         c2tc_static_complete(&_Const key);
     }

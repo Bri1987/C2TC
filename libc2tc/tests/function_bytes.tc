@@ -66,7 +66,7 @@ _Safe int check(void) {
     restored_free(restored_alloc(16));
     Ptr<Fn> pointer = Ptr<Fn>::alloc(source);
     AnyPtr erased = function_bytes_erase(&_Const pointer);
-    Ptr<Fn> recovered = c2tc_ptr_from_any_default<Fn>(&_Const erased);
+    Ptr<Fn> recovered = c2tc_ptr_from_any<Fn>(&_Const erased, nullptr);
     Fn same = read_function(&_Const recovered);
     pointer.delete();
     if (same != source || same(6) != 7) return 4;
@@ -112,7 +112,7 @@ _Safe int main(int argc, char **argv) {
         UnsafeFn unsafe_source = raw_increment;
         Ptr<UnsafeFn> pointer = Ptr<UnsafeFn>::alloc(unsafe_source);
         AnyPtr erased = pointer.to_any();
-        Ptr<Fn> recovered = c2tc_ptr_from_any_default<Fn>(&_Const erased);
+        Ptr<Fn> recovered = c2tc_ptr_from_any<Fn>(&_Const erased, nullptr);
         Fn invalid = read_function(&_Const recovered);
         pointer.delete();
         return invalid(1);

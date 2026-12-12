@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 _Unsafe static int option_fd(void) {
-    int raw = socket(AF_INET, SOCK_STREAM, 0); if (raw < 0) c2tc_ptr_fail("test socket creation failed");
+    int raw = socket(AF_INET, SOCK_STREAM, 0); if (raw < 0) c2tc_fail("test socket creation failed");
     return raw;
 }
 _Unsafe static int option_get(int fd, int level, int name) {

@@ -46,15 +46,15 @@ _Unsafe int main(int argc, char **argv) {
   return __c2tc_status;
 }
 static _Safe int __c2tc_main(int argc, Ptr<Ptr<char>> argv) {
-  Value<FixedArray<char>> dst = c2tc_value_new<FixedArray<char>>(
-      c2tc_fixed_array<char, 128>(&_Const(char[128]){((char)0)}));
+  Value<FixedArray<char>> dst = Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(
+      c2tc_fixed_array<char, 128>(&_Const(char[128]){((char)0)})));
   (void)(void)0;
 
   if (argc > 1) {
     /* boundary: src holds KCLAB_PATH_MAX non-NUL bytes, so n == KCLAB_PATH_MAX
        and memcpy copies KCLAB_PATH_MAX + 1 bytes into dst[KCLAB_PATH_MAX]. */
-    Value<FixedArray<char>> src = c2tc_value_new<FixedArray<char>>(
-        c2tc_fixed_array<char, 129>(&_Const(char[129]){((char)0)}));
+    Value<FixedArray<char>> src = Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(
+        c2tc_fixed_array<char, 129>(&_Const(char[129]){((char)0)})));
     c2tc_discard<AnyPtr>(refcount_memset(
         c2tc_ptr_to_any_default_owned<Ptr<char>>(Ptr<char>::from_stack_array(&_Const(src))), 'p', 128));
     {

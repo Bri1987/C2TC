@@ -42,7 +42,7 @@ _Safe int check_projection_and_bytes(void) {
         Ptr<uint64_t> ino = c2tc_field_ptr<Dirent, uint64_t>(&_Const root, Dirent::record(), offsetof(struct dirent, d_ino));
         if (name.read() != 'a' || name.length() != sizeof(expected.d_name) || ino.read() != 42) return 7;
         name.write_at(1, 'b');
-        Ptr<unsigned char> view = c2tc_reinterpret_cast_with_source<Dirent, unsigned char>(&_Const root, &_Const repr);
+        Ptr<unsigned char> view = c2tc_reinterpret_cast_with_repr<Dirent, unsigned char>(&_Const root, &_Const repr, nullptr);
         view.write_at(offsetof(struct dirent, d_type), DT_DIR);
         StrongPtr<Dirent> held_root = root.upgrade();
         BorrowRef<Dirent> held = held_root.borrow();

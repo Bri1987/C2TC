@@ -10,7 +10,7 @@ _Safe static ssize_t call(int operation, AnyPtr data, size_t size, Ptr<Sockaddr>
 _Safe int main(int argc, char **argv) {
     int operation = (argc - 2) / 6, mode = (argc - 2) % 6;
     Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc(42);
-    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const bytes, &_Const c2tc_sockaddr_repr);
+    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_repr<unsigned char, Sockaddr>(&_Const bytes, nullptr, &_Const c2tc_sockaddr_repr);
     Ptr<int> error = cpp2rust_errno();
     ssize_t result;
     if (mode == 0 || mode == 3) bytes.delete();

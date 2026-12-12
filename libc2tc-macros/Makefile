@@ -6,11 +6,14 @@ CFLAGS ?= -g -O0
 .DEFAULT_GOAL := check
 INCLUDES := -I"$(ROOT)/rules_trustc" -I"$(ROOT)/libc2tc-macros/include" -I"$(ROOT)/libc2tc/src" \
     -I"$(LIBTC)/src" -I"$(LIBTC)/src/vec" -I"$(LIBTC)/src/raw_vec" -I"$(LIBTC)/src/io" \
-    -I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety"
+    -I"$(LIBTC)/src/option" -I"$(LIBTC)/src/result" -I"$(LIBTC)/src/map" \
+    -I"$(LIBTC)/src/raw_table" -I"$(LIBTC)/src/hash" -I"$(LIBTC)/src/trustc_safety"
 BASE_SOURCES := "$(ROOT)/libc2tc/src/field.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" \
     "$(ROOT)/libc2tc/src/reinterpret.tc" \
     "$(ROOT)/libc2tc/src/void.tc" \
-    "$(LIBTC)/src/trustc_safety/trustc_safety.tc"
+    "$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
+    "$(LIBTC)/src/raw_table/raw_table.tc" \
+    "$(LIBTC)/src/hash/sip.tc"
 
 # 复用已有跨文件、负载析构和类型/借用检查，宏自身另验泛型记录展开。
 .PHONY: check

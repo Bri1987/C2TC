@@ -32,8 +32,8 @@ _Safe int field_rhs(const Value<struct FieldOwner> *_Borrow owner, int *_Borrow 
     return value;
 }
 _Safe int assign_value_fields(void) {
-    Value<struct FieldOwner> owner = c2tc_value_new<struct FieldOwner>(
-        (struct FieldOwner){.value = 4, .callback = nullptr});
+    Value<struct FieldOwner> owner = Rc<RefCell<struct FieldOwner>>::new(RefCell<struct FieldOwner>::new(
+        (struct FieldOwner){.value = 4, .callback = nullptr}));
     Weak<RefCell<struct FieldOwner>> weak = Weak<RefCell<struct FieldOwner>>::new(&_Const owner);
     int order = 0;
     C2TC_WRITE_VALUE_FIELD_OWNED(field_owner(&_Const owner, &_Mut order), value,
@@ -57,14 +57,14 @@ _Safe Value<int> owned_field_rhs(const Value<OwnedFieldOwner> *_Borrow owner) {
     RefImmut<OwnedFieldOwner> guard = owner->deref()->borrow_immut();
     int value = c2tc_value_read<int>(&_Const guard.deref()->value) + 1;
     c2tc_discard<RefImmut<OwnedFieldOwner>>(guard);
-    Value<int> next = c2tc_value_new<int>(value);
+    Value<int> next = Rc<RefCell<int>>::new(RefCell<int>::new(value));
     return next;
 }
 _Safe int replace_owned_fields(void) {
-    Value<int> first = c2tc_value_new<int>(5);
+    Value<int> first = Rc<RefCell<int>>::new(RefCell<int>::new(5));
     Weak<RefCell<int>> old = Weak<RefCell<int>>::new(&_Const first);
-    Value<OwnedFieldOwner> owner = c2tc_value_new<OwnedFieldOwner>(
-        (OwnedFieldOwner){.value = first});
+    Value<OwnedFieldOwner> owner = Rc<RefCell<OwnedFieldOwner>>::new(RefCell<OwnedFieldOwner>::new(
+        (OwnedFieldOwner){.value = first}));
     Weak<RefCell<OwnedFieldOwner>> weak =
         Weak<RefCell<OwnedFieldOwner>>::new(&_Const owner);
     C2TC_REPLACE_VALUE_FIELD(owner, value, owned_field_rhs(&_Const owner));
@@ -75,7 +75,8 @@ _Safe int replace_owned_fields(void) {
         RefImmut<OwnedFieldOwner> guard = owner.deref()->borrow_immut();
         if (c2tc_value_read<int>(&_Const guard.deref()->value) != 6) return 10;
     }
-    C2TC_REPLACE_VALUE_FIELD(owner, value, c2tc_value_new<int>(8));
+    Value<int> replacement = Rc<RefCell<int>>::new(RefCell<int>::new(8));
+    C2TC_REPLACE_VALUE_FIELD(owner, value, replacement);
     c2tc_discard<Value<OwnedFieldOwner>>(owner);
     Option<Value<OwnedFieldOwner>> live = weak.upgrade();
     int leaked = live.is_some();

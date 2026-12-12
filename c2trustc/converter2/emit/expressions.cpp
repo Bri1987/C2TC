@@ -77,7 +77,9 @@ std::string Emitter::BoxValue(clang::QualType source_type,
                "})",
                type, value)
         .str();
-  return llvm::formatv("c2tc_value_new<{0}>({1})", type, value).str();
+  return llvm::formatv("Rc<RefCell<{0}>>::new(RefCell<{0}>::new({1}))", type,
+                       value)
+      .str();
 }
 
 std::string Emitter::ConvertScalarCast(std::string value, clang::QualType to,
@@ -533,17 +535,18 @@ std::string Emitter::BuildPointerCastCall(clang::QualType from,
                read, write)
         .str();
   }
-  auto suffix = source_repr.empty()
-                    ? (target_repr.empty() ? "" : "_with_target")
-                    : (target_repr.empty() ? "_with_source" : "_with_both");
-  auto argument = [&](const std::string &repr) {
-    return repr.empty() ? "" : ", " + (local ? BorrowByteRepr(repr) : repr);
-  };
+  auto pointer = local ? borrowed : CopyPointer(std::move(value), from, receiver);
+  auto ownership = local ? "" : "_owned";
+  auto source_element = ConvertPointeeType(from);
+  if (source_repr.empty() && target_repr.empty())
+    return llvm::formatv("c2tc_reinterpret_cast{0}<{1}, {2}>({3})", ownership,
+                         source_element, target, pointer)
+        .str();
   return llvm::formatv(
-             "c2tc_reinterpret_cast{0}{1}<{2}, {3}>({4}{5}{6})", suffix,
-             local ? "" : "_owned", ConvertPointeeType(from), target,
-             local ? borrowed : CopyPointer(std::move(value), from, receiver),
-             argument(source_repr), argument(target_repr))
+             "c2tc_reinterpret_cast_with_repr{0}<{1}, {2}>({3}, {4}, {5})",
+             ownership, source_element, target, pointer,
+             source_repr.empty() ? "nullptr" : BorrowByteRepr(source_repr),
+             target_repr.empty() ? "nullptr" : BorrowByteRepr(target_repr))
       .str();
 }
 
@@ -654,6 +657,7 @@ std::string Emitter::ReadVariadicArgument(clang::QualType type,
                                           const std::string &name,
                                           const std::string &cursor,
                                           bool managed) {
+  auto take = managed ? "c2tc_va_arg_in_value" : "c2tc_va_arg";
   std::string reader;
   const bool function = type->isFunctionPointerType();
   if (function)
@@ -664,9 +668,9 @@ std::string Emitter::ReadVariadicArgument(clang::QualType type,
     reader = "c2tc_va_get_any";
   else if (type->isPointerType())
     return llvm::formatv(
-               "{0}(c2tc_va_arg{1}<AnyPtr>({2}, c2tc_va_get_any))",
+               "{0}({1}<AnyPtr>({2}, c2tc_va_get_any))",
                PointerValueConversion(names_.context().VoidPtrTy, type),
-               managed ? "_in_value" : "", cursor)
+               take, cursor)
         .str();
   else if (auto *record = type->getAsRecordDecl())
     reader = LayoutType(*record) + "::get_va_arg";
@@ -677,7 +681,7 @@ std::string Emitter::ReadVariadicArgument(clang::QualType type,
             .str();
   const auto function_value = "C2TCByteValue";
   auto read =
-      llvm::formatv("c2tc_va_arg{0}<{1}>({2}, {3})", managed ? "_in_value" : "",
+      llvm::formatv("{0}<{1}>({2}, {3})", take,
                     function ? function_value : name, cursor, reader)
           .str();
   if (function)

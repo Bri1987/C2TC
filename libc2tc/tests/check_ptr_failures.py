@@ -50,7 +50,7 @@ elif len(sys.argv) == 3 and sys.argv[2] == 'access':
         ('access-single-offset', 'offset is out of bounds', 'i'),
         ('access-snapshot-free-before-writeback', 'Cannot free ', 's'),
     )
-elif len(sys.argv) == 3 and sys.argv[2] == 'heap-owner-index':
+elif len(sys.argv) == 3 and sys.argv[2] == 'heap-owner-registry':
     cases = (
         ('heap-owner-registry-reentry', 'Failed to mut _Borrow'),
         ('heap-owner-cleanup-reentry', 'C allocation owner cleanup during registry access'),

@@ -19,8 +19,8 @@ _Safe int check_ipv4(void) {
         RefCell<InAddr>::new(value));
     Ptr<InAddr> ptr = Ptr<InAddr>::from_stack_single(&_Const owner);
     Ptr<unsigned char> raw =
-        c2tc_reinterpret_cast_with_source<InAddr, unsigned char>(
-            &_Const ptr, &_Const v4_repr);
+        c2tc_reinterpret_cast_with_repr<InAddr, unsigned char>(
+            &_Const ptr, &_Const v4_repr, nullptr);
     if (raw.length() != 4 || raw.read() != 1) return 2;
     raw.write(9);
     {
@@ -49,8 +49,8 @@ _Safe int check_ipv6(void) {
     Ptr<In6Addr> whole = Ptr<In6Addr>::from_stack_single(&_Const owner);
     Ptr<In6Addr> clone = Ptr<In6Addr>::from_stack_single(&_Const copied);
     if (ip_check_other(whole.clone()) != 0) return 5;
-    Ptr<unsigned char> original = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const whole, &_Const c2tc_in6addr_repr);
-    Ptr<unsigned char> copy_bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const clone, &_Const c2tc_in6addr_repr);
+    Ptr<unsigned char> original = c2tc_reinterpret_cast_with_repr<In6Addr, unsigned char>(&_Const whole, &_Const c2tc_in6addr_repr, nullptr);
+    Ptr<unsigned char> copy_bytes = c2tc_reinterpret_cast_with_repr<In6Addr, unsigned char>(&_Const clone, &_Const c2tc_in6addr_repr, nullptr);
     original.write_at(15, 99);
     if (copy_bytes.read_at(15) != 15 || original.read_at(15) != 99 || original.length() != 16) return 6;
     unsigned char encoded[16] = {0};

@@ -1022,7 +1022,8 @@ llvm::Expected<std::string> Emitter::Render(const ScopeStorage &storage,
     text += "_Bool __c2tc_switch_continue = 0;\n";
   if (storage.owns_varargs) {
     text += "Value<FixedArray<VaArg>> __c2tc_varargs_owner = "
-            "c2tc_value_new<FixedArray<VaArg>>(__c2tc_varargs);\n";
+            "Rc<RefCell<FixedArray<VaArg>>>::new("
+            "RefCell<FixedArray<VaArg>>::new(__c2tc_varargs));\n";
   }
   for (auto *decl : storage.global_caches) {
     support_.RequireHeader("static_storage.th");

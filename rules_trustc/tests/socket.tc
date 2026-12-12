@@ -22,14 +22,14 @@ _Safe static Ptr<int> descriptors(void) {
 _Unsafe static Ptr<Sockaddr> blank_address(void) {
     SockaddrStorage zero = (SockaddrStorage){ .ss_family = 0, .__pad = c2tc_socket_zero_bytes<unsigned char>(126) };
     Ptr<SockaddrStorage> root = Ptr<SockaddrStorage>::alloc(zero);
-    Ptr<Sockaddr> result = c2tc_reinterpret_cast_with_both<SockaddrStorage, Sockaddr>(
+    Ptr<Sockaddr> result = c2tc_reinterpret_cast_with_repr<SockaddrStorage, Sockaddr>(
         &_Const root, (const C2TCByteRepr<SockaddrStorage> *_Borrow)&c2tc_sockaddr_storage_repr,
         (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr); return result;
 }
 _Unsafe static Ptr<Sockaddr> loopback(void) {
     SockaddrIn value = (SockaddrIn){ .sin_family = 0, .sin_port = 0, .sin_addr = (InAddr){0}, .sin_zero = c2tc_socket_zero_bytes<unsigned char>(8) }; value.sin_family = AF_INET; value.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     Ptr<Sockaddr> result = blank_address();
-    Ptr<SockaddrIn> typed = c2tc_reinterpret_cast_with_both<Sockaddr, SockaddrIn>(&_Const result,
+    Ptr<SockaddrIn> typed = c2tc_reinterpret_cast_with_repr<Sockaddr, SockaddrIn>(&_Const result,
         (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr, (const C2TCByteRepr<SockaddrIn> *_Borrow)&c2tc_sockaddr_in_repr);
     typed.write(value); return result;
 }
@@ -89,7 +89,7 @@ _Unsafe static int check_udp_and_order(void) {
     Ptr<Sockaddr> address = loopback(); Ptr<uint32_t> length = Ptr<uint32_t>::alloc(sizeof(struct sockaddr_storage));
     if (refcount_bind(server, address.clone(), sizeof(struct sockaddr_in)) || refcount_getsockname(server, address.clone(), length.clone())) return 41;
     Ptr<unsigned char> shared = buffer(200), addr_bytes = shared.offset_by(128), len_bytes = shared.offset_by(192);
-    Ptr<Sockaddr> source = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const addr_bytes, (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr);
+    Ptr<Sockaddr> source = c2tc_reinterpret_cast_with_repr<unsigned char, Sockaddr>(&_Const addr_bytes, nullptr, (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr);
     Ptr<uint32_t> out_length = c2tc_reinterpret_cast<unsigned char, uint32_t>(&_Const len_bytes);
     out_length.write(64);
     Ptr<int> word = Ptr<int>::alloc(0x12345678);

@@ -1,6 +1,6 @@
 #include "ip_basic.th"
 _Safe int ip_check_other(Ptr<In6Addr> value) {
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const value, &_Const c2tc_in6addr_repr);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_repr<In6Addr, unsigned char>(&_Const value, &_Const c2tc_in6addr_repr, nullptr);
     if (bytes.length() != 16) return 1;
     for (size_t i = 0; i < 16; ++i) if (bytes.read_at((ptrdiff_t)i) != (unsigned char)i) return 2;
     return 0;

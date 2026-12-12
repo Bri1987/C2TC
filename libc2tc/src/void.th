@@ -329,16 +329,9 @@ _Safe AnyPtr Ptr<T>::to_any_with_repr(
     AnyPtr result = c2tc_ptr_to_any<T>(this, repr); return result;
 }
 
-_Safe AnyPtr AnyPtr::default_ptr(void);
-// 避免当前前端把 (AnyPtr::default_ptr()) 误解析为类型转换.
-_Safe AnyPtr c2tc_any_null(void);
-
 static inline _Safe AnyPtr c2tc_any_identity(AnyPtr pointer) {
     return pointer;
 }
-_Safe AnyPtr AnyPtr::clone(const This * _Borrow this);
-_Safe _Bool AnyPtr::is_null(const This * _Borrow this);
-_Safe _Bool AnyPtr::eq(const This * _Borrow this, const AnyPtr * _Borrow other);
 _Safe size_t AnyPtr::address(const This *_Borrow this);
 _Safe AnyPtr AnyPtr::offset_by(const This *_Borrow this, ptrdiff_t delta);
 _Safe AnyPtr c2tc_any_offset_by_owned(AnyPtr pointer, ptrdiff_t delta);
@@ -366,12 +359,9 @@ _Safe Ptr<T> c2tc_ptr_from_any<T>(
         c2tc_fail("The cast needs a fixed-size byte representation with a nonzero size.");
     Ptr<unsigned char> bytes = source->as_bytes();
     Ptr<T> result = repr != nullptr
-        ? c2tc_reinterpret_cast_with_target<unsigned char, T>(&_Const bytes, repr)
+        ? c2tc_reinterpret_cast_with_repr<unsigned char, T>(&_Const bytes, nullptr, repr)
         : c2tc_reinterpret_cast<unsigned char, T>(&_Const bytes);
     return result;
-}
-_Safe Ptr<T> c2tc_ptr_from_any_default<T>(const AnyPtr *_Borrow source) {
-    Ptr<T> result = c2tc_ptr_from_any<T>(source, nullptr); return result;
 }
 
 // 临时接收者的所有权留在函数参数中, 擦除/恢复语义仍使用原有库接口.
@@ -439,7 +429,7 @@ _Safe Ptr<T> c2tc_ptr_from_any_with_slots_owned<T>(AnyPtr source,
 
 _Safe Ptr<T> c2tc_ptr_from_any_slot<T>(const Value<AnyPtr> *_Borrow slot) {
     RefImmut<AnyPtr> guard = slot->deref()->borrow_immut();
-    Ptr<T> result = c2tc_ptr_from_any_default<T>(guard.deref());
+    Ptr<T> result = c2tc_ptr_from_any<T>(guard.deref(), nullptr);
     return result;
 }
 

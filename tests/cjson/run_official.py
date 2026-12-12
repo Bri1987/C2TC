@@ -94,7 +94,9 @@ def build_cjson_runtime(clang, libtc, out, optimization='-O2', timeout=None):
     runtime += [ROOT / 'rules_trustc' / module / 'tgt_refcount.tc'
                 for module in ('cstdlib', 'cstring', 'stdio', 'builtin', 'cctype')]
     runtime += [ROOT / 'rules_trustc/stdio/shim.tc',
-                libtc / 'src/trustc_safety/trustc_safety.tc']
+                libtc / 'src/trustc_safety/trustc_safety.tc',
+                libtc / 'src/raw_table/raw_table.tc',
+                libtc / 'src/hash/sip.tc']
     flags = [optimization if flag == '-O0' else flag for flag in runtime_flags(libtc)]
     objects = []
     for source in runtime:

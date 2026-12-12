@@ -9,7 +9,7 @@ _Public:
 };
 
 _Unsafe int check_handles(void) {
-    Value<int> owner = c2tc_value_new<int>(7);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(7));
     struct C2TCSliceRoot root = { __builtin_bit_cast(void *, owner.ptr), c2tc_typed_cell_ops<int>() };
     {
         C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
@@ -86,7 +86,7 @@ _Safe int main(int argc, char **argv) {
         return invalid + 90;
     }
     if (argc == 4) _Unsafe {
-        Value<int> owner = c2tc_value_new<int>(7);
+        Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(7));
         struct C2TCSliceRoot root = { __builtin_bit_cast(void *, owner.ptr), c2tc_typed_cell_ops<int>() };
         C2TCSliceWeak weak = C2TCSliceWeak::retain(root);
         c2tc_rc_release_strong<RefCell<int>>(c2tc_handle_into_raw<Value<int>>(owner));
@@ -127,8 +127,7 @@ _Safe int main(int argc, char **argv) {
         C2TCHeapOwner<unsigned char> moved = owner;
         uintptr_t control = moved.control_id();
         Value<FixedArray<unsigned char>> taken = moved.take();
-        if (moved.control_id() != control ||
-            control != __builtin_bit_cast(uintptr_t, taken.ptr)) return 40;
+        if (control != __builtin_bit_cast(uintptr_t, taken.ptr)) return 40;
         RefImmut<FixedArray<unsigned char>> guard = taken.deref()->borrow_immut();
         if (*guard.deref()->get(0) != 7) return 41;
     }

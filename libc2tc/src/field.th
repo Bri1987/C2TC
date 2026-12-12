@@ -357,7 +357,7 @@ _Unsafe struct C2TCFieldMatch<void, Write> c2tc_nested_record_match<S, _Bool Wri
         base->access_storage()->projection_at(base->access_offset()), value);
     if (shape == FieldSingle) {
         if (type == nullptr) return (struct C2TCFieldMatch<void, Write>){ nullptr, 1 };
-        if (index != 0) c2tc_ptr_fail("Error: Index out of bound");
+        if (index != 0) c2tc_fail("Error: Index out of bound");
     }
     return c2tc_lookup_field_typed<S, Write>(record, field, type, native_type);
 }
@@ -472,7 +472,7 @@ _Safe Ptr<T> c2tc_project_record_field<S, T, _Bool Elements>(
         // 整体取址的字节数组保留真实分配容量，固定表示只描述源布局。
         if (repr != nullptr && repr->layout_token != nullptr) {
             Ptr<unsigned char> bytes = c2tc_record_elements<S, unsigned char>(base, record, offset, FieldArray);
-            return c2tc_reinterpret_cast_with_target<unsigned char, T>(&_Const bytes, repr);
+            return c2tc_reinterpret_cast_with_repr<unsigned char, T>(&_Const bytes, nullptr, repr);
         }
     }
     if (Elements || base->needs_nested_field())
@@ -678,10 +678,6 @@ _Safe T c2tc_ptr_index_read<C, T>(const Ptr<C> *_Borrow pointer,
     ptrdiff_t row, size_t index) {
     T value = c2tc_ptr_with_at<C, T, size_t>(pointer, row, c2tc_index_read<C, T>, &_Mut index);
     return value;
-}
-// 对应 place.read() 的按值临时：读取完成后由参数析构位置别名。
-_Safe T c2tc_place_read_value<P, T>(P place) {
-    T value = place.read(); return value;
 }
 // 与原 place.read 的同一借用和边界；原生指针通过结果位置交接，函数内结束 guard。
 _Safe void c2tc_place_read_pointer<P, T>(P place, T *_Borrow result) {

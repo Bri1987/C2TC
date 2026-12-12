@@ -22,7 +22,7 @@ _Safe static Ptr<Addrinfo> hints(int family, int type, int protocol) {
 }
 _Unsafe static struct sockaddr_storage native_address(const Ptr<Sockaddr> *_Borrow address) {
     struct sockaddr_storage raw = {0};
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(address, &_Const c2tc_sockaddr_repr);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_repr<Sockaddr, unsigned char>(address, &_Const c2tc_sockaddr_repr, nullptr);
     StrongPtr<unsigned char> root = bytes.upgrade();
     ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, 0, false, true);
     size_t length = guard.length(); if (length > sizeof(raw)) length = sizeof(raw);
@@ -105,7 +105,7 @@ _Unsafe static _Bool check_native_query(const char *node, const char *service) {
             Ptr<Addrinfo> next = Ptr<Addrinfo>::null();
             { StrongPtr<Addrinfo> held_root = current.upgrade(); BorrowRef<Addrinfo> held = held_root.borrow(); const Addrinfo *_Borrow row = held.deref();
               if (row->ai_flags != at->ai_flags || row->ai_family != at->ai_family || row->ai_socktype != at->ai_socktype || row->ai_protocol != at->ai_protocol || row->ai_addrlen != at->ai_addrlen) ok = false;
-              Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const row->ai_addr, &_Const c2tc_sockaddr_repr);
+              Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_repr<Sockaddr, unsigned char>(&_Const row->ai_addr, &_Const c2tc_sockaddr_repr, nullptr);
               for (size_t i = 0; i < at->ai_addrlen; ++i) if (bytes.read_at((ptrdiff_t)i) != ((const unsigned char *)at->ai_addr)[i]) ok = false;
               if (at->ai_canonname == NULL) { if (!row->ai_canonname.is_null()) ok = false; }
               else { size_t length = strlen(at->ai_canonname); for (size_t i = 0; i <= length; ++i) if ((unsigned char)row->ai_canonname.read_at((ptrdiff_t)i) != (unsigned char)at->ai_canonname[i]) ok = false; }
@@ -180,7 +180,7 @@ _Safe int main(int argc, char **argv) {
                 if (held.deref()->ai_addrlen != (argc == 13 ? 4 : argc == 18 ? 16 : 1)) return 121;
                 if (argc == 18) { if (!held.deref()->ai_addr.is_null()) return 122; }
                 else {
-                    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<Sockaddr, unsigned char>(&_Const held.deref()->ai_addr, &_Const c2tc_sockaddr_repr);
+                    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_repr<Sockaddr, unsigned char>(&_Const held.deref()->ai_addr, &_Const c2tc_sockaddr_repr, nullptr);
                     if (argc == 19) { int byte = bytes.read_at(1); return byte; }
                     if (bytes.read() != AF_INET) return 123;
                 }

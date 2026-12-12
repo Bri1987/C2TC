@@ -22,14 +22,14 @@ _Unsafe _Bool same_text(const Ptr<char> *_Borrow value, const char *expected) {
 
 _Safe int check_alloc(void) {
     AnyPtr first = refcount_malloc(8);
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const first);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const first, nullptr);
     bytes.write(41);
     AnyPtr resized = refcount_realloc(first, 16);
-    Ptr<unsigned char> grown = c2tc_ptr_from_any_default<unsigned char>(&_Const resized);
+    Ptr<unsigned char> grown = c2tc_ptr_from_any<unsigned char>(&_Const resized, nullptr);
     if (grown.read() != 41 || grown.read_at(15) != 0) return 1;
     refcount_free(resized);
     AnyPtr zeroed = refcount_calloc(2, 4);
-    Ptr<unsigned char> zeros = c2tc_ptr_from_any_default<unsigned char>(&_Const zeroed);
+    Ptr<unsigned char> zeros = c2tc_ptr_from_any<unsigned char>(&_Const zeroed, nullptr);
     if (zeros.read_at(7) != 0) return 2;
     refcount_free(zeroed);
     AnyPtr empty = c2tc_any_null(); refcount_free(empty);
@@ -110,7 +110,7 @@ _Safe int check_realpath(void) {
         Vec<char> storage = Vec<char>::new();
         for (int i = 0; i < 4096; ++i) storage.push(0);
         FixedArray<char> array = FixedArray<char>::from_vec(storage);
-        Value<FixedArray<char>> owner = c2tc_value_new<FixedArray<char>>(array);
+        Value<FixedArray<char>> owner = Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(array));
         Ptr<char> buffer = Ptr<char>::from_stack_array(&_Const owner);
         Ptr<char> provided = refcount_realpath(path.clone(), buffer.clone());
         if (!provided.eq(&_Const buffer) || provided.c_str_len() != resolved.c_str_len()) return 31;
@@ -133,7 +133,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 2) { AnyPtr leaked = refcount_malloc(8); return 0; }
     if (argc == 3) {
         AnyPtr allocation = refcount_malloc(8);
-        Ptr<unsigned char> stale = c2tc_ptr_from_any_default<unsigned char>(&_Const allocation);
+        Ptr<unsigned char> stale = c2tc_ptr_from_any<unsigned char>(&_Const allocation, nullptr);
         refcount_free(allocation);
         int value = stale.read(); return value;
     }

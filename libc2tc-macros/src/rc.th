@@ -43,7 +43,8 @@
         static const struct C2TCStaticKey __c2tc_key = {0}; \
         if (c2tc_static_begin(&_Const __c2tc_key)) { \
             c2tc_static_store<C2TC_UNPAREN TYPE>(&_Const __c2tc_key, \
-                c2tc_value_new<C2TC_UNPAREN TYPE>(__VA_ARGS__)); \
+                Rc<RefCell<C2TC_UNPAREN TYPE>>::new( \
+                    RefCell<C2TC_UNPAREN TYPE>::new(__VA_ARGS__))); \
             c2tc_static_complete(&_Const __c2tc_key); \
         } \
         return c2tc_static_get<C2TC_UNPAREN TYPE>(&_Const __c2tc_key); \

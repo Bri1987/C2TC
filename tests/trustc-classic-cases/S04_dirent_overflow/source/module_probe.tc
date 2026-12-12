@@ -189,11 +189,11 @@ _Safe int kc_dirent_pack(Ptr<kc_dirent_view> view, Ptr<unsigned char> out, size_
   }
 
   Value<struct kc_dirent_wire_header> hdr =
-      c2tc_value_new<struct kc_dirent_wire_header>(((struct kc_dirent_wire_header){
+      Rc<RefCell<struct kc_dirent_wire_header>>::new(RefCell<struct kc_dirent_wire_header>::new(((struct kc_dirent_wire_header){
           .ino = __c2tc_field_kc_dirent_view_3334_ino_read(&_Const(view)),
           .name_len = (uint16_t)name_len,
           .flags = (uint16_t)__c2tc_field_kc_dirent_view_3334_flags_read(&_Const(view)),
-      }));
+      })));
   c2tc_discard<AnyPtr>(refcount_memcpy(
       (out).to_any(),
       c2tc_ptr_to_any_owned<struct kc_dirent_wire_header>(
@@ -206,7 +206,7 @@ _Safe int kc_dirent_pack(Ptr<kc_dirent_view> view, Ptr<unsigned char> out, size_
       c2tc_ptr_to_any_default_owned<Ptr<char>>(__c2tc_field_kc_dirent_view_3334_name_read(&_Const(view))),
       name_len + 1));
   if ((__c2tc_field_kc_dirent_view_3334_flags_read(&_Const(view)) & 1u) != 0) {
-    Value<unsigned int> tag = c2tc_value_new<unsigned int>(0x58415454u);
+    Value<unsigned int> tag = Rc<RefCell<unsigned int>>::new(RefCell<unsigned int>::new(0x58415454u));
     c2tc_discard<AnyPtr>(refcount_memcpy(
         c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
             c2tc_ptr_offset_by_owned<unsigned char>((out).offset_by((ptrdiff_t)(((unsigned long)16))),
@@ -251,7 +251,7 @@ _Safe int kc_dirent_make_journal_key(kc_ino_t dir, Ptr<char> name, Ptr<char> out
 
 _Safe static void dirent_write_xattr_tail_1(Ptr<unsigned char> record, size_t header,
                                             size_t name_len) {
-  Value<unsigned int> tag = c2tc_value_new<unsigned int>(0x58415454u);
+  Value<unsigned int> tag = Rc<RefCell<unsigned int>>::new(RefCell<unsigned int>::new(0x58415454u));
   c2tc_discard<AnyPtr>(refcount_memcpy(
       c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
           c2tc_ptr_offset_by_owned<unsigned char>(
@@ -263,16 +263,16 @@ _Safe static void dirent_write_xattr_tail_1(Ptr<unsigned char> record, size_t he
 }
 
 _Safe int kc_dirent_replay_boundary_case(void) {
-  const Value<FixedArray<char>> name = c2tc_value_new<FixedArray<char>>(
-      c2tc_fixed_array<char, 17>(&_Const(char[17]){"abcdefghijklmnop"}));
-  Value<FixedArray<unsigned char>> packet = c2tc_value_new<FixedArray<unsigned char>>(
-      c2tc_fixed_array<unsigned char, 36>(&_Const(unsigned char[36]){((unsigned char)0)}));
+  const Value<FixedArray<char>> name = Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(
+      c2tc_fixed_array<char, 17>(&_Const(char[17]){"abcdefghijklmnop"})));
+  Value<FixedArray<unsigned char>> packet = Rc<RefCell<FixedArray<unsigned char>>>::new(RefCell<FixedArray<unsigned char>>::new(
+      c2tc_fixed_array<unsigned char, 36>(&_Const(unsigned char[36]){((unsigned char)0)})));
   Value<struct kc_dirent_wire_header> hdr =
-      c2tc_value_new<struct kc_dirent_wire_header>(((struct kc_dirent_wire_header){
+      Rc<RefCell<struct kc_dirent_wire_header>>::new(RefCell<struct kc_dirent_wire_header>::new(((struct kc_dirent_wire_header){
           .ino = 99,
           .name_len = 16,
           .flags = 1u,
-      }));
+      })));
   c2tc_discard<AnyPtr>(refcount_memcpy(
       c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(Ptr<unsigned char>::from_stack_array(&_Const(packet))),
       c2tc_ptr_to_any_owned<struct kc_dirent_wire_header>(
@@ -294,7 +294,7 @@ _Safe int kc_dirent_replay_boundary_case(void) {
 #include <stdlib.h>
 
 _Safe static int normal_cases_2(void) {
-  Value<kc_dirent> entry = c2tc_value_new<kc_dirent>(kc_dirent::default_value());
+  Value<kc_dirent> entry = Rc<RefCell<kc_dirent>>::new(RefCell<kc_dirent>::new(kc_dirent::default_value()));
   if (kc_dirent_init(
           c2tc_ptr_with_source_size<kc_dirent>(Ptr<kc_dirent>::from_stack_single(&_Const(entry)), 64),
           55, c2tc_from_literal(&_Const "shadow"), 1u) != 0) {
@@ -315,8 +315,8 @@ _Safe static int normal_cases_2(void) {
     int __c2tc_return_15 = 3;
     return __c2tc_return_15;
   }
-  Value<FixedArray<char>> long_name = c2tc_value_new<FixedArray<char>>(
-      c2tc_fixed_array<char, 49>(&_Const(char[49]){((char)0)}));
+  Value<FixedArray<char>> long_name = Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(
+      c2tc_fixed_array<char, 49>(&_Const(char[49]){((char)0)})));
   c2tc_discard<AnyPtr>(refcount_memset(
       c2tc_ptr_to_any_default_owned<Ptr<char>>(Ptr<char>::from_stack_array(&_Const(long_name))), 'x', 48));
   {
@@ -336,12 +336,12 @@ _Safe static int normal_cases_2(void) {
     return __c2tc_return_16;
   }
 
-  Value<kc_dirent_view> view = c2tc_value_new<kc_dirent_view>(((kc_dirent_view){
+  Value<kc_dirent_view> view = Rc<RefCell<kc_dirent_view>>::new(RefCell<kc_dirent_view>::new(((kc_dirent_view){
       .ino = C2TC_READ_VALUE_FIELD(entry, ino),
       .flags = C2TC_READ_VALUE_FIELD(entry, flags),
       .name =
           c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
-  }));
+  })));
   size_t need = kc_dirent_wire_size(c2tc_ptr_with_source_size<kc_dirent_view>(
       Ptr<kc_dirent_view>::from_stack_single(&_Const(view)), 24));
   if (need != ((unsigned long)16) + 6 + ((unsigned long)4)) {
@@ -352,8 +352,8 @@ _Safe static int normal_cases_2(void) {
     int __c2tc_return_18 = 6;
     return __c2tc_return_18;
   }
-  Value<FixedArray<unsigned char>> packet = c2tc_value_new<FixedArray<unsigned char>>(
-      c2tc_fixed_array<unsigned char, 128>(&_Const(unsigned char[128]){0}));
+  Value<FixedArray<unsigned char>> packet = Rc<RefCell<FixedArray<unsigned char>>>::new(RefCell<FixedArray<unsigned char>>::new(
+      c2tc_fixed_array<unsigned char, 128>(&_Const(unsigned char[128]){0})));
   if (kc_dirent_pack(c2tc_ptr_with_source_size<kc_dirent_view>(
                          Ptr<kc_dirent_view>::from_stack_single(&_Const(view)), 24),
                      Ptr<unsigned char>::from_stack_array(&_Const(packet)),
@@ -362,7 +362,7 @@ _Safe static int normal_cases_2(void) {
     return __c2tc_return_19;
   }
   Value<struct kc_dirent_wire_header> decoded =
-      c2tc_value_new<struct kc_dirent_wire_header>(((struct kc_dirent_wire_header){0}));
+      Rc<RefCell<struct kc_dirent_wire_header>>::new(RefCell<struct kc_dirent_wire_header>::new(((struct kc_dirent_wire_header){0})));
   c2tc_discard<AnyPtr>(refcount_memcpy(
       c2tc_ptr_to_any_owned<struct kc_dirent_wire_header>(
           Ptr<struct kc_dirent_wire_header>::from_stack_single(&_Const(decoded)),
@@ -384,7 +384,7 @@ _Safe static int normal_cases_2(void) {
     int __c2tc_return_21 = 9;
     return __c2tc_return_21;
   }
-  Value<unsigned int> tag = c2tc_value_new<unsigned int>(0);
+  Value<unsigned int> tag = Rc<RefCell<unsigned int>>::new(RefCell<unsigned int>::new(0));
   c2tc_discard<AnyPtr>(refcount_memcpy(
       c2tc_ptr_to_any_default_owned<Ptr<unsigned int>>(Ptr<unsigned int>::from_stack_single(&_Const(tag))),
       c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
@@ -409,8 +409,8 @@ _Safe static int normal_cases_2(void) {
     return __c2tc_return_23;
   }
 
-  Value<FixedArray<char>> key = c2tc_value_new<FixedArray<char>>(
-      c2tc_fixed_array<char, 64>(&_Const(char[64]){((char)0)}));
+  Value<FixedArray<char>> key = Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(
+      c2tc_fixed_array<char, 64>(&_Const(char[64]){((char)0)})));
   if (kc_dirent_make_journal_key(
           55,
           c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
@@ -421,7 +421,7 @@ _Safe static int normal_cases_2(void) {
     return __c2tc_return_24;
   }
   Value<FixedArray<char>> short_key =
-      c2tc_value_new<FixedArray<char>>(c2tc_fixed_array<char, 4>(&_Const(char[4]){((char)0)}));
+      Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(c2tc_fixed_array<char, 4>(&_Const(char[4]){((char)0)})));
   if (kc_dirent_make_journal_key(
           55,
           c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),

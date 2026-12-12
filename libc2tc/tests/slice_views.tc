@@ -92,7 +92,7 @@ _Safe int check(void) {
     }
     if (record_drops != before + 1) return 12;
     AnyPtr memory = refcount_malloc(2);
-    Ptr<unsigned char> source = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+    Ptr<unsigned char> source = c2tc_ptr_from_any<unsigned char>(&_Const memory, nullptr);
     source.write(1); source.write_at(1, 2);
     Ptr<signed char> snapshot = c2tc_reinterpret_cast<unsigned char, signed char>(&_Const source);
     {
@@ -107,7 +107,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 1) return check();
     if (argc == 7 || argc == 8 || argc == 11) {
         AnyPtr memory = refcount_malloc(1);
-        Ptr<unsigned char> source = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+        Ptr<unsigned char> source = c2tc_ptr_from_any<unsigned char>(&_Const memory, nullptr);
         Ptr<signed char> view = c2tc_reinterpret_cast<unsigned char, signed char>(&_Const source);
         StrongPtr<signed char> root = view.upgrade();
         ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(

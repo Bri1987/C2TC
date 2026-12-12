@@ -7,16 +7,17 @@ _Safe void fill_prefix(SliceMut<unsigned char> bytes) {
     for (size_t i = 0; i < bytes.length(); ++i) *bytes.get_mut(i) = 7;
 }
 _Safe int main(int argc, char **argv) {
-    Value<int> owner = c2tc_value_new<int>(17);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(17));
     Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
     {
         FixedArray<unsigned char> source = zero_bytes(2 * sizeof(size_t));
         source.object_bytes_mut().sub_mut(sizeof(size_t), 2 * sizeof(size_t)).pointer(pointer.to_any());
         FixedArray<unsigned char> copy = source.clone();
-        Value<FixedArray<unsigned char>> storage = c2tc_value_new<FixedArray<unsigned char>>(copy);
+        Value<FixedArray<unsigned char>> storage =
+            Rc<RefCell<FixedArray<unsigned char>>>::new(RefCell<FixedArray<unsigned char>>::new(copy));
         Ptr<unsigned char> bytes = Ptr<unsigned char>::from_stack_array(&_Const storage);
         C2TCByteRepr<unsigned char> native = c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned char>>();
-        Ptr<char> view = c2tc_reinterpret_cast_with_source<unsigned char, char>(&_Const bytes, &_Const native);
+        Ptr<char> view = c2tc_reinterpret_cast_with_repr<unsigned char, char>(&_Const bytes, &_Const native, nullptr);
         Ptr<char> slot = view.offset_by(sizeof(size_t));
         AnyPtr erased = slot.to_any();
         C2TCByteRepr<Ptr<int>> pointer_repr = c2tc_byte_repr_ops<C2TCPointerByteRepr<int, C2TCScalarByteRepr<int>>>();
@@ -48,7 +49,7 @@ _Safe int main(int argc, char **argv) {
         {
             RefImmut<FixedArray<unsigned char>> guard = storage.deref()->borrow_immut();
             AnyPtr saved = guard.deref()->object_bytes().sub(sizeof(size_t), 2 * sizeof(size_t)).pointer();
-            Ptr<int> restored = c2tc_ptr_from_any_default<int>(&_Const saved);
+            Ptr<int> restored = c2tc_ptr_from_any<int>(&_Const saved, nullptr);
             if (restored.read() != 17) return 1;
         }
         // The clone owns an independent list; invalidation must not affect source.

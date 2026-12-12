@@ -22,5 +22,5 @@ C2TC_DEFINE_NATIVE_BYTE_REPR_METHODS(In6Addr, 16, c2tc_in6addr, C2TC_IN6_ADDR_FI
 const C2TCByteRepr<In6Addr> c2tc_in6addr_repr = C2TC_NATIVE_BYTE_REPR(In6Addr, 16, c2tc_in6addr);
 // 真实函数边界负责临时弱句柄的析构。
 _Safe Ptr<unsigned char> In6Addr::s6_addr_ptr(Ptr<In6Addr> pointer) {
-    Ptr<unsigned char> result = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr); return result;
+    Ptr<unsigned char> result = c2tc_reinterpret_cast_with_repr<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr, nullptr); return result;
 }

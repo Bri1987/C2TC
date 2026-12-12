@@ -14,7 +14,7 @@ _Safe int check_single(void) {
     AnyPtr copy = any.clone();
     if (any.is_null() || !any.eq(&_Const copy)) return 1;
     if (read_any_int(&_Const copy) != 42) return 2;
-    Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const any);
+    Ptr<int> back = c2tc_ptr_from_any<int>(&_Const any, nullptr);
     if (!ptr.eq(&_Const back)) return 3;
     AnyPtr temporary = c2tc_ptr_to_any_default_owned<Ptr<int>>(ptr.clone());
     Ptr<int> recovered = c2tc_ptr_from_any_default_owned<int>(temporary);
@@ -35,7 +35,7 @@ _Safe int check_vec(void) {
     Ptr<Vec<int>> ptr_container = Ptr<Vec<int>>::from_stack_single(&_Const owner); Ptr<int> ptr = c2tc_vec_decay<int>(&_Const ptr_container);
     Ptr<int> second = ptr.offset_by(1);
     AnyPtr any = second.to_any();
-    Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const any);
+    Ptr<int> back = c2tc_ptr_from_any<int>(&_Const any, nullptr);
     _Bool same = second.eq(&_Const back);
     int value = back.read();
     return same && value == 9 ? 0 : 4;
@@ -45,7 +45,7 @@ _Safe int check_struct(void) {
     struct Pair value = { .first = 12, .second = 21 };
     Ptr<struct Pair> ptr = Ptr<struct Pair>::alloc(value);
     AnyPtr any = ptr.to_any();
-    Ptr<struct Pair> back = c2tc_ptr_from_any_default<struct Pair>(&_Const any);
+    Ptr<struct Pair> back = c2tc_ptr_from_any<struct Pair>(&_Const any, nullptr);
     _Bool same = ptr.eq(&_Const back);
     int value_read;
     {
@@ -63,7 +63,7 @@ _Safe int check_null(void) {
     AnyPtr typed_null = null_int.to_any();
     if (!default_any.is_null() || !typed_null.is_null()) return 5;
     if (!default_any.eq(&_Const typed_null)) return 6;
-    Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const default_any);
+    Ptr<int> back = c2tc_ptr_from_any<int>(&_Const default_any, nullptr);
     _Bool is_null = back.is_null();
     return is_null ? 0 : 7;
 }
@@ -74,7 +74,7 @@ _Safe int check_repeated_lifetime(void) {
         {
             AnyPtr first = ptr.to_any();
             AnyPtr second = first.clone();
-            Ptr<int> back = c2tc_ptr_from_any_default<int>(&_Const second);
+            Ptr<int> back = c2tc_ptr_from_any<int>(&_Const second, nullptr);
             int value = back.read();
             if (value != i) return 12;
         }
@@ -95,7 +95,7 @@ _Safe int check_erased_weak_lifetime(void) {
                 AnyPtr clone = erased.clone();
                 if (owner.weak_ref_count() != 2) return 16;
                 {
-                    Ptr<double> restored = c2tc_ptr_from_any_default<double>(&_Const clone);
+                    Ptr<double> restored = c2tc_ptr_from_any<double>(&_Const clone, nullptr);
                     if (restored.read() != 3.5 || owner.weak_ref_count() != 3) return 17;
                 }
                 if (owner.weak_ref_count() != 2) return 18;
@@ -108,7 +108,7 @@ _Safe int check_erased_weak_lifetime(void) {
 }
 
 _Safe int check_erased_object_lifetime(void) {
-    Value<double> owner = c2tc_value_new<double>(3.5);
+    Value<double> owner = Rc<RefCell<double>>::new(RefCell<double>::new(3.5));
     Ptr<double> pointer = Ptr<double>::from_stack_single(&_Const owner);
     AnyPtr erased = pointer.to_any();
     C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(sizeof(void *));
@@ -138,7 +138,7 @@ _Safe static int write_cached_int(unsigned int value) {
 }
 
 _Safe static int check_cross_unit_caches(void) {
-    Value<int> owner = c2tc_value_new<int>(5);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(5));
     Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
     {
         StrongPtr<unsigned int> cache = StrongPtr<unsigned int>::empty();

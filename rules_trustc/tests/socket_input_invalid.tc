@@ -6,7 +6,7 @@ _Safe int main(int argc, char **argv) {
     Vec<unsigned char> values = Vec<unsigned char>::new(); values.push(2);
     FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(values);
     Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc_array(array);
-    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const bytes, &_Const c2tc_sockaddr_repr);
+    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_repr<unsigned char, Sockaddr>(&_Const bytes, nullptr, &_Const c2tc_sockaddr_repr);
     Ptr<unsigned char> payload = Ptr<unsigned char>::alloc(42);
     ssize_t result = 0;
     if (argc == 2 || argc == 5 || argc == 7) bytes.delete();

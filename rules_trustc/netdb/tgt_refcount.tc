@@ -45,7 +45,7 @@ _Safe int refcount_getaddrinfo(Ptr<char> a0, Ptr<char> a1, Ptr<Addrinfo> a2, Ptr
             for (size_t i = 0; i < native.ai_addrlen; ++i) bytes.push(_Unsafe(data[i]));
             FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(bytes);
             Ptr<unsigned char> owner = Ptr<unsigned char>::alloc_array(array);
-            Ptr<Sockaddr> copy = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const owner, &_Const c2tc_sockaddr_repr);
+            Ptr<Sockaddr> copy = c2tc_reinterpret_cast_with_repr<unsigned char, Sockaddr>(&_Const owner, nullptr, &_Const c2tc_sockaddr_repr);
             safe_swap<Ptr<Sockaddr>>(&_Mut generic, &_Mut copy);
         }
         Ptr<char> canonical = Ptr<char>::null();

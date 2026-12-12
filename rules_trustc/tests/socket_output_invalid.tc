@@ -4,7 +4,7 @@
 
 _Safe int main(int argc, char **argv) {
     Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc(42);
-    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const bytes, &_Const c2tc_sockaddr_repr);
+    Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_repr<unsigned char, Sockaddr>(&_Const bytes, nullptr, &_Const c2tc_sockaddr_repr);
     Ptr<uint32_t> length = Ptr<uint32_t>::alloc(argc == 5 || argc == 6 ? 0 : argc == 3 || argc == 8 ? 2 : 1);
     ssize_t result;
     if (argc == 2 || argc == 5 || argc == 7 || argc == 11) bytes.delete();

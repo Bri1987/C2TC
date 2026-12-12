@@ -67,8 +67,8 @@ _Safe int numeric_slices(void) {
 }
 
 _Safe int pointer_slices(void) {
-    Value<unsigned char> a = c2tc_value_new<unsigned char>(65);
-    Value<unsigned char> b = c2tc_value_new<unsigned char>(66);
+    Value<unsigned char> a = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(65));
+    Value<unsigned char> b = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(66));
     {
         Vec<Ptr<unsigned char>> values = Vec<Ptr<unsigned char>>::new();
         values.push(Ptr<unsigned char>::from_stack_single(&_Const a));
@@ -102,7 +102,7 @@ _Safe int pointer_slices(void) {
 }
 
 _Safe int projected_slices(void) {
-    Value<SliceRecord> owner = c2tc_value_new<SliceRecord>(make_record());
+    Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> record_ptr = Ptr<SliceRecord>::from_stack_single(&_Const owner);
     Ptr<signed char> chars = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const record_ptr, record(), 1);
     Ptr<int> view = c2tc_value_view_cast<signed char, int>(&_Const chars, widen_char, narrow_char);

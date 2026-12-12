@@ -6,8 +6,8 @@ _Safe Ptr<Ptr<T>> pointer_view<S, T>(const Ptr<Ptr<S>> *_Borrow source) {
 }
 
 _Safe static StrongPtr<Ptr<char>> escape_view_root(const Value<unsigned char> *_Borrow target) {
-    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(
-        Ptr<unsigned char>::from_stack_single(target));
+    Value<Ptr<unsigned char>> slot = Rc<RefCell<Ptr<unsigned char>>>::new(RefCell<Ptr<unsigned char>>::new(
+        Ptr<unsigned char>::from_stack_single(target)));
     Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot);
     Ptr<Ptr<char>> view = pointer_view<unsigned char, char>(&_Const source);
     StrongPtr<Ptr<char>> root = view.upgrade();
@@ -15,7 +15,7 @@ _Safe static StrongPtr<Ptr<char>> escape_view_root(const Value<unsigned char> *_
 }
 
 _Safe static int check_view_lifetime(void) {
-    Value<unsigned char> target = c2tc_value_new<unsigned char>(65);
+    Value<unsigned char> target = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(65));
     {
         StrongPtr<Ptr<char>> root = escape_view_root(&_Const target);
         BorrowRef<Ptr<char>> guard = root.borrow();
@@ -26,10 +26,10 @@ _Safe static int check_view_lifetime(void) {
 }
 
 _Safe int check_views(void) {
-    Value<unsigned char> a = c2tc_value_new<unsigned char>(65);
-    Value<unsigned char> b = c2tc_value_new<unsigned char>(66);
-    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(
-        Ptr<unsigned char>::from_stack_single(&_Const a));
+    Value<unsigned char> a = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(65));
+    Value<unsigned char> b = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(66));
+    Value<Ptr<unsigned char>> slot = Rc<RefCell<Ptr<unsigned char>>>::new(RefCell<Ptr<unsigned char>>::new(
+        Ptr<unsigned char>::from_stack_single(&_Const a)));
     Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot);
     {
         Ptr<Ptr<char>> view = pointer_view<unsigned char, char>(&_Const source);
@@ -83,7 +83,7 @@ _Safe int check_views(void) {
     Ptr<Ptr<char>> null_view = pointer_view<unsigned char, char>(&_Const empty);
     if (!null_view.is_null()) return 12;
     {
-        Value<unsigned char> local = c2tc_value_new<unsigned char>(1);
+        Value<unsigned char> local = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(1));
         source.write(Ptr<unsigned char>::from_stack_single(&_Const local));
     }
     // Copying a dangling pointer value must not dereference its former target.
@@ -99,7 +99,8 @@ _Safe int main(int argc, char **argv) {
         int result = check_views();
         return result == 0 ? check_view_lifetime() : result;
     }
-    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(Ptr<unsigned char>::null());
+    Value<Ptr<unsigned char>> slot =
+        Rc<RefCell<Ptr<unsigned char>>>::new(RefCell<Ptr<unsigned char>>::new(Ptr<unsigned char>::null()));
     Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot);
     Ptr<Ptr<char>> view = pointer_view<unsigned char, char>(&_Const source);
     if (argc == 2) {
@@ -118,7 +119,8 @@ _Safe int main(int argc, char **argv) {
     } else if (argc == 5) {
         Ptr<Ptr<char>> dead = Ptr<Ptr<char>>::null();
         {
-            Value<Ptr<unsigned char>> local = c2tc_value_new<Ptr<unsigned char>>(Ptr<unsigned char>::null());
+            Value<Ptr<unsigned char>> local =
+                Rc<RefCell<Ptr<unsigned char>>>::new(RefCell<Ptr<unsigned char>>::new(Ptr<unsigned char>::null()));
             Ptr<Ptr<unsigned char>> local_ptr = Ptr<Ptr<unsigned char>>::from_stack_single(&_Const local);
             Ptr<Ptr<char>> next = pointer_view<unsigned char, char>(&_Const local_ptr);
             safe_swap<Ptr<Ptr<char>>>(&_Mut dead, &_Mut next);

@@ -1,0 +1,31 @@
+// 进程分配登记表的重复/消费路径探针；实现随 include 编译一次。
+#include "../src/heap_owner.tc"
+
+_Safe int main(int argc, char **argv) {
+    if (argc == 2 || argc == 3) {
+        Option<RefMut<C2TCHeapContext>> access = c2tc_c_heap_borrow();
+        if (access.is_none()) return 3;
+        RefMut<C2TCHeapContext> guard = option_unwrap(access);
+        if (argc == 3) c2tc_drop_c_heap_context();
+        Vec<unsigned char> bytes = Vec<unsigned char>::new();
+        Ptr<unsigned char> pointer = c2tc_alloc_c_array<unsigned char>(FixedArray<unsigned char>::from_vec(bytes));
+        return 4;
+    }
+    if (argc == 4 || argc == 5) {
+        Vec<unsigned char> bytes = Vec<unsigned char>::new();
+        Value<FixedArray<unsigned char>> storage =
+            Rc<RefCell<FixedArray<unsigned char>>>::new(
+                RefCell<FixedArray<unsigned char>>::new(FixedArray<unsigned char>::from_vec(bytes)));
+        C2TCHeapOwner<unsigned char> first = C2TCHeapOwner<unsigned char>::new(storage.clone(), 0);
+        if (argc == 4) {
+            c2tc_keep_c_u8(first);
+            C2TCHeapOwner<unsigned char> duplicate = C2TCHeapOwner<unsigned char>::new(storage, 0);
+            c2tc_keep_c_u8(duplicate);
+        } else {
+            Value<FixedArray<unsigned char>> taken = first.take();
+            c2tc_keep_c_u8(first);
+        }
+        return 5;
+    }
+    return 0;
+}

@@ -13,7 +13,7 @@ _Unsafe static void *thread_body(void *unused) {
         thread_status = invalid.read();
         return nullptr;
     }
-    Value<int> owner = c2tc_value_new<int>(29);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(29));
     Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
     thread_output = pointer.to_int();
     Ptr<int> restored = Ptr<int>::from_int(thread_output);
@@ -22,7 +22,7 @@ _Unsafe static void *thread_body(void *unused) {
 }
 
 _Safe int main(int argc, char **argv) {
-    Value<int> owner = c2tc_value_new<int>(17);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(17));
     Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
     unsigned before = owner.weak_ref_count();
     size_t address = pointer.to_int();
@@ -48,7 +48,7 @@ _Safe int main(int argc, char **argv) {
     size_t previous = 0;
     for (int i = 0; i < 128; ++i) {
         {
-            Value<int> temporary = c2tc_value_new<int>(i);
+            Value<int> temporary = Rc<RefCell<int>>::new(RefCell<int>::new(i));
             Weak<RefCell<int>> next = Weak<RefCell<int>>::new(&_Const temporary);
             safe_swap<Weak<RefCell<int>>>(&_Mut observed, &_Mut next);
             Ptr<int> local = Ptr<int>::from_stack_single(&_Const temporary);
@@ -62,9 +62,9 @@ _Safe int main(int argc, char **argv) {
     }
 
     // An integer round trip must retain slot conversions even without ByteRepr.
-    Value<unsigned char> byte = c2tc_value_new<unsigned char>(65);
-    Value<Ptr<unsigned char>> slot = c2tc_value_new<Ptr<unsigned char>>(
-        Ptr<unsigned char>::from_stack_single(&_Const byte));
+    Value<unsigned char> byte = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(65));
+    Value<Ptr<unsigned char>> slot = Rc<RefCell<Ptr<unsigned char>>>::new(RefCell<Ptr<unsigned char>>::new(
+        Ptr<unsigned char>::from_stack_single(&_Const byte)));
     Ptr<Ptr<unsigned char>> source = c2tc_ptr_with_source_size<Ptr<unsigned char>>(
         Ptr<Ptr<unsigned char>>::from_stack_single(&_Const slot), sizeof(void *));
     size_t plain_slot = source.to_int();

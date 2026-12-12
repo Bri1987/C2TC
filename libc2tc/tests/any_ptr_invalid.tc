@@ -8,7 +8,7 @@ _Safe int main(void) {
         AnyPtr value = ptr.to_any();
         any = value;
     }
-    Ptr<int> dangling = c2tc_ptr_from_any_default<int>(&_Const any);
+    Ptr<int> dangling = c2tc_ptr_from_any<int>(&_Const any, nullptr);
     int value = dangling.read();
     return value;
 }

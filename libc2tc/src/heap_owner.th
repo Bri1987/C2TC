@@ -17,11 +17,13 @@ static inline _Safe void c2tc_check_heap_owner(_Bool pending, size_t byte_size) 
 _Owned struct C2TCHeapOwner<T> {
 _Private:
     Value<FixedArray<T>> storage;
-    uintptr_t control; // 移出 Rc 后仍可比较原分配身份。
     size_t byte_size;
 
 _Public:
-    _Safe uintptr_t control_id(const This *_Borrow this) { return this->control; }
+    // Only meaningful while pending; a consumed owner no longer names an allocation.
+    _Safe uintptr_t control_id(const This *_Borrow this) {
+        return __builtin_bit_cast(uintptr_t, this->storage.ptr);
+    }
     _Safe _Bool is_pending(const This *_Borrow this) { return this->storage.ptr != nullptr; }
     _Safe C2TCHeapOwner<T> new( Value<FixedArray<T>> storage, size_t byte_size);
     _Safe Value<FixedArray<T>> take(This *_Borrow this);
@@ -32,8 +34,7 @@ _Public:
 
 _Safe C2TCHeapOwner<T> C2TCHeapOwner<T>::new(
     Value<FixedArray<T>> storage, size_t byte_size) {
-    uintptr_t control = __builtin_bit_cast(uintptr_t, storage.ptr);
-    C2TCHeapOwner<T> owner = { .storage = storage, .control = control, .byte_size = byte_size };
+    C2TCHeapOwner<T> owner = { .storage = storage, .byte_size = byte_size };
     return owner;
 }
 
@@ -41,7 +42,7 @@ _Safe C2TCHeapOwner<T> C2TCHeapOwner<T>::new(
 // 返回的 Rc 由 free 路径析构.
 _Safe Value<FixedArray<T>> C2TCHeapOwner<T>::take(This *_Borrow this) {
     if (!this->is_pending()) c2tc_fail("C allocation owner already consumed");
-    Value<FixedArray<T>> taken = c2tc_empty_root_handle<Value<FixedArray<T>>>();
+    Value<FixedArray<T>> taken = { .ptr = nullptr };
     safe_swap<Value<FixedArray<T>>>(&_Mut this->storage, &_Mut taken);
     return taken;
 }

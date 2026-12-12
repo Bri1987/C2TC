@@ -133,7 +133,7 @@ _Public:
 
 _Safe Value<SelfObserver> self_observing_value(void) {
     SelfObserver initial = { .self = c2tc_any_null() };
-    Value<SelfObserver> value = c2tc_value_new<SelfObserver>(initial);
+    Value<SelfObserver> value = Rc<RefCell<SelfObserver>>::new(RefCell<SelfObserver>::new(initial));
     Ptr<SelfObserver> pointer = Ptr<SelfObserver>::from_stack_single(&_Const value);
     {
         RefMut<SelfObserver> guard = value.deref()->borrow_mut();

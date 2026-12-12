@@ -280,12 +280,6 @@ static inline _Safe void c2tc_assert(_Bool condition) {
 
 // 值的所有权与定长数组
 
-// 对应 Rc::new(RefCell::new(value))，接管调用者交来的值。
-_Safe Value<T> c2tc_value_new<T>(T value) {
-    Value<T> owner = Value<T>::new(RefCell<T>::new(value));
-    return owner;
-}
-
 // Qualify the existing lvalue without moving its storage or extending its borrow.
 static _Safe const volatile T *_Borrow c2tc_volatile_ref<T>(
     const T *_Borrow slot) {
@@ -946,7 +940,7 @@ _Safe static const struct C2TCValueViewOps *_Borrow c2tc_value_view_ops(
 _Unsafe static void c2tc_heap_single_delete_at(struct C2TCSliceRoot root, size_t offset) {
     const struct C2TCControlOps *ops = c2tc_slice_control_ops(root);
     if (offset != 0 || ops->strong_count(root.control) != 1)
-        c2tc_ptr_fail(offset != 0 ? "Cannot free a pointer with a nonzero allocation offset."
+        c2tc_fail(offset != 0 ? "Cannot free a pointer with a nonzero allocation offset."
             : "Cannot free an allocation that has expired or is still in use.");
     ops->release_strong(root.control);
 }
@@ -1067,7 +1061,7 @@ _Unsafe _Bool c2tc_release_c_allocation(uintptr_t control, C2TCFieldType type);
 _Unsafe void c2tc_heap_delete_at<T, C>(struct C2TCSliceRoot source, size_t offset) {
     const struct C2TCControlOps *ops = c2tc_slice_control_ops(source);
     if (offset != 0 || ops->strong_count(source.control) != 1)
-        c2tc_ptr_fail(offset != 0 ? "Cannot free a pointer with a nonzero allocation offset."
+        c2tc_fail(offset != 0 ? "Cannot free a pointer with a nonzero allocation offset."
             : "Cannot free an allocation that has expired or is still in use.");
     _Bool released = false;
     if constexpr (is_same<C, FixedArray<T>>() && C2TC_IS_CCHAR(T))
@@ -1089,7 +1083,7 @@ _Unsafe ProjectionBorrow<T, Write> c2tc_kind_locate_in_borrow<T, _Bool Write>(
     struct StrongPtrStorage state, ProjectionBorrow<void, Write> value) {
     switch (state.tag) {
         case PtrStackSingle:
-            if (state.offset != 0) c2tc_ptr_fail("The offset is out of bounds for this single object.");
+            if (state.offset != 0) c2tc_fail("The offset is out of bounds for this single object.");
             return (ProjectionBorrow<T, Write>)value;
         case PtrStackArray:
             if constexpr (Write) return ((FixedArray<T> *_Borrow)value)->get_mut(state.offset);
@@ -1105,7 +1099,7 @@ _Unsafe ProjectionBorrow<T, Write> c2tc_kind_locate_in_borrow<T, _Bool Write>(
         case PtrNested:
             if (state.nested_metadata == nullptr) rc_type_mismatch();
             return c2tc_nested_locate_in_borrow<T, Write>(state.nested_metadata, value, state.field, state.shape, state.offset);
-        default: c2tc_ptr_fail("[C2TC-INTERNAL] Cannot locate this projection in the borrowed storage.");
+        default: c2tc_fail("[C2TC-INTERNAL] Cannot locate this projection in the borrowed storage.");
     }
 }
 
@@ -1121,7 +1115,7 @@ _Unsafe size_t c2tc_kind_length_borrowed<T>(struct StrongPtrStorage state, const
         case PtrNested:
             if (state.nested_metadata == nullptr) rc_type_mismatch();
             return c2tc_nested_length_borrowed(state.nested_metadata, (const void *_Borrow)value, state.field, state.shape);
-        default: c2tc_ptr_fail("[C2TC-INTERNAL] Cannot find the length of this borrowed pointer kind.");
+        default: c2tc_fail("[C2TC-INTERNAL] Cannot find the length of this borrowed pointer kind.");
     }
 }
 
@@ -1286,7 +1280,7 @@ _Unsafe C2TCNativeBorrow C2TCBorrowCache<T>::acquire(This *_Borrow this, _Bool w
     void *context, void (*writeback)(void *)) {
     C2TCNativeBorrow native = c2tc_native_borrow_cell<Option<T>>(&_Const this->cell, write);
     Option<T> *slot = (Option<T> *)native.address();
-    if (slot->is_none()) c2tc_ptr_fail("[C2TC-INTERNAL] The cached pointer value is missing.");
+    if (slot->is_none()) c2tc_fail("[C2TC-INTERNAL] The cached pointer value is missing.");
     native.retarget((void *)slot->val);
     native.before_finish(write ? context : (void *)this,
         write ? writeback : c2tc_release_cached_read<T>);
@@ -1312,7 +1306,7 @@ _Unsafe C2TCReinterpretedStrong<T> *c2tc_reinterpreted_strong<T>(void *control) 
 // 每次解引用都重新读取源，并更新 RefCell 缓存。
 _Unsafe void c2tc_reinterpreted_prepare<T>(void *control, _Bool mut) {
     C2TCReinterpretedStrong<T> *state = c2tc_reinterpreted_strong<T>(control);
-    if (state->byte_size == 0) c2tc_ptr_fail("Read is out of bounds for this byte view.");
+    if (state->byte_size == 0) c2tc_fail("Read is out of bounds for this byte view.");
     C2TCNativeBorrow native = state->source.native_borrow(mut);
     void *original = native.address();
     C2TCObjectBytes storage = C2TCObjectBytes::zeroed(state->byte_size);
@@ -1345,7 +1339,7 @@ _Unsafe C2TCNativeBorrow c2tc_reinterpreted_native_borrow<T>(void *control, _Boo
 _Unsafe C2TCSliceStrong c2tc_reinterpreted_strong_new<T>(const ReinterpretedView *_Borrow view, size_t offset) {
     // 强根也用于空切片：允许尾后位置，真正读元素时再要求非空范围。
     size_t total = view->alloc.byte_length();
-    if (offset > total) c2tc_ptr_fail("Read is out of bounds for this byte view.");
+    if (offset > total) c2tc_fail("Read is out of bounds for this byte view.");
     size_t remaining = total - offset;
     size_t width = view->elem_byte_size < remaining ? view->elem_byte_size : remaining;
     // 动态视图只在进入已知 T 的强状态时校验并恢复操作表，后续借用保持类型。
@@ -1569,7 +1563,7 @@ _Public:
             case PtrNested:
                 return c2tc_metadata_prefix<C2TCSliceParent>(
                     this->handle_ref()->metadata_ref())->source_root;
-            default: c2tc_ptr_fail("This pointer does not identify source storage.");
+            default: c2tc_fail("This pointer does not identify source storage.");
         }
     }
 
@@ -2144,7 +2138,6 @@ _Public:
     _Safe Ptr<T> from_kind_at(PtrKind<T> kind, size_t offset);
     _Safe Ptr<T> clone(const This * _Borrow this);
     _Safe Ptr<T> clone_at_start(const This *_Borrow this);
-    _Safe Ptr<T> default_ptr(void);
     // Keeps a numeric value without granting access to any object.
     _Safe Ptr<T> address_only(size_t value);
 
@@ -2280,14 +2273,14 @@ _Safe Ptr<T> Ptr<T>::from_optional_stack_single(
 }
 
 _Safe Ptr<T> Ptr<T>::alloc(T value) {
-    Value<T> owner = c2tc_value_new<T>(value);
+    Value<T> owner = Rc<RefCell<T>>::new(RefCell<T>::new(value));
     Weak<RefCell<T>> weak = Weak<RefCell<T>>::new(&_Const owner);
     forget<Value<T>>(owner);
     return Ptr<T>::from_kind(c2tc_take_native_weak<T, PtrHeapSingle>(weak));
 }
 
 _Safe Ptr<T> Ptr<T>::alloc_array(FixedArray<T> array) {
-    Value<FixedArray<T>> owner = c2tc_value_new<FixedArray<T>>(array);
+    Value<FixedArray<T>> owner = Rc<RefCell<FixedArray<T>>>::new(RefCell<FixedArray<T>>::new(array));
     Weak<RefCell<FixedArray<T>>> weak = Weak<RefCell<FixedArray<T>>>::new(&_Const owner);
     forget<Value<FixedArray<T>>>(owner);
     return Ptr<T>::from_kind(PtrKind<T>::heap_array(weak));
@@ -2315,9 +2308,6 @@ _Safe Ptr<T> Ptr<T>::clone_at_start(const This *_Borrow this) {
     return Ptr<T>::from_kind(this->kind.clone());
 }
 
-_Safe Ptr<T> Ptr<T>::default_ptr(void) {
-    return Ptr<T>::null();
-}
 _Safe Ptr<T> Ptr<T>::address_only(size_t value) {
     if (value == 0) return Ptr<T>::null();
     Ptr<T> pointer = { .offset = value, .kind = PtrKind<T>::address_only() };
@@ -2773,37 +2763,21 @@ _Safe Ptr<U> c2tc_reinterpret_cast_owned<T, U>(Ptr<T> source) {
     Ptr<U> result = c2tc_reinterpret_cast<T, U>(&_Const source);
     return result;
 }
-_Safe Ptr<U> c2tc_reinterpret_cast_with_source<T, U>(const Ptr<T> *_Borrow source,
-    const C2TCByteRepr<T> *_Borrow repr) {
-    C2TCByteReprOps erased = c2tc_erase_byte_repr<T>(repr);
-    return c2tc_reinterpret_cast_impl<T, U>(source, &_Const erased, nullptr);
+_Safe Ptr<U> c2tc_reinterpret_cast_with_repr<T, U>(const Ptr<T> *_Borrow source,
+    const C2TCByteRepr<T> *_Borrow _Nullable source_repr,
+    const C2TCByteRepr<U> *_Borrow _Nullable target_repr) {
+    C2TCByteReprOps from = source_repr == nullptr
+        ? C2TCByteReprOps::empty() : c2tc_erase_byte_repr<T>(source_repr);
+    C2TCByteReprOps to = target_repr == nullptr
+        ? C2TCByteReprOps::empty() : c2tc_erase_byte_repr<U>(target_repr);
+    return c2tc_reinterpret_cast_impl<T, U>(source,
+        source_repr == nullptr ? nullptr : &_Const from,
+        target_repr == nullptr ? nullptr : &_Const to);
 }
-_Safe Ptr<U> c2tc_reinterpret_cast_with_target<T, U>(const Ptr<T> *_Borrow source,
-    const C2TCByteRepr<U> *_Borrow repr) {
-    C2TCByteReprOps erased = c2tc_erase_byte_repr<U>(repr);
-    return c2tc_reinterpret_cast_impl<T, U>(source, nullptr, &_Const erased);
-}
-_Safe Ptr<U> c2tc_reinterpret_cast_with_both<T, U>(const Ptr<T> *_Borrow source,
-    const C2TCByteRepr<T> *_Borrow source_repr, const C2TCByteRepr<U> *_Borrow target_repr) {
-    C2TCByteReprOps from = c2tc_erase_byte_repr<T>(source_repr);
-    C2TCByteReprOps to = c2tc_erase_byte_repr<U>(target_repr);
-    return c2tc_reinterpret_cast_impl<T, U>(source, &_Const from, &_Const to);
-}
-// 按值接收临时源句柄和 Copy 布局元数据，内联后保留调用方的指针优化。
-_Safe Ptr<U> c2tc_reinterpret_cast_with_source_owned<T, U>(
-    Ptr<T> source, C2TCByteRepr<T> source_repr) {
-    Ptr<U> result = c2tc_reinterpret_cast_with_source<T, U>(&_Const source, &_Const source_repr);
-    return result;
-}
-_Safe Ptr<U> c2tc_reinterpret_cast_with_target_owned<T, U>(
-    Ptr<T> source, C2TCByteRepr<U> target_repr) {
-    Ptr<U> result = c2tc_reinterpret_cast_with_target<T, U>(&_Const source, &_Const target_repr);
-    return result;
-}
-_Safe Ptr<U> c2tc_reinterpret_cast_with_both_owned<T, U>(
-    Ptr<T> source, C2TCByteRepr<T> source_repr, C2TCByteRepr<U> target_repr) {
-    Ptr<U> result = c2tc_reinterpret_cast_with_both<T, U>(
-        &_Const source, &_Const source_repr, &_Const target_repr);
+_Safe Ptr<U> c2tc_reinterpret_cast_with_repr_owned<T, U>(Ptr<T> source,
+    const C2TCByteRepr<T> *_Borrow _Nullable source_repr,
+    const C2TCByteRepr<U> *_Borrow _Nullable target_repr) {
+    Ptr<U> result = c2tc_reinterpret_cast_with_repr<T, U>(&_Const source, source_repr, target_repr);
     return result;
 }
 // FFI span capacity is fixed by the caller; the owner supplies the live root.
@@ -2829,7 +2803,7 @@ _Unsafe struct C2TCFieldMatch<void, Write> c2tc_nested_buffer_match<C, _Bool Spa
             base->access_storage()->projection_at(base->access_offset()), value);
         size_t length = buffer->span.length;
         if (type == nullptr) return (struct C2TCFieldMatch<void, Write>){ nullptr, length };
-        if (index >= length) c2tc_ptr_fail("Access is out of bounds for this native buffer.");
+        if (index >= length) c2tc_fail("Access is out of bounds for this native buffer.");
         return (struct C2TCFieldMatch<void, Write>){ (C2TCOptionalField<void, Write>)buffer->span.data, length };
     } else {
         ProjectionBorrow<C, Write> container = c2tc_kind_locate_in_borrow<C, Write>(
@@ -2855,7 +2829,7 @@ _Safe struct C2TCPointerRange c2tc_nested_buffer_source_range<C>(
     const C2TCMetadataHeader *_Borrow metadata, size_t field, enum FieldShape shape, size_t width) {
     const C2TCNestedBuffer<C> *_Borrow buffer = c2tc_metadata_value<C2TCNestedBuffer<C>>(metadata);
     if (buffer->span.data != nullptr) {
-        if (!buffer->base.is_alive()) c2tc_ptr_fail("The pointer refers to an object whose lifetime has ended.");
+        if (!buffer->base.is_alive()) c2tc_fail("The pointer refers to an object whose lifetime has ended.");
         return (struct C2TCPointerRange){ buffer->header.origin, buffer->span.length };
     }
     if (shape == FieldVec || buffer->header.ops.delete_at != nullptr)
@@ -2892,7 +2866,7 @@ _Unsafe Ptr<T> c2tc_nested_buffer<C, T, _Bool Span>(const Ptr<C> *_Borrow base, 
 _Unsafe static void c2tc_nested_delete_at(const C2TCMetadataHeader *_Borrow metadata, size_t offset) {
     const C2TCSliceParent *_Borrow parent = c2tc_metadata_prefix<C2TCSliceParent>(metadata);
     if (parent->ops.delete_at == nullptr)
-        c2tc_ptr_fail("Cannot free this projected field or buffer independently.");
+        c2tc_fail("Cannot free this projected field or buffer independently.");
     parent->ops.delete_at(parent->source_root, offset);
 }
 

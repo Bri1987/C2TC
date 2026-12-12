@@ -6,7 +6,7 @@ TRUSTC_CLANG ?= $(abspath $(ROOT)/../llvm-project/build/bin/clang)
 BUILD ?= $(abspath $(ROOT)/..)/build/libc2tc/direct
 OUT ?= $(BUILD)/library-stage0/toolchain-smoke
 CFLAGS ?= -g -O0
-override CFLAGS += -I"$(ROOT)/rules_trustc" -I"$(ROOT)/libc2tc-macros/include" -I"$(LIBTC)/src/vec" -I"$(LIBTC)/src/raw_vec" -I"$(LIBTC)/src/io"
+override CFLAGS += -I"$(ROOT)/rules_trustc" -I"$(ROOT)/libc2tc-macros/include" -I"$(LIBTC)/src/vec" -I"$(LIBTC)/src/raw_vec" -I"$(LIBTC)/src/io" -I"$(LIBTC)/src/map" -I"$(LIBTC)/src/raw_table" -I"$(LIBTC)/src/hash" -I"$(LIBTC)/src/result"
 FOUNDATION_OUT ?= $(BUILD)/library-stage1
 PTR_OUT ?= $(BUILD)/library-stage2
 FIELD_OUT ?= $(BUILD)/library-stage3
@@ -15,6 +15,7 @@ PYTHON ?= python3
 FIELD_RUNTIME_SOURCES := "$(ROOT)/libc2tc/src/field.tc" "$(ROOT)/libc2tc/src/reinterpret.tc"
 ALLOC_SOURCES := "$(ROOT)/libc2tc/src/alloc.tc" "$(ROOT)/libc2tc/src/compat.tc" \
     "$(ROOT)/libc2tc/src/static_storage.tc"
+LIBTC_HASH_SOURCES := "$(LIBTC)/src/raw_table/raw_table.tc" "$(LIBTC)/src/hash/sip.tc"
 
 ifeq ($(shell uname -s),Darwin)
 SYSROOT ?= $(shell xcrun --show-sdk-path)
@@ -29,7 +30,7 @@ check-smoke:
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/toolchain_smoke.tc" \
 		"$(ROOT)/libc2tc/tests/toolchain_smoke_other.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(OUT)"
 	"$(OUT)"
@@ -65,7 +66,7 @@ check-root-borrow:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/root_borrow.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(FOUNDATION_OUT)/root-borrow/normal"
 	"$(FOUNDATION_OUT)/root-borrow/normal"
@@ -84,20 +85,20 @@ check-root-borrow:
 	"$(PYTHON)" "$(ROOT)/libc2tc/tests/check_ptr_failures.py" "$(FOUNDATION_OUT)/root-borrow/normal" borrow-contract
 	@echo 'typed roots, projected borrows and native guards: PASS'
 
-# Private owner-index collisions and wraparound; compile heap_owner.tc through the probe once.
-.PHONY: check-heap-owner-index
-check-heap-owner-index:
+# Duplicate and consumed-allocation paths through the process owner registry.
+.PHONY: check-heap-owner-registry
+check-heap-owner-registry:
 	@mkdir -p "$(FOUNDATION_OUT)"
 	"$(TRUSTC_CLANG)" $(CFLAGS) $(SYSROOT_FLAGS) \
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
-		"$(ROOT)/libc2tc/tests/heap_owner_index.tc" \
-		$(FIELD_RUNTIME_SOURCES) \
+		"$(ROOT)/libc2tc/tests/heap_owner_registry.tc" \
+		$(FIELD_RUNTIME_SOURCES) $(LIBTC_HASH_SOURCES) \
 		"$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
-		-lpthread -o "$(FOUNDATION_OUT)/heap_owner_index"
-	"$(FOUNDATION_OUT)/heap_owner_index"
-	"$(PYTHON)" "$(ROOT)/libc2tc/tests/check_ptr_failures.py" "$(FOUNDATION_OUT)/heap_owner_index" heap-owner-index
+		-lpthread -o "$(FOUNDATION_OUT)/heap_owner_registry"
+	"$(FOUNDATION_OUT)/heap_owner_registry"
+	"$(PYTHON)" "$(ROOT)/libc2tc/tests/check_ptr_failures.py" "$(FOUNDATION_OUT)/heap_owner_registry" heap-owner-registry
 
 # Small daily check: reuse two old tests, add one foundation probe, compile once
 # per source. No Rust rebuild, converter, optimization matrix, or full regression.
@@ -108,7 +109,7 @@ check-foundation:
 		"$(TRUSTC_CLANG)" $(CFLAGS) $(SYSROOT_FLAGS) \
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
-			"$(ROOT)/libc2tc/tests/$$name.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+			"$(ROOT)/libc2tc/tests/$$name.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(FOUNDATION_OUT)/$$name"; \
 		"$(FOUNDATION_OUT)/$$name"; \
@@ -141,7 +142,7 @@ check-ptr:
 		"$(TRUSTC_CLANG)" $(CFLAGS) $(SYSROOT_FLAGS) \
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
-			"$(ROOT)/libc2tc/tests/$$name.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) \
+			"$(ROOT)/libc2tc/tests/$$name.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) \
 			"$(ROOT)/libc2tc/src/void.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(PTR_OUT)/$$name"; \
@@ -157,7 +158,7 @@ check-field:
 	"$(TRUSTC_CLANG)" $(CFLAGS) $(SYSROOT_FLAGS) \
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
-		"$(ROOT)/libc2tc/tests/field_core.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) \
+		"$(ROOT)/libc2tc/tests/field_core.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) \
 		"$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(FIELD_OUT)/field_core"
@@ -171,7 +172,7 @@ check-nested:
 	"$(TRUSTC_CLANG)" $(CFLAGS) $(SYSROOT_FLAGS) \
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
-		"$(ROOT)/libc2tc/tests/nested_place.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) \
+		"$(ROOT)/libc2tc/tests/nested_place.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) \
 		"$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(FIELD_OUT)/nested_place"
@@ -185,7 +186,7 @@ check-callbacks:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/place_callbacks.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(FIELD_OUT)/place_callbacks"
@@ -211,7 +212,7 @@ check-library-callbacks:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/library_callbacks.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(ROOT)/libc2tc/src/static_storage.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
@@ -227,7 +228,7 @@ check-original:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/original_alloc.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage4/original_alloc"
 	"$(BUILD)/library-stage4/original_alloc"
@@ -249,7 +250,7 @@ check-native-array-copy:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/native_array_copy.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage4/native_array_copy"
@@ -267,7 +268,7 @@ check-projected:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/projected_alloc.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage4/projected_alloc"
 	"$(BUILD)/library-stage4/projected_alloc"
@@ -281,7 +282,7 @@ check-reinterpret:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage4/$$name"; \
 	done
@@ -301,7 +302,7 @@ check-codecs:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/$$name.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage4/$$name"; \
 	done
@@ -338,7 +339,7 @@ check-any:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" $$extra \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage4/$$name"; \
 	done
@@ -370,7 +371,7 @@ check-variable-bytes:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/variable_bytes.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" -lpthread \
 		-o "$(BUILD)/library-stage4/variable_bytes"
@@ -388,7 +389,7 @@ check-memory:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) $(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage4/$$name"; \
 	done
@@ -403,14 +404,14 @@ check-memory:
 
 # C 分配与实际 HeapOwner：复用旧分配检查，补充进程根与 i8 释放。
 .PHONY: check-alloc
-check-alloc: check-heap-owner-index check-allocation-failure
+check-alloc: check-heap-owner-registry check-allocation-failure
 	@mkdir -p "$(BUILD)/library-stage4"
 	@set -e; for name in alloc_refcount alloc_refcount_invalid alloc_owners; do \
 		"$(TRUSTC_CLANG)" $(CFLAGS) $(SYSROOT_FLAGS) \
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" $(ALLOC_SOURCES) \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage4/$$name"; \
@@ -431,7 +432,7 @@ check-allocation-failure:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/allocation_failure.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" $(ALLOC_SOURCES) \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		"$(BUILD)/library-stage4/allocation_faults.o" \
@@ -446,7 +447,7 @@ check-security-alloc:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/security_alloc.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" $(ALLOC_SOURCES) \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage4/security_alloc"
@@ -462,7 +463,7 @@ check-slices:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" $(ALLOC_SOURCES) \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage4/$$name"; \
@@ -497,7 +498,7 @@ check-extern:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/extern_views.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage4/extern_views"
@@ -523,7 +524,7 @@ check-cstr:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" $(ALLOC_SOURCES) \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage4/$$name"; \
@@ -547,7 +548,7 @@ check-macro-records:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc-macros/tests/record_macros.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(ROOT)/libc2tc/src/va_args.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
@@ -563,7 +564,7 @@ check-va-args:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" "$(ROOT)/libc2tc/tests/va_args_other.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(ROOT)/libc2tc/src/va_args.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
@@ -598,7 +599,7 @@ check-literals:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" $$extra \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(ROOT)/libc2tc/src/static_storage.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
@@ -628,7 +629,7 @@ check-cstr-bytes:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(ROOT)/libc2tc/src/static_storage.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
@@ -646,7 +647,7 @@ check-numeric-compat:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" $$extra \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/libc2tc/src/compat.tc" \
 			"$(ROOT)/libc2tc/src/static_storage.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
@@ -676,7 +677,7 @@ check-io:
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/io_invalid.tc" \
 		"$(ROOT)/libc2tc/tests/io_test_shim.c" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(ROOT)/libc2tc/src/static_storage.tc" \
 		"$(ROOT)/libc2tc/src/compat.tc" \
@@ -693,7 +694,7 @@ check-entry:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/entry.tc" "$(ROOT)/libc2tc/tests/entry_other.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(ROOT)/libc2tc/src/static_storage.tc" "$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage6/entry"
@@ -717,7 +718,7 @@ check-dirent:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" "$(ROOT)/libc2tc/tests/dirent_basic_other.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/rules_trustc/dirent/shim.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage7/$$name"; \
@@ -741,7 +742,7 @@ check-ip:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" "$(ROOT)/libc2tc/tests/ip_basic_other.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/rules_trustc/ip/shim.tc" \
 			"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 			-lpthread -o "$(BUILD)/library-stage7/$$name"; \
@@ -762,7 +763,7 @@ check-socket:
 			-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" $$sources "$(ROOT)/libc2tc/tests/socket_repr_basic_other.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(ROOT)/libc2tc/src/static_storage.tc" \
 			"$(ROOT)/libc2tc/src/compat.tc" "$(ROOT)/rules_trustc/ip/shim.tc" \
@@ -781,7 +782,7 @@ check-socket-options:
 		-I"$(ROOT)/libc2tc/src" -I"$(LIBTC)/src" \
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/socket_options.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 		"$(ROOT)/libc2tc/src/static_storage.tc" \
 		"$(ROOT)/libc2tc/src/compat.tc" \
@@ -805,7 +806,7 @@ check-net-records:
 			-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 			"$(ROOT)/libc2tc/tests/$$name.tc" $$sources \
 			"$(ROOT)/libc2tc/tests/ifaddrs_basic_other.tc" "$(ROOT)/libc2tc/tests/netdb_basic_other.tc" \
-			"$(ROOT)/libc2tc/src/heap_owner.tc" \
+			"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 			$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" \
 			"$(ROOT)/libc2tc/src/static_storage.tc" \
 			"$(ROOT)/libc2tc/src/compat.tc" \
@@ -826,7 +827,7 @@ check-poll:
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/poll_record.tc" \
 		"$(ROOT)/libc2tc/tests/poll_basic.tc" "$(ROOT)/libc2tc/tests/poll_basic_other.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/rules_trustc/poll/shim.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage7/poll_record"
@@ -843,7 +844,7 @@ check-stat:
 		"$(ROOT)/libc2tc/tests/stat_record.tc" \
 		"$(ROOT)/libc2tc/tests/stat_basic.tc" "$(ROOT)/libc2tc/tests/stat_basic_other.tc" \
 		"$(ROOT)/libc2tc/tests/stat_test_shim.c" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/rules_trustc/stat/shim.tc" "$(ROOT)/rules_trustc/time/shim.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage7/stat_record"
@@ -859,7 +860,7 @@ check-select:
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/select_set.tc" \
 		"$(ROOT)/libc2tc/tests/select_basic.tc" "$(ROOT)/libc2tc/tests/select_basic_other.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/libc2tc/src/compat.tc" \
 		"$(ROOT)/libc2tc/src/static_storage.tc" \
 		"$(ROOT)/rules_trustc/select/tgt_refcount.tc" \
@@ -879,7 +880,7 @@ check-pwd:
 		"$(ROOT)/libc2tc/tests/pwd_record.tc" \
 		"$(ROOT)/libc2tc/tests/pwd_basic.tc" "$(ROOT)/libc2tc/tests/pwd_basic_other.tc" \
 		"$(ROOT)/libc2tc/tests/pwd_dangling_invalid.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		"$(ROOT)/libc2tc/src/static_storage.tc" \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/rules_trustc/pwd/shim.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
@@ -896,7 +897,7 @@ check-termios:
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/termios_record.tc" \
 		"$(ROOT)/libc2tc/tests/termios_basic.tc" "$(ROOT)/libc2tc/tests/termios_basic_other.tc" "$(ROOT)/libc2tc/tests/termios_invalid.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/rules_trustc/termios/shim.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \
 		-lpthread -o "$(BUILD)/library-stage7/termios_record"
@@ -912,7 +913,7 @@ check-time:
 		-I"$(LIBTC)/src/option" -I"$(LIBTC)/src/trustc_safety" \
 		"$(ROOT)/libc2tc/tests/time_record.tc" \
 		"$(ROOT)/libc2tc/tests/time_basic.tc" "$(ROOT)/libc2tc/tests/time_basic_other.tc" \
-		"$(ROOT)/libc2tc/src/heap_owner.tc" \
+		"$(ROOT)/libc2tc/src/heap_owner.tc" $(LIBTC_HASH_SOURCES) \
 		"$(ROOT)/libc2tc/src/static_storage.tc" \
 		$(FIELD_RUNTIME_SOURCES) "$(ROOT)/libc2tc/src/void.tc" "$(ROOT)/rules_trustc/time/shim.tc" \
 		"$(LIBTC)/src/trustc_safety/trustc_safety.tc" \

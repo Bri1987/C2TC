@@ -55,7 +55,7 @@ _Safe int check(void) {
     refcount_free(native_text.to_any());
 
     AnyPtr storage = refcount_malloc(sizeof(int));
-    Ptr<int> word = c2tc_ptr_from_any_default<int>(&_Const storage);
+    Ptr<int> word = c2tc_ptr_from_any<int>(&_Const storage, nullptr);
     word.write(7);
     if (word.read() != 7) return 3;
     word.delete(); // 重解释视图也消费同一个 C 拥有者。
@@ -85,16 +85,16 @@ _Safe int main(int argc, char **argv) {
     else if (argc == 4) {
         AnyPtr memory = refcount_malloc(1); AnyPtr alias = memory.clone(); refcount_free(memory); refcount_free(alias);
     } else if (argc == 5) {
-        AnyPtr memory = refcount_malloc(1); Ptr<unsigned char> p = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+        AnyPtr memory = refcount_malloc(1); Ptr<unsigned char> p = c2tc_ptr_from_any<unsigned char>(&_Const memory, nullptr);
         StrongPtr<unsigned char> guard_root = p.upgrade();
         BorrowRef<unsigned char> guard = guard_root.borrow(); refcount_free(memory);
     } else if (argc == 6) {
         Ptr<signed char> p = characters(); AnyPtr a = p.to_any(); refcount_free(a); int value = p.read();
     } else if (argc == 7) {
         AnyPtr memory = refcount_malloc(1); AnyPtr next = refcount_realloc(memory.clone(), 2);
-        Ptr<unsigned char> old = c2tc_ptr_from_any_default<unsigned char>(&_Const memory); int value = old.read();
+        Ptr<unsigned char> old = c2tc_ptr_from_any<unsigned char>(&_Const memory, nullptr); int value = old.read();
     } else if (argc == 8) {
-        AnyPtr memory = refcount_malloc(3); Ptr<unsigned char> p = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+        AnyPtr memory = refcount_malloc(3); Ptr<unsigned char> p = c2tc_ptr_from_any<unsigned char>(&_Const memory, nullptr);
         Ptr<unsigned char> interior = p.offset_by(1); refcount_free(interior.to_any());
     } else if (argc == 10) {
         Vec<AnyPtr> allocations = Vec<AnyPtr>::new();

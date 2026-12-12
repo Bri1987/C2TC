@@ -10,7 +10,7 @@ _Safe StrongPtr<BorrowOwnerPayload> retained_read_root(void) {
     Value<BorrowOwnerPayload> owner = Value<BorrowOwnerPayload>::new(RefCell<BorrowOwnerPayload>::new(value));
     Ptr<BorrowOwnerPayload> pointer = Ptr<BorrowOwnerPayload>::from_stack_single(&_Const owner);
     StrongPtr<BorrowOwnerPayload> root = pointer.upgrade();
-    if (owner.strong_ref_count() != 2) _Unsafe c2tc_ptr_fail("read guard owner count");
+    if (owner.strong_ref_count() != 2) _Unsafe c2tc_fail("read guard owner count");
     return root;
 }
 _Safe StrongPtr<BorrowOwnerPayload> retained_write_root(void) {
@@ -18,7 +18,7 @@ _Safe StrongPtr<BorrowOwnerPayload> retained_write_root(void) {
     Value<BorrowOwnerPayload> owner = Value<BorrowOwnerPayload>::new(RefCell<BorrowOwnerPayload>::new(value));
     Ptr<BorrowOwnerPayload> pointer = Ptr<BorrowOwnerPayload>::from_stack_single(&_Const owner);
     StrongPtr<BorrowOwnerPayload> root = pointer.upgrade();
-    if (owner.strong_ref_count() != 2) _Unsafe c2tc_ptr_fail("write guard owner count");
+    if (owner.strong_ref_count() != 2) _Unsafe c2tc_fail("write guard owner count");
     return root;
 }
 _Safe int check_counts<U, T>(const Value<U> *_Borrow owner, const Ptr<T> *_Borrow pointer) {

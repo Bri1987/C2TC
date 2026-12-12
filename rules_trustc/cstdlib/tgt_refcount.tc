@@ -111,7 +111,7 @@ _Safe unsigned long long refcount_strtoull(Ptr<char> text, Ptr<Ptr<char>> end, i
 // 比较器接收查找键和当前元素，参数顺序遵循 bsearch。
 _Safe AnyPtr refcount_bsearch(AnyPtr a0, AnyPtr a1, size_t a2, size_t a3,
                                C2TCCompareFn a4) {
-    Ptr<unsigned char> base = c2tc_ptr_from_any_default<unsigned char>(&_Const a1);
+    Ptr<unsigned char> base = c2tc_ptr_from_any<unsigned char>(&_Const a1, nullptr);
     ptrdiff_t lo = 0;
     ptrdiff_t hi = (ptrdiff_t)a2 - 1;
     while (lo <= hi) {
@@ -133,7 +133,7 @@ _Safe AnyPtr refcount_bsearch(AnyPtr a0, AnyPtr a1, size_t a2, size_t a3,
 // 此处是 qsort 的规则算法, 不放入通用 Ptr::sort 或核心库.
 _Safe void refcount_qsort(AnyPtr a0, size_t a1, size_t a2,
                              C2TCCompareFn a3) {
-    Ptr<unsigned char> base = c2tc_ptr_from_any_default<unsigned char>(&_Const a0);
+    Ptr<unsigned char> base = c2tc_ptr_from_any<unsigned char>(&_Const a0, nullptr);
     for (size_t i = 0; i < a1; ++i) {
         size_t minimum = i;
         for (size_t j = i + 1; j < a1; ++j) {

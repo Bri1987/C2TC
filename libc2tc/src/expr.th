@@ -25,7 +25,7 @@ _Safe Ptr<T> c2tc_compound_literal<T>(T initial, Option<Value<T>> *_Borrow slot)
         pointer.write(initial);
         return pointer;
     }
-    Value<T> owner = c2tc_value_new<T>(initial);
+    Value<T> owner = Rc<RefCell<T>>::new(RefCell<T>::new(initial));
     c2tc_option_insert<Value<T>>(slot, owner);
     return Ptr<T>::from_optional_stack_single(&_Const *slot);
 }

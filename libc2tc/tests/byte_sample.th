@@ -23,7 +23,7 @@ _Safe void sample_to_bytes(const ByteSample *_Borrow value, SliceMut<unsigned ch
     _Unsafe { unsigned char *out = output.as_mut_ptr();
 
     if (require_mut && c2tc_test_borrow_count<ByteSample>(observed_control) != -1)
-        c2tc_ptr_fail("sample encoder lost mutable root borrow");
+        c2tc_fail("sample encoder lost mutable root borrow");
     int left = value->left; int right = *value->right.get(0);
     memcpy(out, &left, sizeof(int)); memcpy(out + sizeof(int), &right, sizeof(int));
     }

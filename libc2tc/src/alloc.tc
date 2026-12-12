@@ -42,7 +42,7 @@ _Safe AnyPtr refcount_realloc(AnyPtr ptr, size_t size) {
         refcount_free(ptr);
         return c2tc_any_null();
     }
-    Ptr<unsigned char> old_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const ptr);
+    Ptr<unsigned char> old_bytes = c2tc_ptr_from_any<unsigned char>(&_Const ptr, nullptr);
     size_t copy_len = old_bytes.length();
     AnyPtr next = refcount_malloc(size);
     if (next.is_null()) return next;

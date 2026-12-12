@@ -31,13 +31,13 @@ _Safe static size_t kclab_probe_payload_bytes_0(Ptr<struct kclab_probe_record_me
 
 _Safe int kclab_bug_spatial_stack_overflow(void) {
   Value<FixedArray<char>> small =
-      c2tc_value_new<FixedArray<char>>(c2tc_fixed_array<char, 8>(&_Const(char[8]){((char)0)}));
+      Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(c2tc_fixed_array<char, 8>(&_Const(char[8]){((char)0)})));
   const Value<struct kclab_probe_record_meta> meta =
-      c2tc_value_new<struct kclab_probe_record_meta>(((struct kclab_probe_record_meta){
+      Rc<RefCell<struct kclab_probe_record_meta>>::new(RefCell<struct kclab_probe_record_meta>::new(((struct kclab_probe_record_meta){
           .key_len = (uint16_t)((
               unsigned long)(refcount_strlen(c2tc_from_literal(&_Const "ino")))),
           .value_len = (uint16_t)(((unsigned long)8) + 5u),
-      }));
+      })));
   size_t bytes = kclab_probe_payload_bytes_0(
       Ptr<struct kclab_probe_record_meta>::from_stack_single(&_Const(meta)));
 

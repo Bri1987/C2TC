@@ -136,7 +136,8 @@ _Safe Ptr<char> cJSON_Version(void) {
   static const struct C2TCStaticKey __c2tc_cJSON_Version_version_key = {0};
   if (c2tc_static_begin(&_Const __c2tc_cJSON_Version_version_key)) {
     c2tc_static_store<FixedArray<char>>(&_Const __c2tc_cJSON_Version_version_key,
-        c2tc_value_new<FixedArray<char>>(c2tc_fixed_array<char, 15>(&_Const(char[15]){((char)0)})));
+        Rc<RefCell<FixedArray<char>>>::new (
+            RefCell<FixedArray<char>>::new (c2tc_fixed_array<char, 15>(&_Const(char[15]){((char)0)}))));
     c2tc_static_complete(&_Const __c2tc_cJSON_Version_version_key);
   }
 
@@ -426,9 +427,11 @@ C2TC_DEFINE_FIELD_PLACE(__c2tc_cjson_parse_buffer_length, (cjson_parse_buffer), 
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_valueint, (cJSON), (int), valueint)
 _Safe static int cjson_parse_number(const Ptr<cJSON> item, const Ptr<cjson_parse_buffer> input_buffer) {
   double number = ((double)(0));
-  Value<Ptr<unsigned char>> after_end = c2tc_value_new<Ptr<unsigned char>>(Ptr<unsigned char>::null());
-  Value<FixedArray<unsigned char>> number_c_string = c2tc_value_new<FixedArray<unsigned char>>(
-      c2tc_fixed_array<unsigned char, 64>(&_Const(unsigned char[64]){((unsigned char)0)}));
+  Value<Ptr<unsigned char>> after_end =
+      Rc<RefCell<Ptr<unsigned char>>>::new (RefCell<Ptr<unsigned char>>::new (Ptr<unsigned char>::null()));
+  Value<FixedArray<unsigned char>> number_c_string =
+      Rc<RefCell<FixedArray<unsigned char>>>::new (RefCell<FixedArray<unsigned char>>::new (
+          c2tc_fixed_array<unsigned char, 64>(&_Const(unsigned char[64]){((unsigned char)0)})));
   unsigned char decimal_point = cjson_get_decimal_point();
   size_t i = 0;
 
@@ -821,11 +824,11 @@ _Safe static int cjson_print_number(const Ptr<cJSON> item, const Ptr<cjson_print
   double d = __c2tc_cJSON_valuedouble_read(&_Const(item));
   int length = 0;
   size_t i = 0;
-  Value<FixedArray<unsigned char>> number_buffer =
-      c2tc_value_new<FixedArray<unsigned char>>(c2tc_fixed_array<unsigned char, 26>(
-          &_Const(unsigned char[26]){0})); /* temporary buffer to print the number into */
+  Value<FixedArray<unsigned char>> number_buffer = Rc<RefCell<FixedArray<unsigned char>>>::new (
+      RefCell<FixedArray<unsigned char>>::new (c2tc_fixed_array<unsigned char, 26>(
+          &_Const(unsigned char[26]){0}))); /* temporary buffer to print the number into */
   unsigned char decimal_point = cjson_get_decimal_point();
-  Value<double> test = c2tc_value_new<double>(0.0);
+  Value<double> test = Rc<RefCell<double>>::new (RefCell<double>::new (0.0));
 
   if ((output_buffer).is_null()) {
     int __c2tc_return = ((cJSON_bool)0);
@@ -1134,7 +1137,8 @@ _Safe static int cjson_parse_string(const Ptr<cJSON> item, const Ptr<cjson_parse
       (c2tc_ptr_offset_by_owned<unsigned char>(__c2tc_cjson_parse_buffer_content_read(&_Const((input_buffer))),
           c2tc_checked_offset<unsigned long, false>(__c2tc_cjson_parse_buffer_offset_read(&_Const((input_buffer)))))),
       (ptrdiff_t)(1));
-  Value<Ptr<unsigned char>> output_pointer = c2tc_value_new<Ptr<unsigned char>>(Ptr<unsigned char>::null());
+  Value<Ptr<unsigned char>> output_pointer =
+      Rc<RefCell<Ptr<unsigned char>>>::new (RefCell<Ptr<unsigned char>>::new (Ptr<unsigned char>::null()));
   Ptr<unsigned char> output = Ptr<unsigned char>::null();
 
   /* not a string */
@@ -1563,13 +1567,14 @@ _Safe Ptr<cJSON> cJSON_ParseWithLengthOpts(
   Weak<RefCell<cjson_error>> __c2tc_cjson_global_error_cache = {.ptr = nullptr};
   Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
-  Value<cjson_parse_buffer> buffer = c2tc_value_new<cjson_parse_buffer>(((cjson_parse_buffer){
-      .content = Ptr<unsigned char>::null(),
-      .length = 0,
-      .offset = 0,
-      .depth = 0,
-      .hooks = ((struct cjson_internal_hooks){nullptr, nullptr, nullptr}),
-  }));
+  Value<cjson_parse_buffer> buffer =
+      Rc<RefCell<cjson_parse_buffer>>::new (RefCell<cjson_parse_buffer>::new (((cjson_parse_buffer){
+          .content = Ptr<unsigned char>::null(),
+          .length = 0,
+          .offset = 0,
+          .depth = 0,
+          .hooks = ((struct cjson_internal_hooks){nullptr, nullptr, nullptr}),
+      })));
   Ptr<cJSON> item = Ptr<cJSON>::null();
 
   /* reset error position */
@@ -1740,10 +1745,11 @@ _Safe static Ptr<unsigned char> cjson_print(
     const Ptr<cJSON> item, int format, const Ptr<struct cjson_internal_hooks> hooks) {
   unsigned int __c2tc_jump = 0;
 
-  Value<FixedArray<cjson_printbuffer>> buffer = c2tc_value_new<FixedArray<cjson_printbuffer>>(C2TC_FIXED_ARRAY_BUILD(
-      (cjson_printbuffer), with_capacity(1), for (size_t __c2tc_i = 0; __c2tc_i < 1; ++__c2tc_i) {
-        C2TC_FIXED_ARRAY_PUSH(cjson_printbuffer::default_value());
-      }));
+  Value<FixedArray<cjson_printbuffer>> buffer = Rc<RefCell<FixedArray<cjson_printbuffer>>>::new (
+      RefCell<FixedArray<cjson_printbuffer>>::new (C2TC_FIXED_ARRAY_BUILD(
+          (cjson_printbuffer), with_capacity(1), for (size_t __c2tc_i = 0; __c2tc_i < 1; ++__c2tc_i) {
+            C2TC_FIXED_ARRAY_PUSH(cjson_printbuffer::default_value());
+          })));
   Ptr<unsigned char> printed = Ptr<unsigned char>::null();
 
   c2tc_discard<AnyPtr>(refcount_memset(
@@ -1981,15 +1987,16 @@ _Safe Ptr<char> cJSON_PrintUnformatted(Ptr<cJSON> item) {
 _Safe Ptr<char> cJSON_PrintBuffered(Ptr<cJSON> item, int prebuffer, int fmt) {
   Weak<RefCell<struct cjson_internal_hooks>> __c2tc_cjson_global_hooks_cache = {.ptr = nullptr};
 
-  Value<cjson_printbuffer> p = c2tc_value_new<cjson_printbuffer>(((cjson_printbuffer){
-      .buffer = Ptr<unsigned char>::null(),
-      .length = 0,
-      .offset = 0,
-      .depth = 0,
-      .noalloc = 0,
-      .format = 0,
-      .hooks = ((struct cjson_internal_hooks){nullptr, nullptr, nullptr}),
-  }));
+  Value<cjson_printbuffer> p =
+      Rc<RefCell<cjson_printbuffer>>::new (RefCell<cjson_printbuffer>::new (((cjson_printbuffer){
+          .buffer = Ptr<unsigned char>::null(),
+          .length = 0,
+          .offset = 0,
+          .depth = 0,
+          .noalloc = 0,
+          .format = 0,
+          .hooks = ((struct cjson_internal_hooks){nullptr, nullptr, nullptr}),
+      })));
 
   if (prebuffer < 0) {
     Ptr<char> __c2tc_return = Ptr<char>::null();
@@ -2062,15 +2069,16 @@ _Safe Ptr<char> cJSON_PrintBuffered(Ptr<cJSON> item, int prebuffer, int fmt) {
 }
 
 _Safe int cJSON_PrintPreallocated(Ptr<cJSON> item, Ptr<char> buffer, const int length, const int format) {
-  Value<cjson_printbuffer> p = c2tc_value_new<cjson_printbuffer>(((cjson_printbuffer){
-      .buffer = Ptr<unsigned char>::null(),
-      .length = 0,
-      .offset = 0,
-      .depth = 0,
-      .noalloc = 0,
-      .format = 0,
-      .hooks = ((struct cjson_internal_hooks){nullptr, nullptr, nullptr}),
-  }));
+  Value<cjson_printbuffer> p =
+      Rc<RefCell<cjson_printbuffer>>::new (RefCell<cjson_printbuffer>::new (((cjson_printbuffer){
+          .buffer = Ptr<unsigned char>::null(),
+          .length = 0,
+          .offset = 0,
+          .depth = 0,
+          .noalloc = 0,
+          .format = 0,
+          .hooks = ((struct cjson_internal_hooks){nullptr, nullptr, nullptr}),
+      })));
 
   if ((length < 0) || ((buffer).is_null())) {
     int __c2tc_return = ((cJSON_bool)0);
@@ -4498,9 +4506,10 @@ _Safe static void cjson_minify_string(Ptr<Ptr<char>> input, Ptr<Ptr<char>> outpu
 }
 
 _Safe void cJSON_Minify(Ptr<char> __c2tc_arg_0) {
-  Value<Ptr<char>> json = c2tc_value_new<Ptr<char>>(__c2tc_arg_0);
+  Value<Ptr<char>> json = Rc<RefCell<Ptr<char>>>::new (RefCell<Ptr<char>>::new (__c2tc_arg_0));
 
-  Value<Ptr<char>> into = c2tc_value_new<Ptr<char>>(c2tc_value_read<Ptr<char>>(&_Const(json)));
+  Value<Ptr<char>> into =
+      Rc<RefCell<Ptr<char>>>::new (RefCell<Ptr<char>>::new (c2tc_value_read<Ptr<char>>(&_Const(json))));
 
   if (c2tc_ptr_is_null_owned<Ptr<char>>(c2tc_value_read<Ptr<char>>(&_Const(json)))) {
     return;

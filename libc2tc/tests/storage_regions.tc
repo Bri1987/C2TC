@@ -17,7 +17,7 @@ _Safe _Bool same_range(struct C2TCPointerRange a, struct C2TCPointerRange b) {
 }
 static size_t thread_region;
 _Unsafe static void *thread_body(void *unused) {
-    Value<Vec<Vec<int>>> local = c2tc_value_new<Vec<Vec<int>>>(matrix(61));
+    Value<Vec<Vec<int>>> local = Rc<RefCell<Vec<Vec<int>>>>::new(RefCell<Vec<Vec<int>>>::new(matrix(61)));
     Ptr<Vec<int>> rows = elements<Vec<int>>(&_Const local);
     Ptr<int> first = c2tc_vec_decay<int>(&_Const rows);
     thread_region = first.position().region;
@@ -25,7 +25,7 @@ _Unsafe static void *thread_body(void *unused) {
 }
 
 _Safe int main(int argc, char **argv) {
-    Value<Vec<Vec<int>>> owner = c2tc_value_new<Vec<Vec<int>>>(matrix(11));
+    Value<Vec<Vec<int>>> owner = Rc<RefCell<Vec<Vec<int>>>>::new(RefCell<Vec<Vec<int>>>::new(matrix(11)));
     Ptr<Vec<Vec<int>>> container = Ptr<Vec<Vec<int>>>::from_stack_single(&_Const owner);
     Ptr<Vec<int>> rows = c2tc_vec_decay<Vec<int>>(&_Const container);
     Ptr<Vec<int>> row1 = rows.offset_by(1);
@@ -50,13 +50,13 @@ _Safe int main(int argc, char **argv) {
     Ptr<int> restored = Ptr<int>::from_int(address + sizeof(int));
     if (restored.read() != 12 || restored.position().region != range.begin.region) return 5;
     if (second.to_int() == address || again.to_int() != address) return 6;
-    Value<Vec<int>> empty_owner = c2tc_value_new<Vec<int>>(Vec<int>::new());
+    Value<Vec<int>> empty_owner = Rc<RefCell<Vec<int>>>::new(RefCell<Vec<int>>::new(Vec<int>::new()));
     Ptr<int> empty_data = elements<int>(&_Const empty_owner);
     if (empty_data.source_range().length != 0 || empty_data.position().region == 0 || empty_data.to_int() == 0) return 19;
 
     // A third independent buffer layer has a distinct, repeatable identity.
     Vec<Vec<Vec<int>>> cubes = Vec<Vec<Vec<int>>>::new(); cubes.push(matrix(21)); cubes.push(matrix(31));
-    Value<Vec<Vec<Vec<int>>>> cube = c2tc_value_new<Vec<Vec<Vec<int>>>>(cubes);
+    Value<Vec<Vec<Vec<int>>>> cube = Rc<RefCell<Vec<Vec<Vec<int>>>>>::new(RefCell<Vec<Vec<Vec<int>>>>::new(cubes));
     Ptr<Vec<Vec<int>>> layers = elements<Vec<Vec<int>>>(&_Const cube);
     Ptr<Vec<int>> cube_rows = c2tc_vec_decay<Vec<int>>(&_Const layers);
     Ptr<int> cell = c2tc_vec_decay<int>(&_Const cube_rows);
@@ -67,16 +67,18 @@ _Safe int main(int argc, char **argv) {
     // Range width follows the C pointer representation, not sizeof(Ptr<int>).
     Vec<Ptr<int>> slots = Vec<Ptr<int>>::new(); slots.push(Ptr<int>::null()); slots.push(Ptr<int>::null());
     Vec<Vec<Ptr<int>>> slot_rows = Vec<Vec<Ptr<int>>>::new(); slot_rows.push(slots);
-    Value<Vec<Vec<Ptr<int>>>> slot_owner = c2tc_value_new<Vec<Vec<Ptr<int>>>>(slot_rows);
+    Value<Vec<Vec<Ptr<int>>>> slot_owner =
+        Rc<RefCell<Vec<Vec<Ptr<int>>>>>::new(RefCell<Vec<Vec<Ptr<int>>>>::new(slot_rows));
     Ptr<Vec<Ptr<int>>> slot_row = elements<Vec<Ptr<int>>>(&_Const slot_owner);
     Ptr<Ptr<int>> slot = c2tc_ptr_with_source_size<Ptr<int>>(c2tc_vec_decay<Ptr<int>>(&_Const slot_row), sizeof(void *));
     C2TCByteRepr<Ptr<int>> repr = c2tc_byte_repr_ops<C2TCPointerByteRepr<int, C2TCScalarByteRepr<int>>>();
-    Ptr<unsigned char> slot_bytes = c2tc_reinterpret_cast_with_source<Ptr<int>, unsigned char>(&_Const slot, &_Const repr);
+    Ptr<unsigned char> slot_bytes = c2tc_reinterpret_cast_with_repr<Ptr<int>, unsigned char>(&_Const slot, &_Const repr, nullptr);
     if (slot.source_range().length != 2 * sizeof(void *) || !same_range(slot.source_range(), slot_bytes.source_range())) return 20;
 
     // Record fields within a Vec keep that Vec's region. Its Vec field is separate again.
     Vec<SliceRecord> records = Vec<SliceRecord>::new(); records.push(make_record()); records.push(make_record());
-    Value<Vec<SliceRecord>> record_owner = c2tc_value_new<Vec<SliceRecord>>(records);
+    Value<Vec<SliceRecord>> record_owner =
+        Rc<RefCell<Vec<SliceRecord>>>::new(RefCell<Vec<SliceRecord>>::new(records));
     Ptr<SliceRecord> record_base = c2tc_ptr_with_source_size<SliceRecord>(elements<SliceRecord>(&_Const record_owner), 32);
     Ptr<SliceRecord> record_item = record_base.offset_by(1);
     Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const record_item, record(), 4);
@@ -113,7 +115,7 @@ _Safe int main(int argc, char **argv) {
     Weak<RefCell<Vec<Vec<int>>>> observed = { .ptr = nullptr };
     Ptr<int> stale = Ptr<int>::null();
     {
-        Value<Vec<Vec<int>>> local = c2tc_value_new<Vec<Vec<int>>>(matrix(41));
+        Value<Vec<Vec<int>>> local = Rc<RefCell<Vec<Vec<int>>>>::new(RefCell<Vec<Vec<int>>>::new(matrix(41)));
         Weak<RefCell<Vec<Vec<int>>>> weak = Weak<RefCell<Vec<Vec<int>>>>::new(&_Const local);
         safe_swap<Weak<RefCell<Vec<Vec<int>>>>>(&_Mut observed, &_Mut weak);
         Ptr<Vec<int>> local_rows = elements<Vec<int>>(&_Const local);

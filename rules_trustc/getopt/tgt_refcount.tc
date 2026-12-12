@@ -18,7 +18,7 @@ struct GetoptState {
 _Safe static Value<T> getopt_slot<T>(const struct C2TCStaticKey *_Borrow key,
                                    T initial) {
     if (c2tc_static_begin(key)) {
-        c2tc_static_store<T>(key, c2tc_value_new<T>(initial));
+        c2tc_static_store<T>(key, Rc<RefCell<T>>::new(RefCell<T>::new(initial)));
         c2tc_static_complete(key);
     }
     return c2tc_static_get<T>(key);

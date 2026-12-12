@@ -72,7 +72,8 @@ _Safe Value<C2TCStringLiteralRegistry<T>> c2tc_literal_registry<T>(void) {
     static const struct C2TCStaticKey key = {0};
     if (c2tc_static_begin(&_Const key)) {
         C2TCStringLiteralRegistry<T> table = { .entries = Vec<C2TCStringLiteralEntry<T>>::new() };
-        Value<C2TCStringLiteralRegistry<T>> owner = c2tc_value_new<C2TCStringLiteralRegistry<T>>(table);
+        Value<C2TCStringLiteralRegistry<T>> owner =
+            Rc<RefCell<C2TCStringLiteralRegistry<T>>>::new(RefCell<C2TCStringLiteralRegistry<T>>::new(table));
         c2tc_static_store<C2TCStringLiteralRegistry<T>>(&_Const key, owner);
         c2tc_static_complete(&_Const key);
     }
@@ -112,7 +113,7 @@ _Safe Ptr<T> c2tc_from_string_literal<T, U>(Slice<U> units) {
     for (size_t i = 0; i < units.length(); ++i) values.push((T)*units.get(i));
     values.push((T)0);
     FixedArray<T> array = FixedArray<T>::from_vec(values);
-    Value<FixedArray<T>> owner = c2tc_value_new<FixedArray<T>>(array);
+    Value<FixedArray<T>> owner = Rc<RefCell<FixedArray<T>>>::new(RefCell<FixedArray<T>>::new(array));
     Ptr<T> result = Ptr<T>::from_stack_array(&_Const owner);
     C2TCStringLiteralEntry<T> entry = { .key = key, .owner = owner };
     RefMut<C2TCStringLiteralRegistry<T>> guard = cache.deref()->borrow_mut();

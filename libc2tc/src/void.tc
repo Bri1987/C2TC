@@ -42,10 +42,8 @@ _Safe AnyPtr c2tc_any_null(void) {
     return result;
 }
 
-_Safe _Bool AnyPtr::is_null(const This * _Borrow this) {
-    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
-    _Bool result = state == nullptr;
-    return result;
+_Safe _Bool AnyPtr::is_null(const This *_Borrow this) {
+    return this->control == nullptr;
 }
 
 _Safe _Bool AnyPtr::eq(const This *_Borrow this, const AnyPtr *_Borrow other) {

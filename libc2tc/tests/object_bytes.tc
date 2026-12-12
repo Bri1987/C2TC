@@ -10,7 +10,7 @@ C2TC_DEFINE_BYTE_REPR((Item), 16, ITEM_FIELDS)
 C2TC_DEFINE_BYTE_SIZE(TwoPointers, 16)
 
 _Safe int check(void) {
-    Value<int> owner = c2tc_value_new<int>(19);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(19));
     Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
     C2TCByteRepr<Ptr<int>> repr = c2tc_byte_repr_ops<IntPointerRepr>();
     {

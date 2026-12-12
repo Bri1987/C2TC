@@ -118,7 +118,7 @@ _Safe int refcount_strncmp(Ptr<char> left, Ptr<char> right, size_t count) {
 
 // 命中时返回同一源分配的弱别名，未命中时返回空指针。
 _Safe AnyPtr refcount_memchr(AnyPtr text, int value, size_t count) {
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const text);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const text, nullptr);
     for (size_t i = 0; i < count; ++i) {
         if (bytes.read_at((ptrdiff_t)i) == (unsigned char)value) {
             Ptr<unsigned char> item = bytes.offset_by((ptrdiff_t)i);
@@ -188,7 +188,8 @@ _Safe Ptr<char> refcount_strtok_r(Ptr<char> text, Ptr<char> delimiters, Ptr<Ptr<
 _Safe Ptr<char> refcount_strtok(Ptr<char> text, Ptr<char> delimiters) {
     static const struct C2TCStaticKey key = {0};
     if (c2tc_static_begin(&_Const key)) {
-        c2tc_static_store<Ptr<char>>(&_Const key, c2tc_value_new<Ptr<char>>(Ptr<char>::null()));
+        c2tc_static_store<Ptr<char>>(&_Const key, Rc<RefCell<Ptr<char>>>::new(
+            RefCell<Ptr<char>>::new(Ptr<char>::null())));
         c2tc_static_complete(&_Const key);
     }
     Value<Ptr<char>> owner = c2tc_static_get<Ptr<char>>(&_Const key);
@@ -225,7 +226,7 @@ _Safe Ptr<char> refcount_strpbrk(Ptr<char> text, Ptr<char> set) {
 }
 
 _Safe AnyPtr refcount_memrchr(AnyPtr text, int value, size_t count) {
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const text);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const text, nullptr);
     for (size_t i = count; i > 0; --i) {
         if (bytes.read_at((ptrdiff_t)(i - 1)) == (unsigned char)value) {
             Ptr<unsigned char> item = bytes.offset_by((ptrdiff_t)(i - 1));
@@ -271,11 +272,11 @@ _Safe Ptr<char> refcount_strerror(int error) {
     if (bytes.length() == 0) return Ptr<char>::null();
     static const struct C2TCStaticKey key = {0};
     Value<FixedArray<char>> text =
-        c2tc_value_new<FixedArray<char>>(FixedArray<char>::from_vec(bytes));
+        Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(FixedArray<char>::from_vec(bytes)));
     Ptr<char> result = Ptr<char>::from_stack_array(&_Const text);
     if (c2tc_static_begin(&_Const key)) {
         c2tc_static_store<Value<FixedArray<char>>>(
-            &_Const key, c2tc_value_new<Value<FixedArray<char>>>(text));
+            &_Const key, Rc<RefCell<Value<FixedArray<char>>>>::new(RefCell<Value<FixedArray<char>>>::new(text)));
         c2tc_static_complete(&_Const key);
     } else {
         Value<Value<FixedArray<char>>> owner =

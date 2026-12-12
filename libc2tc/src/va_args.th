@@ -127,7 +127,7 @@ _Safe T c2tc_va_get_raw<T>(const VaArg *_Borrow value) {
 _Safe AnyPtr c2tc_va_get_any(const VaArg *_Borrow value);
 _Safe Ptr<T> c2tc_va_get_ptr<T>(const VaArg *_Borrow value) {
     AnyPtr pointer = c2tc_va_get_any(value);
-    Ptr<T> result = c2tc_ptr_from_any_default<T>(&_Const pointer); return result;
+    Ptr<T> result = c2tc_ptr_from_any<T>(&_Const pointer, nullptr); return result;
 }
 // clone VaArg 共享 Rc，取具体记录时才 Clone 记录值。
 _Safe T c2tc_va_record_get<T>(const VaArg *_Borrow value) {

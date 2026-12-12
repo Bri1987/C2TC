@@ -3,7 +3,7 @@
 #include "field_core.tc"
 #undef main
 
-_Safe void root_check(_Bool ok) { if (!ok) _Unsafe c2tc_ptr_fail("root borrow contract"); }
+_Safe void root_check(_Bool ok) { if (!ok) _Unsafe c2tc_fail("root borrow contract"); }
 // 借用依附升级后的根；原始 Value 变量仍可替换，旧分配由该根保活到访问结束。
 _Safe void check_source_replacement(void) {
     int before = 0; _Unsafe before = frame_drops;

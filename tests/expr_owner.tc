@@ -1,7 +1,7 @@
 #include "expr.th"
 
 _Safe int main(void) {
-    Value<int> owner = c2tc_value_new<int>(7);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(7));
     c2tc_discard<Value<int>>(owner.clone());
     _Unsafe if (owner.strong_ref_count() != 1) return 1;
     {

@@ -19,7 +19,7 @@ _Unsafe static Ptr<Sockaddr> interface_address(const struct sockaddr *source) {
     for (size_t i = 0; i < length; ++i) copy.push(bytes[i]);
     FixedArray<unsigned char> array = FixedArray<unsigned char>::from_vec(copy);
     Ptr<unsigned char> owner = Ptr<unsigned char>::alloc_array(array);
-    Ptr<Sockaddr> result = c2tc_reinterpret_cast_with_target<unsigned char, Sockaddr>(&_Const owner, &_Const c2tc_sockaddr_repr);
+    Ptr<Sockaddr> result = c2tc_reinterpret_cast_with_repr<unsigned char, Sockaddr>(&_Const owner, nullptr, &_Const c2tc_sockaddr_repr);
     return result;
 }
 // 原生表存活期间深拷贝到目标链表，复制完成后释放原生表。

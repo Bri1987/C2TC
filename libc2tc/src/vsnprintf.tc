@@ -341,14 +341,14 @@ _Safe int c2tc_packed_printf(Ptr<char> format, FixedArray<VaArg> arguments) {
 
 _Safe int c2tc_packed_fprintf(Ptr<CFile> stream, Ptr<char> format,
                              FixedArray<VaArg> arguments) {
-    Value<FixedArray<VaArg>> owner = c2tc_value_new<FixedArray<VaArg>>(arguments);
+    Value<FixedArray<VaArg>> owner = Rc<RefCell<FixedArray<VaArg>>>::new(RefCell<FixedArray<VaArg>>::new(arguments));
     int written = c2tc_vfprintf(stream, format, Ptr<VaArg>::from_stack_array(&_Const owner));
     return written;
 }
 
 _Safe int c2tc_packed_snprintf(Ptr<char> target, size_t size, Ptr<char> format,
                               FixedArray<VaArg> arguments) {
-    Value<FixedArray<VaArg>> owner = c2tc_value_new<FixedArray<VaArg>>(arguments);
+    Value<FixedArray<VaArg>> owner = Rc<RefCell<FixedArray<VaArg>>>::new(RefCell<FixedArray<VaArg>>::new(arguments));
     int written = c2tc_vsnprintf(target, size, format,
                                  Ptr<VaArg>::from_stack_array(&_Const owner));
     return written;

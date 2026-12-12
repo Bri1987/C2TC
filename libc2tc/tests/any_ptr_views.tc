@@ -14,29 +14,29 @@ _Safe Ptr<int> expired(void) {
 _Safe int check(void) {
     Ptr<MoveOnly> null_record = Ptr<MoveOnly>::null();
     AnyPtr null_any = null_record.to_any();
-    Ptr<MoveOnly> null_back = c2tc_ptr_from_any_default<MoveOnly>(&_Const null_any);
+    Ptr<MoveOnly> null_back = c2tc_ptr_from_any<MoveOnly>(&_Const null_any, nullptr);
     if (!null_back.is_null()) return 1;
     MoveOnly value = {.value = 7};
     Ptr<MoveOnly> move_pointer = Ptr<MoveOnly>::alloc(value);
     AnyPtr move_erased = move_pointer.to_any();
-    Ptr<MoveOnly> move_restored = c2tc_ptr_from_any_default<MoveOnly>(&_Const move_erased);
+    Ptr<MoveOnly> move_restored = c2tc_ptr_from_any<MoveOnly>(&_Const move_erased, nullptr);
     { StrongPtr<MoveOnly> guard_root = move_restored.upgrade(); BorrowRef<MoveOnly> guard = guard_root.borrow(); if (guard.deref()->value != 7) return 2; }
     move_pointer.delete();
 
     Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(0x01020304u));
     Ptr<unsigned int> pointer = Ptr<unsigned int>::from_stack_single(&_Const owner);
     AnyPtr erased = pointer.to_any();
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const erased);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const erased, nullptr);
     AnyPtr byte_erased = bytes.to_any();
     if (!erased.eq(&_Const byte_erased) || !byte_erased.eq(&_Const erased)) return 3;
     Ptr<unsigned char> second = bytes.offset_by(1); AnyPtr second_any = second.to_any();
     if (erased.eq(&_Const second_any)) return 4;
-    Ptr<unsigned int> roundtrip = c2tc_ptr_from_any_default<unsigned int>(&_Const byte_erased);
+    Ptr<unsigned int> roundtrip = c2tc_ptr_from_any<unsigned int>(&_Const byte_erased, nullptr);
     if (roundtrip.read() != 0x01020304u) return 5;
     // 比较与同类型恢复仅处理弱身份，不升级或读取源负载。
     Ptr<int> dead = expired(); AnyPtr dead_any = dead.to_any(); AnyPtr dead_clone = dead_any.clone();
     if (!dead_any.eq(&_Const dead_clone)) return 6;
-    Ptr<int> dead_back = c2tc_ptr_from_any_default<int>(&_Const dead_any);
+    Ptr<int> dead_back = c2tc_ptr_from_any<int>(&_Const dead_any, nullptr);
     if (!dead_back.eq(&_Const dead)) return 7;
 
     Value<ByteSample> sample_owner = Value<ByteSample>::new(RefCell<ByteSample>::new(sample(17, 29)));
@@ -89,7 +89,7 @@ _Safe int main(int argc, char **argv) {
         AnyPtr erased = pointer.to_any(); Ptr<unsigned char> bytes = erased.as_bytes();
     } else if (argc == 5) {
         Ptr<int> heap = Ptr<int>::alloc(5); AnyPtr erased = heap.to_any(); heap.delete();
-        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const erased);
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const erased, nullptr);
         int value = bytes.read();
     } else if (argc == 6) {
         AnyPtr erased = pointer.to_any();

@@ -2,7 +2,7 @@
 
 // 目标作用域探针；不计为真实 C 自动转译。
 _Safe int main(void) {
-    Value<int> owner = c2tc_value_new<int>(7);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(7));
     for (int i = 0; i < 2; ++i) {
         _Bool continued = 0;
         switch (i) {

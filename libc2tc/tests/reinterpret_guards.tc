@@ -3,14 +3,14 @@
 #include "libc2tc_macros.th"
 
 _Safe StrongPtr<unsigned char> retained_root(void) {
-    Value<unsigned int> owner = c2tc_value_new<unsigned int>(17u);
+    Value<unsigned int> owner = Rc<RefCell<unsigned int>>::new(RefCell<unsigned int>::new(17u));
     Ptr<unsigned int> word = Ptr<unsigned int>::from_stack_single(&_Const owner);
     Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
     StrongPtr<unsigned char> root = bytes.upgrade(); return root;
 }
 
 _Safe int projected_guards(int mode) {
-    Value<SliceRecord> owner = c2tc_value_new<SliceRecord>(make_record());
+    Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
     Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
     Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const base, record(), 1);
@@ -39,7 +39,7 @@ _Safe void free_source(unsigned char *_Borrow value, const Ptr<unsigned int> *_B
 }
 
 _Safe int main(int argc, char **argv) {
-    Value<unsigned int> owner = c2tc_value_new<unsigned int>(7u);
+    Value<unsigned int> owner = Rc<RefCell<unsigned int>>::new(RefCell<unsigned int>::new(7u));
     Ptr<unsigned int> word = Ptr<unsigned int>::from_stack_single(&_Const owner);
     Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
     if (argc > 1) {
@@ -82,7 +82,9 @@ _Safe int main(int argc, char **argv) {
         }
         if (argc == 10) {
             Vec<unsigned int> values = Vec<unsigned int>::new(); values.push(1u);
-            Value<FixedArray<unsigned int>> array = c2tc_value_new<FixedArray<unsigned int>>(FixedArray<unsigned int>::from_vec(values));
+            Value<FixedArray<unsigned int>> array =
+                Rc<RefCell<FixedArray<unsigned int>>>::new(
+                    RefCell<FixedArray<unsigned int>>::new(FixedArray<unsigned int>::from_vec(values)));
             Ptr<unsigned int> source = Ptr<unsigned int>::from_stack_array(&_Const array);
             Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const source);
             StrongPtr<unsigned char> root = view.upgrade();

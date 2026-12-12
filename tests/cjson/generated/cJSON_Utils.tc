@@ -349,7 +349,7 @@ _Safe static Ptr<cJSON> cjson_utils_get_item_from_pointer(
   while (((pointer).read_at((ptrdiff_t)(0)) == '/') && ((!((current_element).is_null())))) {
     (pointer).advance(1);
     if (cJSON_IsArray((current_element).clone())) {
-      Value<unsigned long> index = c2tc_value_new<unsigned long>(0);
+      Value<unsigned long> index = Rc<RefCell<unsigned long>>::new (RefCell<unsigned long>::new (0));
       if (!cjson_utils_decode_array_index_from_pointer(c2tc_reinterpret_cast<char, unsigned char>(&_Const(pointer)),
               Ptr<unsigned long>::from_stack_single(&_Const(index)))) {
         Ptr<cJSON> __c2tc_return_2 = Ptr<cJSON>::null();
@@ -540,7 +540,7 @@ _Safe static Ptr<cJSON> cjson_utils_detach_path(Ptr<cJSON> object, Ptr<unsigned 
         cjson_utils_decode_pointer_inplace((child_pointer).clone());
 
         if (cJSON_IsArray((parent).clone())) {
-          Value<unsigned long> index = c2tc_value_new<unsigned long>(0);
+          Value<unsigned long> index = Rc<RefCell<unsigned long>>::new (RefCell<unsigned long>::new (0));
           if (!cjson_utils_decode_array_index_from_pointer(
                   (child_pointer).clone(), Ptr<unsigned long>::from_stack_single(&_Const(index)))) {
             {
@@ -1003,7 +1003,7 @@ _Safe static enum cjson_utils_patch_operation cjson_utils_decode_patch_operation
 
 /* overwrite and existing item with another one and free resources on the way */
 _Safe static void cjson_utils_overwrite_item(const Ptr<cJSON> root, cJSON __c2tc_arg_1) {
-  const Value<cJSON> replacement = c2tc_value_new<cJSON>(__c2tc_arg_1);
+  const Value<cJSON> replacement = Rc<RefCell<cJSON>>::new (RefCell<cJSON>::new (__c2tc_arg_1));
 
   if ((root).is_null()) {
     return;
@@ -1075,17 +1075,17 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
           if (opcode == ((unsigned int)(((int)2)))) {
             static const struct C2TCStaticKey __c2tc_cjson_utils_apply_patch_invalid_key = {0};
             if (c2tc_static_begin(&_Const __c2tc_cjson_utils_apply_patch_invalid_key)) {
-              c2tc_static_store<cJSON>(
-                  &_Const __c2tc_cjson_utils_apply_patch_invalid_key, c2tc_value_new<cJSON>(((cJSON){
-                                                                          .next = Ptr<cJSON>::null(),
-                                                                          .prev = Ptr<cJSON>::null(),
-                                                                          .child = Ptr<cJSON>::null(),
-                                                                          .type = (0),
-                                                                          .valuestring = Ptr<char>::null(),
-                                                                          .valueint = 0,
-                                                                          .valuedouble = ((double)(0)),
-                                                                          .string = Ptr<char>::null(),
-                                                                      })));
+              c2tc_static_store<cJSON>(&_Const __c2tc_cjson_utils_apply_patch_invalid_key,
+                  Rc<RefCell<cJSON>>::new (RefCell<cJSON>::new (((cJSON){
+                      .next = Ptr<cJSON>::null(),
+                      .prev = Ptr<cJSON>::null(),
+                      .child = Ptr<cJSON>::null(),
+                      .type = (0),
+                      .valuestring = Ptr<char>::null(),
+                      .valueint = 0,
+                      .valuedouble = ((double)(0)),
+                      .string = Ptr<char>::null(),
+                  }))));
               c2tc_static_complete(&_Const __c2tc_cjson_utils_apply_patch_invalid_key);
             }
 
@@ -1273,7 +1273,7 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
             cJSON_AddItemToArray((parent).clone(), (value).clone());
             value = Ptr<cJSON>::null();
           } else {
-            Value<unsigned long> index = c2tc_value_new<unsigned long>(0);
+            Value<unsigned long> index = Rc<RefCell<unsigned long>>::new (RefCell<unsigned long>::new (0));
             if (!cjson_utils_decode_array_index_from_pointer(
                     (child_pointer).clone(), Ptr<unsigned long>::from_stack_single(&_Const(index)))) {
               status = 11;

@@ -82,7 +82,7 @@ _Safe int check_plain(void) {
 _Safe int check_value_pointer_updates(void) {
     Value<FixedArray<int>> array = make_array();
     Ptr<int> start = Ptr<int>::from_stack_array(&_Const array);
-    Value<Ptr<int>> cursor = c2tc_value_new<Ptr<int>>(start.clone());
+    Value<Ptr<int>> cursor = Rc<RefCell<Ptr<int>>>::new(RefCell<Ptr<int>>::new(start.clone()));
     Weak<RefCell<Ptr<int>>> weak = Weak<RefCell<Ptr<int>>>::new(&_Const cursor);
     Ptr<int> a = c2tc_value_postfix_inc<int>(&_Const cursor);
     Ptr<int> b = c2tc_value_postfix_dec<int>(&_Const cursor);
@@ -110,7 +110,7 @@ _Safe int check_value_pointer_updates(void) {
 _Safe int check_value_pointer_reads(void) {
     Value<FixedArray<int>> array = make_array();
     Ptr<int> start = Ptr<int>::from_stack_array(&_Const array);
-    Value<Ptr<int>> cursor = c2tc_value_new<Ptr<int>>(start.clone());
+    Value<Ptr<int>> cursor = Rc<RefCell<Ptr<int>>>::new(RefCell<Ptr<int>>::new(start.clone()));
     Weak<RefCell<Ptr<int>>> weak = Weak<RefCell<Ptr<int>>>::new(&_Const cursor);
     RefImmut<Ptr<int>> shared = cursor.deref()->borrow_immut();
     if (c2tc_value_ptr_read_at<int>(&_Const cursor, 1) != 5) return 23;
@@ -135,19 +135,20 @@ _Safe int check_value_array_writes(void) {
     Ptr<int> p = Ptr<int>::from_stack_array(&_Const array);
     if (p.read() != 12 || p.read_at(1) != 14) return 25;
 
-    Value<int> first = c2tc_value_new<int>(3);
+    Value<int> first = Rc<RefCell<int>>::new(RefCell<int>::new(3));
     Weak<RefCell<int>> old = Weak<RefCell<int>>::new(&_Const first);
     Vec<Value<int>> values = Vec<Value<int>>::new();
     values.push(first);
-    Value<FixedArray<Value<int>>> owned = c2tc_value_new<FixedArray<Value<int>>>(
-        FixedArray<Value<int>>::from_vec(values));
+    Value<FixedArray<Value<int>>> owned =
+        Rc<RefCell<FixedArray<Value<int>>>>::new(
+            RefCell<FixedArray<Value<int>>>::new(FixedArray<Value<int>>::from_vec(values)));
     Weak<RefCell<FixedArray<Value<int>>>> weak =
         Weak<RefCell<FixedArray<Value<int>>>>::new(&_Const owned);
-    c2tc_value_write_at<Value<int>>(&_Const owned, 0, c2tc_value_new<int>(7));
+    c2tc_value_write_at<Value<int>>(&_Const owned, 0, Rc<RefCell<int>>::new(RefCell<int>::new(7)));
     Option<Value<int>> remaining = old.upgrade();
     if (remaining.is_some()) return 26;
     c2tc_discard<Option<Value<int>>>(remaining);
-    c2tc_value_write_at_owned<Value<int>>(owned.clone(), 0, c2tc_value_new<int>(9));
+    c2tc_value_write_at_owned<Value<int>>(owned.clone(), 0, Rc<RefCell<int>>::new(RefCell<int>::new(9)));
     {
         RefImmut<FixedArray<Value<int>>> guard = owned.deref()->borrow_immut();
         if (c2tc_value_read<int>(guard.deref()->get(0)) != 9) return 27;
@@ -169,11 +170,36 @@ _Safe int main(int argc, char **argv) {
     if (argc == 7) { Ptr<int> p = Ptr<int>::alloc(3); StrongPtr<int> guard_root = p.upgrade(); BorrowRef<int> guard = guard_root.borrow(); p.write(4); return 99; }
     if (argc == 8) { Vec<int> values = Vec<int>::new(); values.push(1); Value<Vec<int>> v = Value<Vec<int>>::new(RefCell<Vec<int>>::new(values)); Ptr<Vec<int>> p_container = Ptr<Vec<int>>::from_stack_single(&_Const v); Ptr<int> p = c2tc_vec_decay<int>(&_Const p_container); p.delete(); return 99; }
     if (argc == 9) { Ptr<int> p = Ptr<int>::alloc(3); StrongPtr<int> guard_root = p.upgrade(); BorrowMut<int> guard = guard_root.borrow_mut(); p.delete(); return 99; }
-    if (argc == 10) { Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::null()); int value = c2tc_value_ptr_read_at<int>(&_Const p, 0); return value; }
-    if (argc == 11) { Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(escaped_stack()); int value = c2tc_value_ptr_read_at_owned<int>(p, 0); return value; }
-    if (argc == 12) { Value<FixedArray<int>> a = make_array(); Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::from_stack_array(&_Const a)); int value = c2tc_value_ptr_read_at<int>(&_Const p, 2); return value; }
-    if (argc == 13) { Value<FixedArray<int>> a = make_array(); Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::from_stack_array(&_Const a)); RefMut<FixedArray<int>> guard = a.deref()->borrow_mut(); int value = c2tc_value_ptr_read_at<int>(&_Const p, 0); return value; }
-    if (argc == 14) { Value<FixedArray<int>> a = make_array(); Value<Ptr<int>> p = c2tc_value_new<Ptr<int>>(Ptr<int>::from_stack_array(&_Const a)); RefMut<Ptr<int>> guard = p.deref()->borrow_mut(); int value = c2tc_value_ptr_read_at<int>(&_Const p, 0); return value; }
+    if (argc == 10) {
+        Value<Ptr<int>> p = Rc<RefCell<Ptr<int>>>::new(RefCell<Ptr<int>>::new(Ptr<int>::null()));
+        int value = c2tc_value_ptr_read_at<int>(&_Const p, 0);
+        return value;
+    }
+    if (argc == 11) {
+        Value<Ptr<int>> p = Rc<RefCell<Ptr<int>>>::new(RefCell<Ptr<int>>::new(escaped_stack()));
+        int value = c2tc_value_ptr_read_at_owned<int>(p, 0);
+        return value;
+    }
+    if (argc == 12) {
+        Value<FixedArray<int>> a = make_array();
+        Value<Ptr<int>> p = Rc<RefCell<Ptr<int>>>::new(RefCell<Ptr<int>>::new(Ptr<int>::from_stack_array(&_Const a)));
+        int value = c2tc_value_ptr_read_at<int>(&_Const p, 2);
+        return value;
+    }
+    if (argc == 13) {
+        Value<FixedArray<int>> a = make_array();
+        Value<Ptr<int>> p = Rc<RefCell<Ptr<int>>>::new(RefCell<Ptr<int>>::new(Ptr<int>::from_stack_array(&_Const a)));
+        RefMut<FixedArray<int>> guard = a.deref()->borrow_mut();
+        int value = c2tc_value_ptr_read_at<int>(&_Const p, 0);
+        return value;
+    }
+    if (argc == 14) {
+        Value<FixedArray<int>> a = make_array();
+        Value<Ptr<int>> p = Rc<RefCell<Ptr<int>>>::new(RefCell<Ptr<int>>::new(Ptr<int>::from_stack_array(&_Const a)));
+        RefMut<Ptr<int>> guard = p.deref()->borrow_mut();
+        int value = c2tc_value_ptr_read_at<int>(&_Const p, 0);
+        return value;
+    }
     if (argc == 15) { Value<FixedArray<int>> a = make_array(); c2tc_value_write_at<int>(&_Const a, 2, 9); return 99; }
     if (argc == 16) { Value<FixedArray<int>> a = make_array(); RefImmut<FixedArray<int>> guard = a.deref()->borrow_immut(); c2tc_value_write_at_owned<int>(a.clone(), 0, 9); return 99; }
     return 99;

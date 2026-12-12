@@ -137,7 +137,7 @@ _Safe int check_fields(void) {
 
     Ptr<int> tail_end = tail.offset_by(1);
     AnyPtr erased_tail = tail_end.to_any();
-    Ptr<int> restored_tail = c2tc_ptr_from_any_default<int>(&_Const erased_tail);
+    Ptr<int> restored_tail = c2tc_ptr_from_any<int>(&_Const erased_tail, nullptr);
     Ptr<unsigned char> tail_bytes = erased_tail.as_bytes();
     struct C2TCPointerPosition tail_end_position = tail.position();
     tail_end_position.offset += sizeof(int);
@@ -193,7 +193,7 @@ _Safe int check_fields(void) {
 _Safe static size_t no_subrecord(size_t offset, C2TCFieldType type) { return 0; }
 
 _Safe static int check_field_root_sharing(void) {
-    Value<Frame> owner = c2tc_value_new<Frame>(frame_new(10));
+    Value<Frame> owner = Rc<RefCell<Frame>>::new(RefCell<Frame>::new(frame_new(10)));
     {
         Ptr<Frame> base = Ptr<Frame>::from_stack_single(&_Const owner);
         struct C2TCRecordLayout other_layout = frame_record();
@@ -228,7 +228,7 @@ _Safe static int check_vec_field_root(int argc) {
     Vec<struct Pair> rows = c2tc_vec_with_capacity<struct Pair>(2);
     rows.push((struct Pair){ 10, 11 });
     rows.push((struct Pair){ 20, 21 });
-    Value<Vec<struct Pair>> owner = c2tc_value_new<Vec<struct Pair>>(rows);
+    Value<Vec<struct Pair>> owner = Rc<RefCell<Vec<struct Pair>>>::new(RefCell<Vec<struct Pair>>::new(rows));
     {
         Ptr<struct Pair> base = Ptr<struct Pair>::null();
         {
@@ -291,7 +291,7 @@ _Safe static int check_vec_field_root(int argc) {
 }
 
 _Safe static int check_field_index_release(void) {
-    Value<Frame> owner = c2tc_value_new<Frame>(frame_new(10));
+    Value<Frame> owner = Rc<RefCell<Frame>>::new(RefCell<Frame>::new(frame_new(10)));
     Ptr<Frame> base = Ptr<Frame>::from_stack_single(&_Const owner);
     unsigned weak_before = owner.weak_ref_count();
     struct C2TCFieldIndexKey key = { .source = 0, .layout = frame_record(),
@@ -333,7 +333,7 @@ _Safe static int check_field_index_release(void) {
 }
 
 _Safe static int check_projection_lifetime(void) {
-    Value<Frame> owner = c2tc_value_new<Frame>(frame_new(10));
+    Value<Frame> owner = Rc<RefCell<Frame>>::new(RefCell<Frame>::new(frame_new(10)));
     {
         Ptr<unsigned int> view = Ptr<unsigned int>::null();
         {
@@ -364,8 +364,9 @@ _Safe int check_native_array_field(int argc) {
     Vec<NativeArrayRow> rows = Vec<NativeArrayRow>::new();
     rows.push((NativeArrayRow){ .items = { 3, 4 } });
     rows.push((NativeArrayRow){ .items = { 11, 12 } });
-    Value<FixedArray<NativeArrayRow>> owner = c2tc_value_new<FixedArray<NativeArrayRow>>(
-        FixedArray<NativeArrayRow>::from_vec(rows));
+    Value<FixedArray<NativeArrayRow>> owner =
+        Rc<RefCell<FixedArray<NativeArrayRow>>>::new(
+            RefCell<FixedArray<NativeArrayRow>>::new(FixedArray<NativeArrayRow>::from_vec(rows)));
     Ptr<NativeArrayRow> base = Ptr<NativeArrayRow>::from_stack_array(&_Const owner);
     Ptr<NativeArrayRow> second = base.offset_by(1);
     Ptr<int> field = c2tc_inline_record_field<NativeArrayRow, int>(&_Const second, NativeArrayRow::record(), 0, FieldArray);
@@ -422,7 +423,7 @@ _Safe AdjacentArrays adjacent_arrays(int seed) {
 }
 
 _Safe int check_adjacent_arrays(int argc) {
-    Value<AdjacentArrays> owner = c2tc_value_new<AdjacentArrays>(adjacent_arrays(0));
+    Value<AdjacentArrays> owner = Rc<RefCell<AdjacentArrays>>::new(RefCell<AdjacentArrays>::new(adjacent_arrays(0)));
     Ptr<AdjacentArrays> base = Ptr<AdjacentArrays>::from_stack_single(&_Const owner);
     struct C2TCRecordLayout layout = AdjacentArrays::record();
     unsigned int weak_before = owner.weak_ref_count();
@@ -497,7 +498,8 @@ _Safe int check_nested_array_coordinates(int argc) {
     values.push(adjacent_arrays(0));
     values.push(adjacent_arrays(100));
     Value<FixedArray<AdjacentArrays>> owner =
-        c2tc_value_new<FixedArray<AdjacentArrays>>(FixedArray<AdjacentArrays>::from_vec(values));
+        Rc<RefCell<FixedArray<AdjacentArrays>>>::new(
+            RefCell<FixedArray<AdjacentArrays>>::new(FixedArray<AdjacentArrays>::from_vec(values)));
     Ptr<AdjacentArrays> records = Ptr<AdjacentArrays>::from_stack_array(&_Const owner);
     records.set_source_size(AdjacentArraysSize);
     Ptr<AdjacentArrays> record = records.offset_by(1);
@@ -600,7 +602,7 @@ _Safe int check_nested_field_and_vec_coordinates(void) {
     values.push(coordinate_row(0));
     values.push(coordinate_row(100));
     CoordinateRows object = { .rows = FixedArray<CoordinateRow>::from_vec(values) };
-    Value<CoordinateRows> owner = c2tc_value_new<CoordinateRows>(object);
+    Value<CoordinateRows> owner = Rc<RefCell<CoordinateRows>>::new(RefCell<CoordinateRows>::new(object));
     Ptr<CoordinateRows> base = Ptr<CoordinateRows>::from_stack_single(&_Const owner);
     Ptr<CoordinateRow> rows = c2tc_array_field_ptr<CoordinateRows, CoordinateRow>(
         &_Const base, CoordinateRows::record(), 0);
@@ -645,7 +647,7 @@ _Safe int check_nested_field_and_vec_coordinates(void) {
     if (right.read_at(1) != 321 || left.read_at(1) != 111) return 81;
 
     AnyPtr erased_view = right_second.to_any();
-    Ptr<unsigned int> restored_view = c2tc_ptr_from_any_default<unsigned int>(&_Const erased_view);
+    Ptr<unsigned int> restored_view = c2tc_ptr_from_any<unsigned int>(&_Const erased_view, nullptr);
     if (!c2tc_position_equal(erased_view.position(), right_second.position()) ||
         !restored_view.eq(&_Const right_second) || restored_view.read() != 321) return 86;
 
@@ -653,7 +655,7 @@ _Safe int check_nested_field_and_vec_coordinates(void) {
     AnyPtr erased_end = right_end.to_any();
     Ptr<unsigned char> byte_end = erased_end.as_bytes();
     AnyPtr erased_byte_end = byte_end.to_any();
-    Ptr<int> restored_end = c2tc_ptr_from_any_default<int>(&_Const erased_byte_end);
+    Ptr<int> restored_end = c2tc_ptr_from_any<int>(&_Const erased_byte_end, nullptr);
     struct C2TCPointerPosition end_position = b;
     end_position.offset = 2 * sizeof(int);
     struct C2TCPointerRange restored_range = restored_end.source_range();
@@ -683,7 +685,7 @@ _Safe int check_flexible_tail_coordinate(void) {
     values.push(11);
     values.push(12);
     CoordinateTail object = { .header = 7, .data = FixedArray<int>::from_vec(values) };
-    Value<CoordinateTail> owner = c2tc_value_new<CoordinateTail>(object);
+    Value<CoordinateTail> owner = Rc<RefCell<CoordinateTail>>::new(RefCell<CoordinateTail>::new(object));
     Ptr<CoordinateTail> base = Ptr<CoordinateTail>::from_stack_single(&_Const owner);
     struct C2TCRecordLayout layout = CoordinateTail::record();
     Ptr<int> tail = c2tc_array_field_ptr<CoordinateTail, int>(&_Const base, layout, layout.byte_size);

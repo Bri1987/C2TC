@@ -13,9 +13,9 @@ _Safe int c2tc_test_ifaddrs_other(const Ifaddrs * _Borrow node) {
         if (at.read() != expected[i]) return 3;
     }
 
-    Ptr<SockaddrIn> ipv4 = c2tc_reinterpret_cast_with_both<Sockaddr, SockaddrIn>(&_Const node->ifa_addr, &_Const c2tc_sockaddr_repr, &_Const c2tc_sockaddr_in_repr);
+    Ptr<SockaddrIn> ipv4 = c2tc_reinterpret_cast_with_repr<Sockaddr, SockaddrIn>(&_Const node->ifa_addr, &_Const c2tc_sockaddr_repr, &_Const c2tc_sockaddr_in_repr);
     SockaddrIn value4 = ipv4.read();
-    Ptr<SockaddrIn6> ipv6 = c2tc_reinterpret_cast_with_both<Sockaddr, SockaddrIn6>(&_Const node->ifa_netmask, &_Const c2tc_sockaddr_repr, &_Const c2tc_sockaddr_in6_repr);
+    Ptr<SockaddrIn6> ipv6 = c2tc_reinterpret_cast_with_repr<Sockaddr, SockaddrIn6>(&_Const node->ifa_netmask, &_Const c2tc_sockaddr_repr, &_Const c2tc_sockaddr_in6_repr);
     SockaddrIn6 value6 = ipv6.read();
     _Unsafe {
         if (value4.sin_family != AF_INET || ntohs(value4.sin_port) != 8080 || ntohl(value4.sin_addr.s_addr) != 0x7f000001U) return 5;

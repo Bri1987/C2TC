@@ -16,17 +16,8 @@ static _Safe _Noreturn void c2tc_fail(const char *message) {
     }
 }
 
-// Shared rule shims also use the pointer-specific spelling.
-static _Safe _Noreturn void c2tc_ptr_fail(const char *message) {
-    c2tc_fail(message);
-}
 static _Safe _Noreturn void rc_type_mismatch(void) {
     c2tc_fail("Cannot recover the expected value from this storage.");
-}
-
-static _Safe Handle c2tc_empty_root_handle<Handle>(void) {
-    Handle handle = { .ptr = nullptr };
-    return handle;
 }
 
 static _Safe void c2tc_check_count(unsigned count) {

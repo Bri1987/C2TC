@@ -4,7 +4,7 @@ set(libc2tc_runtime_flags -O2 -fPIC
   "-I${libc2tc_runtime_source}"
   "-I${PROJECT_SOURCE_DIR}/libc2tc-macros/include"
   "-I${PROJECT_SOURCE_DIR}/rules_trustc")
-foreach(directory IN ITEMS "" option trustc_safety vec raw_vec io)
+foreach(directory IN ITEMS "" option result trustc_safety vec raw_vec map raw_table hash io)
   list(APPEND libc2tc_runtime_flags "-I${LIBTC}/src/${directory}")
 endforeach()
 
@@ -13,7 +13,9 @@ file(GLOB libc2tc_rule_sources CONFIGURE_DEPENDS
   "${PROJECT_SOURCE_DIR}/rules_trustc/*/tgt_refcount.tc"
   "${PROJECT_SOURCE_DIR}/rules_trustc/*/shim.tc")
 list(APPEND libc2tc_runtime_sources ${libc2tc_rule_sources}
-  "${LIBTC}/src/trustc_safety/trustc_safety.tc")
+  "${LIBTC}/src/trustc_safety/trustc_safety.tc"
+  "${LIBTC}/src/raw_table/raw_table.tc"
+  "${LIBTC}/src/hash/sip.tc")
 
 set(libc2tc_runtime_objects)
 foreach(source IN LISTS libc2tc_runtime_sources)

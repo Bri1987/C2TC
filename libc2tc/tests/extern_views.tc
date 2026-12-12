@@ -60,7 +60,7 @@ _Safe int same_int(int value) { return value; }
 
 // 缓存视图用自己的借用，守卫结束时写回原值。
 _Safe int check_cached_boundary_argument(_Bool started) {
-    Value<int> owner = c2tc_value_new<int>(12);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(12));
     Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const owner);
     Ptr<int> cached = c2tc_value_view_cast<int, int>(&_Const pointer, same_int, same_int);
     if (!cached.uses_cached_view()) return 17;
@@ -78,7 +78,7 @@ _Safe int check_cached_boundary_argument(_Bool started) {
 
 _Safe int check_native_span(_Bool past_end) {
     unsigned char bytes[2] = { 10, 20 };
-    Value<int> owner = c2tc_value_new<int>(0);
+    Value<int> owner = Rc<RefCell<int>>::new(RefCell<int>::new(0));
     Ptr<int> root = Ptr<int>::from_stack_single(&_Const owner);
     Ptr<unsigned char> span = Ptr<unsigned char>::null();
     _Unsafe {

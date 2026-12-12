@@ -149,7 +149,7 @@ _Safe Ptr<char> refcount_fgets_reader(Ptr<char> buffer, int size, AnyPtr stream)
     const AnyPtrState *_Borrow _Nullable state = stream.borrow_state();
     if (state == nullptr || !state->matches_type_token(c2tc_any_type_token<CFile>))
         c2tc_fail("ub: fgets reader requires a FILE stream");
-    Ptr<CFile> file = c2tc_ptr_from_any_default<CFile>(&_Const stream);
+    Ptr<CFile> file = c2tc_ptr_from_any<CFile>(&_Const stream, nullptr);
     Ptr<char> result = refcount_fgets(buffer, size, file);
     return result;
 }

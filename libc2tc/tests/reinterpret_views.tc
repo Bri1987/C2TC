@@ -151,9 +151,9 @@ _Safe Value<FixedArray<unsigned char>> byte_owner(void) {
 }
 _Safe int check_views(void) {
     Value<FixedArray<unsigned char>> owner = byte_owner(); Ptr<unsigned char> bytes = Ptr<unsigned char>::from_stack_array(&_Const owner);
-    Ptr<ByteSample> records = c2tc_reinterpret_cast_with_target<unsigned char, ByteSample>(&_Const bytes, &_Const sample_ops);
+    Ptr<ByteSample> records = c2tc_reinterpret_cast_with_repr<unsigned char, ByteSample>(&_Const bytes, nullptr, &_Const sample_ops);
     Ptr<ByteSample> second = records.offset_by(1); if (records.length() != 3 || second.get_offset() != 1) return 1;
-    Ptr<int> values = c2tc_reinterpret_cast_with_source<ByteSample, int>(&_Const second, &_Const sample_ops);
+    Ptr<int> values = c2tc_reinterpret_cast_with_repr<ByteSample, int>(&_Const second, &_Const sample_ops, nullptr);
     if (values.read() != 10 || values.read_at(1) != 20) return 2;
     Ptr<int> field = c2tc_field_ptr<ByteSample, int>(&_Const second, sample_record(), 0);
     field.write(51); if (values.read() != 51) return 3;
@@ -173,10 +173,10 @@ _Safe int check_views(void) {
         _Unsafe if (sample_drops != drops + 1) return 9;
     }
     _Unsafe if (sample_drops != drops + 2) return 10;
-    Ptr<ByteSample> incomplete = c2tc_reinterpret_cast_with_target<unsigned char, ByteSample>(&_Const bytes, &_Const layout_only);
+    Ptr<ByteSample> incomplete = c2tc_reinterpret_cast_with_repr<unsigned char, ByteSample>(&_Const bytes, nullptr, &_Const layout_only);
     Ptr<int> plain_field = c2tc_field_ptr<ByteSample, int>(&_Const incomplete, sample_record(), 0);
     if (plain_field.read() != 1) return 11;
-    Ptr<ByteBatch> batch = c2tc_reinterpret_cast_with_target<unsigned char, ByteBatch>(&_Const bytes, &_Const batch_layout_only);
+    Ptr<ByteBatch> batch = c2tc_reinterpret_cast_with_repr<unsigned char, ByteBatch>(&_Const bytes, nullptr, &_Const batch_layout_only);
     _Unsafe {
         struct C2TCRecordLayout layout = c2tc_record<ByteBatch>(24);
         Ptr<ByteSample> first = c2tc_project_record_field<ByteBatch, ByteSample, false>(
@@ -219,7 +219,7 @@ _Safe int main(int argc, char **argv) {
     }
     if (argc == 5) {
         Value<FixedArray<unsigned char>> raw = byte_owner(); Ptr<unsigned char> ptr = Ptr<unsigned char>::from_stack_array(&_Const raw);
-        Ptr<ByteSample> record = c2tc_reinterpret_cast_with_target<unsigned char, ByteSample>(&_Const ptr, &_Const layout_only);
+        Ptr<ByteSample> record = c2tc_reinterpret_cast_with_repr<unsigned char, ByteSample>(&_Const ptr, nullptr, &_Const layout_only);
         StrongPtr<ByteSample> guard_root = record.upgrade();
         BorrowRef<ByteSample> guard = guard_root.borrow();
     }

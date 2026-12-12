@@ -14,8 +14,8 @@ _Safe int ifaddrs_basic(void) {
         for (size_t i = 0; i < 16; ++i) *value6.sin6_addr.s6_addr_bytes.get_mut(i) = (unsigned char)i;
         Ptr<SockaddrIn> owner4 = Ptr<SockaddrIn>::alloc(value4);
         Ptr<SockaddrIn6> owner6 = Ptr<SockaddrIn6>::alloc(value6);
-        Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_both<SockaddrIn, Sockaddr>(&_Const owner4, &_Const c2tc_sockaddr_in_repr, &_Const c2tc_sockaddr_repr);
-        Ptr<Sockaddr> mask = c2tc_reinterpret_cast_with_both<SockaddrIn6, Sockaddr>(&_Const owner6, &_Const c2tc_sockaddr_in6_repr, &_Const c2tc_sockaddr_repr);
+        Ptr<Sockaddr> address = c2tc_reinterpret_cast_with_repr<SockaddrIn, Sockaddr>(&_Const owner4, &_Const c2tc_sockaddr_in_repr, &_Const c2tc_sockaddr_repr);
+        Ptr<Sockaddr> mask = c2tc_reinterpret_cast_with_repr<SockaddrIn6, Sockaddr>(&_Const owner6, &_Const c2tc_sockaddr_in6_repr, &_Const c2tc_sockaddr_repr);
         Ptr<char> name_ptr = Ptr<char>::alloc_c_str(name);
         Ifaddrs node = {.ifa_next = Ptr<Ifaddrs>::null(), .ifa_name = name_ptr, .ifa_flags = 0x42,
             .ifa_addr = address, .ifa_netmask = mask};
@@ -30,7 +30,7 @@ _Safe int ifaddrs_basic(void) {
             copy.ifa_flags != 0x80)
             return 2;
         const Ptr<Sockaddr> *_Borrow copied = &_Const copy.ifa_addr;
-        Ptr<uint16_t> family = c2tc_reinterpret_cast_with_source<Sockaddr, uint16_t>(copied, &_Const c2tc_sockaddr_repr);
+        Ptr<uint16_t> family = c2tc_reinterpret_cast_with_repr<Sockaddr, uint16_t>(copied, &_Const c2tc_sockaddr_repr, nullptr);
         if (family.read() != AF_INET) return 3;
 
         {

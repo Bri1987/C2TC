@@ -52,7 +52,7 @@ _Safe int snapshot(size_t width) {
     Ptr<unsigned char> bytes = Ptr<unsigned char>::from_stack_array(&_Const owner);
     C2TCByteRepr<int> repr = {.byte_size = width, .to_bytes = encode_number,
         .from_bytes = decode_number, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS};
-    Ptr<int> view = c2tc_reinterpret_cast_with_target<unsigned char, int>(&_Const bytes, &_Const repr);
+    Ptr<int> view = c2tc_reinterpret_cast_with_repr<unsigned char, int>(&_Const bytes, nullptr, &_Const repr);
     int result = 0;
     C2TC_WITH_MUT((int), &_Const view, value, { *value += 2; result = *value; });
     if (result != 21 || view.read() != 21) return 1;
@@ -84,7 +84,7 @@ _Safe int main(int argc, char **argv) {
             Ptr<unsigned char> bytes = Ptr<unsigned char>::alloc_array(FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(8)));
             C2TCByteRepr<int> repr = {.byte_size = 8, .to_bytes = encode_number,
                 .from_bytes = decode_number, .layout_token = nullptr, C2TC_FIXED_BYTE_REPR_FIELDS};
-            Ptr<int> view = c2tc_reinterpret_cast_with_target<unsigned char, int>(&_Const bytes, &_Const repr);
+            Ptr<int> view = c2tc_reinterpret_cast_with_repr<unsigned char, int>(&_Const bytes, nullptr, &_Const repr);
             C2TC_WITH_MUT((int), &_Const view, value, { bytes.delete(); *value += 1; });
         }
         if (mode == 'o') {

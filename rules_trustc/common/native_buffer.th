@@ -26,7 +26,7 @@
                 error = errno; \
             } \
         } else { \
-            Ptr<unsigned char> __c2tc_native_bytes = c2tc_ptr_from_any_default<unsigned char>(source); \
+            Ptr<unsigned char> __c2tc_native_bytes = c2tc_ptr_from_any<unsigned char>(source, nullptr); \
             StrongPtr<unsigned char> __c2tc_native_root = __c2tc_native_bytes.upgrade(); \
             ByteSliceBorrow<unsigned char> __c2tc_native_guard = ByteSliceBorrow<unsigned char>::new( \
                 &_Const __c2tc_native_root, __c2tc_native_count, C2TC_NATIVE_BUFFER_MUT_##direction, 0); \

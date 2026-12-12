@@ -25,7 +25,7 @@ _Safe ssize_t refcount_writev(int fd, Ptr<IOVec> vectors, int count) {
         total += entry.iov_len;
         struct iovec raw = { .iov_base = nullptr, .iov_len = entry.iov_len };
         if (entry.iov_len != 0) {
-            Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const entry.iov_base);
+            Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const entry.iov_base, nullptr);
             PtrSliceBorrow<unsigned char> guard =
                 PtrSliceBorrow<unsigned char>::new(&_Const bytes, entry.iov_len, false);
             _Unsafe raw.iov_base = (void *)guard.slice().as_ptr();

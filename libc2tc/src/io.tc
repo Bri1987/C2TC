@@ -75,7 +75,7 @@ _Safe Ptr<CFile> c_stderr(void) { return c2tc_io_c_stream(2); }
 // 真实字节容量先证明乘积，再由原生切片检查；保留 C 的元素大小/数量。
 _Safe size_t refcount_fread(AnyPtr dst, size_t size, size_t count, Ptr<CFile> stream) {
     size_t total = c2tc_checked_byte_len(count, size); if (total == 0) return 0;
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const dst);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const dst, nullptr);
     StrongPtr<unsigned char> root = bytes.upgrade();
     ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, total, 1, 0);
     StrongPtr<CFile> stream_root = stream.upgrade();
@@ -87,7 +87,7 @@ _Safe size_t refcount_fread(AnyPtr dst, size_t size, size_t count, Ptr<CFile> st
 }
 _Safe size_t refcount_fwrite(AnyPtr src, size_t size, size_t count, Ptr<CFile> stream) {
     size_t total = c2tc_checked_byte_len(count, size); if (total == 0) return 0;
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const src);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const src, nullptr);
     StrongPtr<unsigned char> root = bytes.upgrade();
     ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, total, 0, 0);
     StrongPtr<CFile> stream_root = stream.upgrade();

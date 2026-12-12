@@ -49,17 +49,17 @@ _Unsafe _Bool counts<X>(const CallbackContext<X> *_Borrow context, unsigned stro
     return c2tc_rc_strong_count<RefCell<X>>(identity) == strong && c2tc_test_borrow_count<X>(identity) == borrow;
 }
 _Safe void enter_callback<X>(CallbackContext<X> *_Borrow context, int borrow) {
-    _Unsafe if (!counts<X>(context, 2, borrow)) c2tc_ptr_fail("callback entry counts");
+    _Unsafe if (!counts<X>(context, 2, borrow)) c2tc_fail("callback entry counts");
     if (context->release) {
         {
             Option<Value<X>> retired = Option<Value<X>>::None();
             safe_swap<Option<Value<X>>>(&_Mut context->external, &_Mut retired);
             Value<X> external = option_unwrap<Value<X>>(retired);
         }
-        _Unsafe if (!counts<X>(context, 1, borrow)) c2tc_ptr_fail("callback last owner count");
-        if (!context->external.is_none()) _Unsafe c2tc_ptr_fail("callback owner not consumed");
+        _Unsafe if (!counts<X>(context, 1, borrow)) c2tc_fail("callback last owner count");
+        if (!context->external.is_none()) _Unsafe c2tc_fail("callback owner not consumed");
     }
-    _Unsafe if (payload_drops != context->before) c2tc_ptr_fail("callback payload released early");
+    _Unsafe if (payload_drops != context->before) c2tc_fail("callback payload released early");
     ++context->calls;
 }
 _Safe CallbackResult update<X>(CallbackPayload *_Borrow value, CallbackContext<X> *_Borrow context) {

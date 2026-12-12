@@ -76,14 +76,14 @@ _Safe int check_memory(void) {
         if ((unsigned char)dest.read() != 0xff) return 22;
         AnyPtr first = refcount_memchr(source.to_any(), 'b', 7);
         AnyPtr last = refcount_memrchr(source.to_any(), 0, 7);
-        Ptr<char> first_ptr = c2tc_ptr_from_any_default<char>(&_Const first);
-        Ptr<char> last_ptr = c2tc_ptr_from_any_default<char>(&_Const last);
+        Ptr<char> first_ptr = c2tc_ptr_from_any<char>(&_Const first, nullptr);
+        Ptr<char> last_ptr = c2tc_ptr_from_any<char>(&_Const last, nullptr);
         if (!at(&_Const first_ptr, &_Const source, 1) || !at(&_Const last_ptr, &_Const source, 6)) return 23;
         AnyPtr missing = refcount_memchr(source.to_any(), 'z', 7);
         AnyPtr missing_back = refcount_memrchr(source.to_any(), 'z', 7);
         if (!missing.is_null() || !missing_back.is_null()) return 24;
-        Ptr<unsigned char> forward_miss = c2tc_ptr_from_any_default<unsigned char>(&_Const missing);
-        Ptr<unsigned char> backward_miss = c2tc_ptr_from_any_default<unsigned char>(&_Const missing_back);
+        Ptr<unsigned char> forward_miss = c2tc_ptr_from_any<unsigned char>(&_Const missing, nullptr);
+        Ptr<unsigned char> backward_miss = c2tc_ptr_from_any<unsigned char>(&_Const missing_back, nullptr);
         if (!forward_miss.is_null() || !backward_miss.is_null()) return 25;
         Ptr<char> tail = source.offset_by(1);
         AnyPtr moved = refcount_memmove(tail.to_any(), source.to_any(), 5);

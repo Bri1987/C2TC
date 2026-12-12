@@ -5,12 +5,12 @@
 _Safe int check_malloc_and_free(void) {
     AnyPtr empty = refcount_malloc(0);
     if (empty.is_null()) return 1;
-    Ptr<unsigned char> empty_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const empty);
+    Ptr<unsigned char> empty_bytes = c2tc_ptr_from_any<unsigned char>(&_Const empty, nullptr);
     if (empty_bytes.length() != 0) return 2;
     refcount_free(empty);
 
     AnyPtr memory = refcount_malloc(3);
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const memory, nullptr);
     if (bytes.length() != 3 || bytes.read() != 0) return 3;
     Ptr<unsigned char> second = bytes.offset_by(1);
     if (second.read() != 0) return 4;
@@ -26,13 +26,13 @@ _Safe int check_malloc_and_free(void) {
 _Safe int check_realloc_and_calloc(void) {
     AnyPtr null_ptr = AnyPtr::default_ptr();
     AnyPtr memory = refcount_realloc(null_ptr, 2);
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const memory);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const memory, nullptr);
     bytes.write(9);
     Ptr<unsigned char> second = bytes.offset_by(1);
     second.write(8);
 
     AnyPtr grown = refcount_realloc(memory, 4);
-    Ptr<unsigned char> grown_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const grown);
+    Ptr<unsigned char> grown_bytes = c2tc_ptr_from_any<unsigned char>(&_Const grown, nullptr);
     Ptr<unsigned char> grown_second = grown_bytes.offset_by(1);
     Ptr<unsigned char> grown_third = grown_bytes.offset_by(2);
     Ptr<unsigned char> grown_fourth = grown_bytes.offset_by(3);
@@ -41,12 +41,12 @@ _Safe int check_realloc_and_calloc(void) {
         return 6;
 
     AnyPtr shrunk = refcount_realloc(grown, 1);
-    Ptr<unsigned char> shrunk_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const shrunk);
+    Ptr<unsigned char> shrunk_bytes = c2tc_ptr_from_any<unsigned char>(&_Const shrunk, nullptr);
     if (shrunk_bytes.length() != 1 || shrunk_bytes.read() != 9) return 7;
     refcount_free(shrunk);
 
     AnyPtr zeroed = refcount_calloc(2, 3);
-    Ptr<unsigned char> zeroed_bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const zeroed);
+    Ptr<unsigned char> zeroed_bytes = c2tc_ptr_from_any<unsigned char>(&_Const zeroed, nullptr);
     Ptr<unsigned char> zeroed_last = zeroed_bytes.offset_by(5);
     if (zeroed_bytes.length() != 6 || zeroed_last.read() != 0) return 8;
     refcount_free(zeroed);

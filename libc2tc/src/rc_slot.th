@@ -35,7 +35,7 @@ _Unsafe static void c2tc_slice_release_strong(struct C2TCSliceRoot root) {
 }
 
 _Unsafe static void c2tc_slice_lock_strong(struct C2TCSliceRoot root) {
-    if (root.control == nullptr) c2tc_ptr_fail("Cannot acquire access through a pointer with no source object.");
+    if (root.control == nullptr) c2tc_fail("Cannot acquire access through a pointer with no source object.");
     c2tc_slice_control_ops(root)->lock_strong(root.control);
 }
 

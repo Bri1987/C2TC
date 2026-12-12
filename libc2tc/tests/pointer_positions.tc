@@ -20,13 +20,14 @@ C2TC_DEFINE_BYTE_REPR((PositionRecord), sizeof(PositionRecord), POSITION_FIELDS,
 C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(PositionRecord, PositionRecordRepr)
 
 _Safe _Bool inline_field_distance(void) {
-    Value<PositionRecord> owner = c2tc_value_new<PositionRecord>((PositionRecord){1, 2});
+    Value<PositionRecord> owner =
+        Rc<RefCell<PositionRecord>>::new(RefCell<PositionRecord>::new((PositionRecord){1, 2}));
     Ptr<PositionRecord> record = Ptr<PositionRecord>::from_stack_single(&_Const owner);
     Ptr<int> member = c2tc_value_field_ptr<PositionRecord, int>(&_Const owner,
         PositionRecord::record(), offsetof(PositionRecord, second));
     C2TCByteRepr<PositionRecord> repr = c2tc_byte_repr_ops<PositionRecordRepr>();
-    Ptr<unsigned char> start = c2tc_reinterpret_cast_with_source<PositionRecord, unsigned char>(
-        &_Const record, &_Const repr);
+    Ptr<unsigned char> start = c2tc_reinterpret_cast_with_repr<PositionRecord, unsigned char>(
+        &_Const record, &_Const repr, nullptr);
     Ptr<unsigned char> field = c2tc_reinterpret_cast<int, unsigned char>(&_Const member);
     ptrdiff_t expected = (ptrdiff_t)offsetof(PositionRecord, second);
     ptrdiff_t forward = field.difference(&_Const start);
@@ -37,8 +38,10 @@ _Safe _Bool inline_field_distance(void) {
 _Safe int main(int argc, char **argv) {
     _Static_assert(sizeof(void *) != 8 || sizeof(Ptr<int>) == 40,
                    "source layout must not enlarge a 64-bit Ptr");
-    Value<FixedArray<unsigned char>> a = c2tc_value_new<FixedArray<unsigned char>>(bytes(1));
-    Value<FixedArray<unsigned char>> b = c2tc_value_new<FixedArray<unsigned char>>(bytes(1));
+    Value<FixedArray<unsigned char>> a =
+        Rc<RefCell<FixedArray<unsigned char>>>::new(RefCell<FixedArray<unsigned char>>::new(bytes(1)));
+    Value<FixedArray<unsigned char>> b =
+        Rc<RefCell<FixedArray<unsigned char>>>::new(RefCell<FixedArray<unsigned char>>::new(bytes(1)));
     Ptr<unsigned char> left = Ptr<unsigned char>::from_stack_array(&_Const a);
     Ptr<unsigned char> right = Ptr<unsigned char>::from_stack_array(&_Const b);
     size_t la = left.address(), ra = right.address();
@@ -88,7 +91,7 @@ _Safe int main(int argc, char **argv) {
     Weak<RefCell<int>> observed = { .ptr = nullptr };
     size_t expired_bits = 0;
     {
-        Value<int> local = c2tc_value_new<int>(7);
+        Value<int> local = Rc<RefCell<int>>::new(RefCell<int>::new(7));
         Weak<RefCell<int>> watch = Weak<RefCell<int>>::new(&_Const local);
         safe_swap<Weak<RefCell<int>>>(&_Mut observed, &_Mut watch);
         Ptr<int> local_pointer = Ptr<int>::from_stack_single(&_Const local);
@@ -102,7 +105,7 @@ _Safe int main(int argc, char **argv) {
     // header here to verify that the identity cache released its observer.
     _Unsafe if (c2tc_test_weak_count<RefCell<int>>(__builtin_bit_cast(void *, observed.ptr)) != 1) return 20;
     {
-        Value<int> local = c2tc_value_new<int>(7);
+        Value<int> local = Rc<RefCell<int>>::new(RefCell<int>::new(7));
         Ptr<int> local_pointer = Ptr<int>::from_stack_single(&_Const local);
         C2TCByteValue local_bits = C2TCByteValue::object(local_pointer.to_any());
         if (local_bits.bits() == expired_bits) return 21;
@@ -123,7 +126,7 @@ _Safe int main(int argc, char **argv) {
     if (lc.eq(&_Const rc) || lc.read() != 17 || rc.read() != 29) return 6;
     C2TCByteValue char_bits = C2TCByteValue::object(lc.to_any());
     if (char_bits.bits() != encoded) return 16;
-    Ptr<char> recovered = c2tc_ptr_from_any_default<char>(&_Const le);
+    Ptr<char> recovered = c2tc_ptr_from_any<char>(&_Const le, nullptr);
     if (!recovered.eq(&_Const lc)) return 7;
     if (!inline_field_distance()) return 22;
     return 0;

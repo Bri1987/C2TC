@@ -13,7 +13,7 @@ _Safe int refcount_fsetxattr(int a0, Ptr<char> a1, AnyPtr a2, size_t a3, int a4)
             errno = previous; result = fsetxattr(a0, (const char *)key, NULL, 0, a4); failure = errno;
         }
     } else {
-        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a2);
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const a2, nullptr);
         StrongPtr<unsigned char> root = bytes.upgrade();
         ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, a3, false, 0);
         _Unsafe {

@@ -9,7 +9,7 @@ _Unsafe static void pwd_offsets(const struct passwd *value, const void *buffer, 
         offsets[i] = -1;
         if (fields[i] == NULL) continue;
         uintptr_t offset = (uintptr_t)fields[i] - (uintptr_t)buffer;
-        if (offset >= length || offset > PTRDIFF_MAX) c2tc_ptr_fail("ub: invalid native passwd field");
+        if (offset >= length || offset > PTRDIFF_MAX) c2tc_fail("ub: invalid native passwd field");
         offsets[i] = (ptrdiff_t)offset;
     }
 }

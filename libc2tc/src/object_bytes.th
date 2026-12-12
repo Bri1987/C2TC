@@ -17,13 +17,14 @@ _Public:
         AnyPtr result = { .control = nullptr }; return result;
     }
     _Safe AnyPtr clone(const This *_Borrow this);
+    _Safe _Bool is_null(const This *_Borrow this);
     _Safe AnyPtr from_state(AnyPtrState state);
     _Safe const AnyPtrState *_Borrow _Nullable borrow_state(const This *_Borrow this);
 }
 _NOT_SEND _NOT_SYNC;
-_Safe _Bool AnyPtr::is_null(const This *_Borrow this);
 _Safe _Bool AnyPtr::eq(const This *_Borrow this, const AnyPtr *_Borrow other);
 _Safe size_t c2tc_pointer_bits(const AnyPtr *_Borrow pointer);
+// TrustC 15 can misparse (AnyPtr::default_ptr()) as a cast.
 _Safe AnyPtr c2tc_any_null(void);
 _Safe Vec<unsigned char> c2tc_zeroed_bytes(size_t length);
 

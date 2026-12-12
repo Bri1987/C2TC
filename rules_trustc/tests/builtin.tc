@@ -23,13 +23,13 @@ _Safe int check_bits(void) {
 }
 
 _Safe int check_overflow(void) {
-    Value<long> owner = c2tc_value_new<long>(0);
+    Value<long> owner = Rc<RefCell<long>>::new(RefCell<long>::new(0));
     Ptr<long> slot = Ptr<long>::from_stack_single(&_Const owner);
     _Bool overflow = refcount___builtin_mul_overflow<long, long, long>(7, 9, slot.clone());
     if (overflow || slot.read() != 63) return 10;
     overflow = refcount___builtin_mul_overflow<long, long, long>(LONG_MAX, 2, slot.clone());
     if (!overflow || slot.read() != -2) return 11;
-    Value<long long> wide = c2tc_value_new<long long>(0);
+    Value<long long> wide = Rc<RefCell<long long>>::new(RefCell<long long>::new(0));
     Ptr<long long> wide_slot = Ptr<long long>::from_stack_single(&_Const wide);
     overflow = refcount___builtin_mul_overflow<long long, long long, long long>(-7, 9, wide_slot.clone());
     if (overflow || wide_slot.read() != -63) return 12;

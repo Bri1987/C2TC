@@ -53,7 +53,7 @@ C2TC_DEFINE_NATIVE_BYTE_REPR_OPS(Dirent, sizeof(struct dirent), c2tc_dirent)
 
 // 将原生句柄接入受检指针；closedir 由源调用显式执行。
 _Unsafe CDir CDir::adopt(DIR *opened) {
-    CDir dir = { .owner = c2tc_value_new<DIR *>(opened) };
+    CDir dir = { .owner = Rc<RefCell<DIR *>>::new(RefCell<DIR *>::new(opened)) };
     return dir;
 }
 _Unsafe DIR *CDir::raw_dir(const This *_Borrow this) {
@@ -63,7 +63,7 @@ _Unsafe DIR *CDir::raw_dir(const This *_Borrow this) {
 
 // 显式关闭消耗流身份；原生强根仍在访问缓冲区时不得释放其实际存储。
 _Unsafe DIR *CDir::closing_raw(const This *_Borrow this) {
-    if (this->owner.strong_ref_count() != 1) c2tc_ptr_fail("ub: delete borrowed directory");
+    if (this->owner.strong_ref_count() != 1) c2tc_fail("ub: delete borrowed directory");
     DIR *raw = this->raw_dir(); return raw;
 }
 _Unsafe Ptr<unsigned char> CDir::entry_bytes(const This *_Borrow this, struct dirent *entry) {

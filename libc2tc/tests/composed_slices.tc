@@ -14,7 +14,7 @@ _Safe Ptr<unsigned> composed(const Ptr<unsigned> *_Borrow source) {
     return result;
 }
 _Safe PtrSliceBorrow<unsigned> retained(Ptr<unsigned> *_Borrow saved) {
-    Value<unsigned> owner = c2tc_value_new<unsigned>(17);
+    Value<unsigned> owner = Rc<RefCell<unsigned>>::new(RefCell<unsigned>::new(17));
     Ptr<unsigned> source = Ptr<unsigned>::from_stack_single(&_Const owner);
     Ptr<unsigned> copy = source.clone();
     safe_swap<Ptr<unsigned>>(saved, &_Mut copy);
@@ -68,8 +68,8 @@ _Safe int check(void) {
 }
 
 _Safe int pointer_elements(void) {
-    Value<unsigned char> a = c2tc_value_new<unsigned char>(65);
-    Value<unsigned char> b = c2tc_value_new<unsigned char>(66);
+    Value<unsigned char> a = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(65));
+    Value<unsigned char> b = Rc<RefCell<unsigned char>>::new(RefCell<unsigned char>::new(66));
     C2TCByteRepr<Ptr<unsigned char>> repr =
         c2tc_byte_repr_ops<C2TCPointerByteRepr<unsigned char, C2TCScalarByteRepr<unsigned char>>>();
     Ptr<Ptr<unsigned char>> source = c2tc_ptr_from_any_owned<Ptr<unsigned char>>(
@@ -103,7 +103,7 @@ _Safe void increment_first(const Ptr<signed char> *_Borrow pointer, size_t lengt
     ++*slice.get_mut(0);
 }
 _Safe int projected_sources(void) {
-    Value<SliceRecord> owner = c2tc_value_new<SliceRecord>(make_record());
+    Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> record_ptr = Ptr<SliceRecord>::from_stack_single(&_Const owner);
     Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const record_ptr, record(), 4);
     increment_first(&_Const tail, 1);
@@ -117,7 +117,7 @@ _Safe int projected_sources(void) {
     increment_first(&_Const field_vec, 2);
     if (field_vec.read() != 5 || owner.strong_ref_count() != 1) return 22;
     Vec<signed char> values = Vec<signed char>::new(); values.push(5);
-    Value<Vec<signed char>> vec = c2tc_value_new<Vec<signed char>>(values);
+    Value<Vec<signed char>> vec = Rc<RefCell<Vec<signed char>>>::new(RefCell<Vec<signed char>>::new(values));
     Ptr<signed char> plain = Ptr<signed char>::null();
     {
         Ptr<Vec<signed char>> source = Ptr<Vec<signed char>>::from_stack_single(&_Const vec);

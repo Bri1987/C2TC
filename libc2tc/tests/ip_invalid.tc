@@ -3,7 +3,7 @@ _Safe Ptr<unsigned char> expired_ipv6(void) {
     In6Addr value = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) };
     Value<In6Addr> owner = Value<In6Addr>::new(RefCell<In6Addr>::new(value));
     Ptr<In6Addr> pointer = Ptr<In6Addr>::from_stack_single(&_Const owner);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr); return bytes;
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_repr<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr, nullptr); return bytes;
 }
 _Safe int main(int argc, char **argv) {
     _Unsafe {
@@ -23,7 +23,7 @@ _Safe int main(int argc, char **argv) {
     In6Addr value = (In6Addr){ .s6_addr_bytes = FixedArray<unsigned char>::from_vec(c2tc_zeroed_bytes(16)) };
     Value<In6Addr> owner = Value<In6Addr>::new(RefCell<In6Addr>::new(value));
     Ptr<In6Addr> pointer = Ptr<In6Addr>::from_stack_single(&_Const owner);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_source<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast_with_repr<In6Addr, unsigned char>(&_Const pointer, &_Const c2tc_in6addr_repr, nullptr);
     if (argc == 5) { StrongPtr<In6Addr> held_root = pointer.upgrade(); BorrowRef<In6Addr> held = held_root.borrow(); bytes.write(1); }
     if (argc == 6) { StrongPtr<In6Addr> held_root = pointer.upgrade(); BorrowMut<In6Addr> held = held_root.borrow_mut(); int result = bytes.read(); return result; }
     if (argc == 7) { int result = bytes.read_at(16); return result; }

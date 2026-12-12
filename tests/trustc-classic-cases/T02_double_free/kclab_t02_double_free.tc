@@ -95,11 +95,11 @@ _Safe void kc_reclaim_discard_checkpoint(Ptr<kc_checkpoint_buffer> checkpoint) {
 
 _Safe void kclab_bug_double_free(void) {
   Value<kc_checkpoint_buffer> checkpoint =
-      c2tc_value_new<kc_checkpoint_buffer>(((kc_checkpoint_buffer){
+      Rc<RefCell<kc_checkpoint_buffer>>::new(RefCell<kc_checkpoint_buffer>::new(((kc_checkpoint_buffer){
           .data = c2tc_ptr_from_any_default_owned<unsigned char>(refcount_malloc(32)),
           .bytes = 32,
           .submitted = 0,
-      }));
+      })));
   if (c2tc_ptr_is_null_owned<Ptr<unsigned char>>(
           __c2tc_field_kc_checkpoint_buffer_560_data_read(&_Const(checkpoint)))) {
     return;

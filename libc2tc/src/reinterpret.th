@@ -734,7 +734,7 @@ _Safe static struct C2TCPointerPosition c2tc_original_origin(const C2TCOriginalS
     return (struct C2TCPointerPosition){ state->owner.identity(), 0, state->owner.has_typed_root() ? (state->owner.get_tag().vector_region ? C2TCVecRootRegion : 0) : state->owner.coordinate() };
 }
 _Unsafe void c2tc_alloc_delete<T, C>(const C2TCOriginalStorage *_Borrow state) {
-    if (!state->owner.get_tag().is_heap) c2tc_ptr_fail("Cannot free storage that was not allocated on the heap.");
+    if (!state->owner.get_tag().is_heap) c2tc_fail("Cannot free storage that was not allocated on the heap.");
     c2tc_heap_delete_at<T, C>(state->owner.source_root(), 0);
 }
 
@@ -956,7 +956,7 @@ _Unsafe void c2tc_slice_write_bytes<T, C, Bytes>(const C2TCOriginalStorage *stat
 _Unsafe size_t c2tc_slice_byte_length<T, C>(const C2TCOriginalStorage *_Borrow state, const void *value) {
     size_t width = state->repr.has_fixed_size ? state->repr.byte_size : sizeof(T);
     if constexpr (is_same<T, C>()) {
-        if (value == nullptr && !c2tc_slice_is_alive(state->owner.source_root())) c2tc_ptr_fail("The pointer refers to an object whose lifetime has ended.");
+        if (value == nullptr && !c2tc_slice_is_alive(state->owner.source_root())) c2tc_fail("The pointer refers to an object whose lifetime has ended.");
         return width;
     } else {
         if (value != nullptr) return c2tc_checked_byte_len(((const C *_Borrow)value)->length(), width);
@@ -997,7 +997,7 @@ _Unsafe OriginalAlloc c2tc_slice_original_alloc_erased<T, C>(
         .delete = c2tc_alloc_delete<T, C>,
     };
     if (repr != nullptr && !repr->has_fixed_size)
-        c2tc_ptr_fail("byte_size requires a fixed byte representation");
+        c2tc_fail("byte_size requires a fixed byte representation");
     struct C2TCOriginalFlags flags = { .shape = FieldSingle, .is_heap = is_heap,
         .can_overwrite_byte = repr != nullptr ? repr->can_overwrite_byte : is_integral<T>(),
         .vector_region = region == C2TCVecRootRegion };
@@ -1127,7 +1127,7 @@ _Safe _Bool c2tc_projected_recover_parent<Projection>(const C2TCOriginalStorage 
 _Unsafe OriginalAlloc c2tc_projected_original_alloc<T, Projection>(void *control,
     size_t field, enum FieldShape shape, const C2TCByteReprOps *_Borrow _Nullable repr) {
     if (repr != nullptr && !repr->has_fixed_size)
-        c2tc_ptr_fail("byte_size requires a fixed byte representation");
+        c2tc_fail("byte_size requires a fixed byte representation");
     C2TCOriginalHandle handle = C2TCOriginalHandle::retain_metadata(
         control, (struct C2TCOriginalFlags){ .shape = shape }, field);
     C2TCOriginalStorage state = { .owner = handle,
@@ -1162,10 +1162,10 @@ _Unsafe OriginalAlloc c2tc_original_alloc_from_storage<T>(struct PtrStorage sour
         case PtrNested:
             return c2tc_projected_original_alloc<T, C2TCSliceParent>(source.control, source.field, source.shape, repr);
         case PtrValueView: return c2tc_value_original_alloc<T>(source.control, repr);
-        case PtrNull: c2tc_ptr_fail("Cannot view the storage behind a null pointer.");
-        default: c2tc_ptr_fail("Cannot recover source storage from this pointer kind.");
+        case PtrNull: c2tc_fail("Cannot view the storage behind a null pointer.");
+        default: c2tc_fail("Cannot recover source storage from this pointer kind.");
     }
-    c2tc_ptr_fail("Cannot recover source storage from this pointer kind.");
+    c2tc_fail("Cannot recover source storage from this pointer kind.");
 }
 
 

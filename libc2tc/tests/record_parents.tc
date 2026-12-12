@@ -15,7 +15,7 @@ C2TC_DEFINE_RECORD((Holder), 64, HOLDER_FIELDS)
 _Safe int check_nonparents(void) {
     Vec<SliceRecord> rows = Vec<SliceRecord>::new(); rows.push(make_record()); rows.push(make_record());
     Holder value = { .rows = FixedArray<SliceRecord>::from_vec(rows) };
-    Value<Holder> owner = c2tc_value_new<Holder>(value);
+    Value<Holder> owner = Rc<RefCell<Holder>>::new(RefCell<Holder>::new(value));
     Ptr<SliceRecord> elements = c2tc_value_array_field_ptr<Holder, SliceRecord>(&_Const owner, Holder::record(), 0);
     elements.set_source_size(32);
     Ptr<SliceRecord> second = elements.offset_by(1);
@@ -37,7 +37,7 @@ _Safe int check_nonparents(void) {
 }
 
 _Safe int main(int argc, char **argv) {
-    Value<SliceRecord> owner = c2tc_value_new<SliceRecord>(make_record());
+    Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<signed char> field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const owner, record(), 4);
     Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const field);
     Ptr<unsigned char> begin = bytes.offset_by(-4);
@@ -49,7 +49,7 @@ _Safe int main(int argc, char **argv) {
     // Pointer conversion only inspects metadata, including through a value view.
     Ptr<signed char> view = c2tc_value_view_cast<signed char, signed char>(&_Const field, same_char, same_char);
     AnyPtr erased = view.to_any();
-    Ptr<unsigned char> layered = c2tc_ptr_from_any_default<unsigned char>(&_Const erased);
+    Ptr<unsigned char> layered = c2tc_ptr_from_any<unsigned char>(&_Const erased, nullptr);
     Ptr<unsigned char> layered_begin = layered.offset_by(-4);
     {
         RefMut<SliceRecord> guard = owner.deref()->borrow_mut();
@@ -61,7 +61,7 @@ _Safe int main(int argc, char **argv) {
 
     Ptr<SliceRecord> stale = Ptr<SliceRecord>::null();
     {
-        Value<SliceRecord> local = c2tc_value_new<SliceRecord>(make_record());
+        Value<SliceRecord> local = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
         Ptr<signed char> local_field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const local, record(), 0);
         Ptr<SliceRecord> next = c2tc_reinterpret_cast<signed char, SliceRecord>(&_Const local_field);
         safe_swap<Ptr<SliceRecord>>(&_Mut stale, &_Mut next);

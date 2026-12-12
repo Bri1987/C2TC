@@ -232,7 +232,7 @@ _Safe Ptr<SampleItem> vector_elements(const Ptr<Grid> *_Borrow base) {
     return items;
 }
 _Safe int check_vector_parent(void) {
-    Value<Grid> owner = c2tc_value_new<Grid>(grid());
+    Value<Grid> owner = Rc<RefCell<Grid>>::new(RefCell<Grid>::new(grid()));
     Ptr<Grid> base = Ptr<Grid>::from_stack_single(&_Const owner);
     Ptr<SampleItem> items = vector_elements(&_Const base);
     Ptr<SampleItem> second = items.offset_by(1);
@@ -360,7 +360,7 @@ _Safe PairedRows paired_rows(int left_seed, int right_seed) {
 }
 
 _Safe int check_fixed_array_parent(int argc) {
-    Value<PairedRows> owner = c2tc_value_new<PairedRows>(paired_rows(10, 30));
+    Value<PairedRows> owner = Rc<RefCell<PairedRows>>::new(RefCell<PairedRows>::new(paired_rows(10, 30)));
     Ptr<PairedRows> base = Ptr<PairedRows>::from_stack_single(&_Const owner);
     struct C2TCRecordLayout layout = PairedRows::record();
     Ptr<SampleItem> left = c2tc_array_field_ptr<PairedRows, SampleItem>(&_Const base, layout, 0);
@@ -432,7 +432,9 @@ _Safe int check_nested_fixed_array_parent(int argc) {
     Vec<PairedRows> pairs = Vec<PairedRows>::with_capacity(2);
     pairs.push(paired_rows(10, 30));
     pairs.push(paired_rows(100, 200));
-    Value<FixedArray<PairedRows>> owner = c2tc_value_new<FixedArray<PairedRows>>(FixedArray<PairedRows>::from_vec(pairs));
+    Value<FixedArray<PairedRows>> owner =
+        Rc<RefCell<FixedArray<PairedRows>>>::new(
+            RefCell<FixedArray<PairedRows>>::new(FixedArray<PairedRows>::from_vec(pairs)));
     Ptr<PairedRows> base = Ptr<PairedRows>::from_stack_array(&_Const owner);
     base.set_source_size(PairedRowsSize);
     Ptr<PairedRows> outer_second = base.offset_by(1);

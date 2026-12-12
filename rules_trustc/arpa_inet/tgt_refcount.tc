@@ -11,7 +11,7 @@ _Safe int refcount_inet_pton(int a0, Ptr<char> a1, AnyPtr a2) {
     int result = _Unsafe(inet_pton(a0, (const char *)(const unsigned char *)data, parsed));
     if (result != 1) return 0;
     size_t count = a0 == AF_INET ? 4 : 16;
-    Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a2);
+    Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const a2, nullptr);
     StrongPtr<unsigned char> guard_root = bytes.upgrade();
     ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const guard_root, count, true, 0);
     _Unsafe {
@@ -26,7 +26,7 @@ _Safe Ptr<char> refcount_inet_ntop(int a0, AnyPtr a1, Ptr<char> a2, socklen_t a3
     if (a0 != AF_INET && a0 != AF_INET6) { c2tc_rule_set_errno(EAFNOSUPPORT); return Ptr<char>::null(); }
     size_t count = a0 == AF_INET ? 4 : 16; unsigned char address[16] = {0};
     {
-        Ptr<unsigned char> bytes = c2tc_ptr_from_any_default<unsigned char>(&_Const a1);
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const a1, nullptr);
         StrongPtr<unsigned char> guard_root = bytes.upgrade();
     ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const guard_root, count, false, 0);
         _Unsafe { const unsigned char *data = (const unsigned char *)guard.read_data(); memcpy(address, data, count); }
