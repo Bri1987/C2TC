@@ -103,7 +103,7 @@ _Unsafe static int check_pwd(void) {
     { StrongPtr<Passwd> held_root = target.upgrade(); BorrowRef<Passwd> held = held_root.borrow(); if (!held.deref()->pw_name.is_null() || held.deref()->pw_uid != 37) return 44; }
     Vec<uint64_t> words = Vec<uint64_t>::new(); for (size_t i = 0; i < 3; ++i) words.push(0x2121212121212121ULL);
     FixedArray<uint64_t> array = FixedArray<uint64_t>::from_vec(words); Ptr<uint64_t> storage = Ptr<uint64_t>::alloc_array(array);
-    Ptr<char> bytes = c2tc_reinterpret_cast<uint64_t, char>(&_Const storage);
+    Ptr<char> bytes = c2tc_reinterpret_cast<char>(&_Const storage);
     if (refcount_getpwuid_r(PWD_TEST_LAYOUT, target.clone(), bytes.clone(), 24, result.clone()) != 0 || bytes.read_at(4) != '!' || bytes.read_at(5) != 'h' || bytes.read_at(13) != '/') return 45;
     { StrongPtr<Passwd> held_root = target.upgrade(); BorrowRef<Passwd> held = held_root.borrow(); Ptr<char> at = bytes.offset_by(5);
       if (!held.deref()->pw_name.eq(&_Const at) || !held.deref()->pw_name.eq(&_Const held.deref()->pw_passwd) || !held.deref()->pw_gecos.is_null() || !held.deref()->pw_dir.eq(&_Const held.deref()->pw_shell)) return 46;

@@ -47,9 +47,9 @@ _Unsafe static int check_contract(void) {
     Ptr<char> empty = text("");
     if (refcount_strftime(out.clone(), 1, empty.clone(), good.clone()) != 0 || out.read() != 0) return 5;
     // 重解释目标的临时字节借用在原生调用结束后回写实际缓冲。
-    Ptr<int64_t> word = Ptr<int64_t>::alloc(0); Ptr<char> view = c2tc_reinterpret_cast<int64_t, char>(&_Const word);
+    Ptr<int64_t> word = Ptr<int64_t>::alloc(0); Ptr<char> view = c2tc_reinterpret_cast<char>(&_Const word);
     if (refcount_strftime(view.clone(), 8, fmt.clone(), good.clone()) != 4) return 6;
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int64_t, unsigned char>(&_Const word);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const word);
     if (bytes.read_at(0) != '2' || bytes.read_at(3) != '4' || bytes.read_at(4) != 0) return 7;
     // 原生格式化使用调用者的星期/年日字段；闰秒和时区不再受 civil 的限制。
     Ptr<char> fields = text("%w|%j|%S|%z|%Z"), zone = text("TEST"), full = buffer(40);

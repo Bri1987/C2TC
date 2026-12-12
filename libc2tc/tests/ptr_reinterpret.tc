@@ -3,7 +3,7 @@
 _Safe int check_single(void) {
     Ptr<int> null_ptr = Ptr<int>::null();
     Ptr<unsigned char> null_bytes =
-        c2tc_reinterpret_cast<int, unsigned char>(&_Const null_ptr);
+        c2tc_reinterpret_cast<unsigned char>(&_Const null_ptr);
     if (!null_bytes.is_null()) return 9;
 
     Value<unsigned int> owner =
@@ -13,7 +13,7 @@ _Safe int check_single(void) {
     Ptr<unsigned int> word =
         Ptr<unsigned int>::from_kind(PtrKind<unsigned int>::stack_single(weak));
     Ptr<unsigned char> bytes =
-        c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+        c2tc_reinterpret_cast<unsigned char>(&_Const word);
     Ptr<unsigned char> second = bytes.offset_by(1);
     unsigned char expected;
     {
@@ -37,7 +37,7 @@ _Safe int check_single(void) {
         if (raw[1] != 0x7fu) return 2;
     }
     Ptr<unsigned char> same =
-        c2tc_reinterpret_cast<unsigned char, unsigned char>(&_Const bytes);
+        c2tc_reinterpret_cast<unsigned char>(&_Const bytes);
     if (!same.eq(&_Const bytes)) return 3;
     return 0;
 }
@@ -55,10 +55,10 @@ _Safe int check_array(void) {
     Ptr<unsigned int> words =
         Ptr<unsigned int>::from_kind(PtrKind<unsigned int>::stack_array(weak));
     Ptr<unsigned char> bytes =
-        c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const words);
+        c2tc_reinterpret_cast<unsigned char>(&_Const words);
     Ptr<unsigned char> boundary = bytes.offset_by(sizeof(unsigned int) - 1);
     Ptr<unsigned short> crossing =
-        c2tc_reinterpret_cast<unsigned char, unsigned short>(&_Const boundary);
+        c2tc_reinterpret_cast<unsigned short>(&_Const boundary);
     {
         StrongPtr<unsigned short> strong = crossing.upgrade();
         BorrowRef<unsigned short> ref = strong.borrow();
@@ -110,8 +110,8 @@ _Safe int check_vec_and_heap(void) {
     Ptr<Vec<int>> container = Ptr<Vec<int>>::from_stack_single(&_Const owner);
     Ptr<int> words = c2tc_vec_decay<int>(&_Const container);
     Ptr<int> second = words.offset_by(1);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const second);
-    Ptr<int> recovered = c2tc_reinterpret_cast<unsigned char, int>(&_Const bytes);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const second);
+    Ptr<int> recovered = c2tc_reinterpret_cast<int>(&_Const bytes);
     {
         StrongPtr<int> strong = recovered.upgrade();
         BorrowRef<int> ref = strong.borrow();
@@ -124,14 +124,14 @@ _Safe int check_vec_and_heap(void) {
     }
 
     Ptr<int> heap = Ptr<int>::alloc(31);
-    Ptr<unsigned char> heap_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const heap);
+    Ptr<unsigned char> heap_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const heap);
     heap.delete();
     _Bool is_null = heap_bytes.is_null();
     if (is_null) return 8;
 
     Ptr<int> second_heap = Ptr<int>::alloc(37);
     Ptr<unsigned char> second_bytes =
-        c2tc_reinterpret_cast<int, unsigned char>(&_Const second_heap);
+        c2tc_reinterpret_cast<unsigned char>(&_Const second_heap);
     second_bytes.delete();
 
     Vec<int> array_values = Vec<int>::new();
@@ -139,7 +139,7 @@ _Safe int check_vec_and_heap(void) {
     FixedArray<int> fixed = FixedArray<int>::from_vec(array_values);
     Ptr<int> heap_array = Ptr<int>::alloc_array(fixed);
     Ptr<unsigned char> array_bytes =
-        c2tc_reinterpret_cast<int, unsigned char>(&_Const heap_array);
+        c2tc_reinterpret_cast<unsigned char>(&_Const heap_array);
     array_bytes.delete();
     return 0;
 }
@@ -149,7 +149,7 @@ _Safe int check_bool(void) {
     Weak<RefCell<_Bool>> weak = Weak<RefCell<_Bool>>::new(&_Const owner);
     Ptr<_Bool> flag = Ptr<_Bool>::from_kind(PtrKind<_Bool>::stack_single(weak));
     Ptr<unsigned char> byte =
-        c2tc_reinterpret_cast<_Bool, unsigned char>(&_Const flag);
+        c2tc_reinterpret_cast<unsigned char>(&_Const flag);
     byte.write(0x7fu);
     {
         RefImmut<_Bool> guard = owner.deref()->borrow_immut();

@@ -20,7 +20,7 @@ _Safe int main(int argc, char **argv) {
         _Unsafe CDir dir = CDir::adopt((DIR *)0);
         Value<CDir> owner = Value<CDir>::new(RefCell<CDir>::new(dir));
         Ptr<CDir> pointer = Ptr<CDir>::from_stack_single(&_Const owner);
-        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<CDir, unsigned char>(&_Const pointer);
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const pointer);
         int value = bytes.read(); return value;
     }
     return 2;

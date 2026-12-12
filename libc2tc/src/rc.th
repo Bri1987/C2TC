@@ -382,7 +382,6 @@ _Private:
     C2TCByteProvenance provenance;
 
 _Public:
-    _Unsafe T * raw_data(const This *_Borrow this);
     _Safe FixedArray<T> from_vec(Vec<T> elements);
     _Safe FixedArray<T> clone(const This *_Borrow this);
     _Safe size_t length(const This * _Borrow this);
@@ -584,11 +583,6 @@ _Safe SliceMut<T> c2tc_fixed_slice_mut<T>(FixedArray<T> *_Borrow array) {
     T *_Borrow start = array->get_mut(0);
     SliceMut<T> view = { .ptr = start, .len = length };
     return view;
-}
-// 对应 unsafe 数组的 as_ptr/as_mut_ptr；只暴露已有连续存储，不转移拥有者。
-// 原始指针的存活及写入由 unsafe 调用方保证，受检模型仍使用 get/get_mut。
-_Unsafe T *FixedArray<T>::raw_data(const This *_Borrow this) {
-    return this->elements.buf.ptr;
 }
 
 // 指针坐标与来源根
@@ -2172,7 +2166,6 @@ _Public:
     // 升级、释放与读写
     _Safe StrongPtr<T> upgrade(const This * _Borrow this);
     _Safe StrongPtr<T> upgrade_at(const This *_Borrow this, ptrdiff_t index);
-    _Safe StrongPtr<T> upgrade_at_offset(const This *_Borrow this, size_t offset);
     _Safe void delete(const This * _Borrow this);
     _Safe T read(const This * _Borrow this);
     _Safe T read_at(const This *_Borrow this, ptrdiff_t index);
@@ -2411,7 +2404,7 @@ _Safe Ptr<T> Ptr<T>::offset_by(const This * _Borrow this, ptrdiff_t delta) {
 }
 
 // 先检查源整数能否表示为 ptrdiff_t，再取负；实参只求值一次。
-_Safe ptrdiff_t c2tc_checked_offset<T, _Bool Negate>(T value) {
+_Safe ptrdiff_t c2tc_checked_offset<_Bool Negate, T>(T value) {
     if constexpr (sizeof(T) >= sizeof(ptrdiff_t)) {
         if (value > (T)PTRDIFF_MAX ||
             ((T)-1 < (T)0 && value < (T)PTRDIFF_MIN))
@@ -2534,11 +2527,6 @@ _Safe StrongPtr<T> Ptr<T>::upgrade(const This * _Borrow this) {
 _Safe StrongPtr<T> Ptr<T>::upgrade_at(const This *_Borrow this, ptrdiff_t index) {
     StrongPtr<T> root = this->kind.upgrade(this->access_offset_at(index));
     return root;
-}
-
-_Safe StrongPtr<T> Ptr<T>::upgrade_at_offset(
-    const This *_Borrow this, size_t offset) {
-    return this->kind.upgrade(offset);
 }
 
 _Safe void Ptr<T>::delete(const This * _Borrow this) {
@@ -2738,14 +2726,15 @@ _Safe Ptr<U> c2tc_reinterpret_cast_impl<T, U>(const Ptr<T> *_Borrow source,
     }
     return c2tc_reinterpret_bytes_at<T, U>(source, 0, source_repr, target_repr);
 }
-_Safe Ptr<U> c2tc_reinterpret_cast<T, U>(const Ptr<T> *_Borrow source) {
+_Safe Ptr<U> c2tc_reinterpret_cast<U, T>(const Ptr<T> *_Borrow source) {
     return c2tc_reinterpret_cast_impl<T, U>(source, nullptr, nullptr);
 }
 // 按值消费临时源句柄，省去调用点显式 cast_source/cast_result/discard。
-_Safe Ptr<U> c2tc_reinterpret_cast_owned<T, U>(Ptr<T> source) {
-    Ptr<U> result = c2tc_reinterpret_cast<T, U>(&_Const source);
+_Safe Ptr<U> c2tc_reinterpret_cast_owned<U, T>(Ptr<T> source) {
+    Ptr<U> result = c2tc_reinterpret_cast<U>(&_Const source);
     return result;
 }
+// TrustC 15 无法从传入的 nullptr 推导 C2TCByteRepr<T>，显式布局入口保留两个类型。
 _Safe Ptr<U> c2tc_reinterpret_cast_with_repr<T, U>(const Ptr<T> *_Borrow source,
     const C2TCByteRepr<T> *_Borrow _Nullable source_repr,
     const C2TCByteRepr<U> *_Borrow _Nullable target_repr) {

@@ -72,7 +72,7 @@ _Unsafe static int check_tcp_and_options(void) {
     int native_option = 0; socklen_t native_length = sizeof(native_option);
     if (getsockopt(server, SOL_SOCKET, SO_KEEPALIVE, &native_option, &native_length) || native_option != 1) return 35;
     Ptr<int> shared = descriptors(); shared.write_at(1, 4); Ptr<int> tail = shared.offset_by(1);
-    Ptr<uint32_t> output_length = c2tc_reinterpret_cast<int, uint32_t>(&_Const tail);
+    Ptr<uint32_t> output_length = c2tc_reinterpret_cast<uint32_t>(&_Const tail);
     if (refcount_getsockopt(server, SOL_SOCKET, SO_ERROR, shared.to_any(), output_length.clone()) || shared.read_at(0) != 0 || shared.read_at(1) != 4) return 36;
     int client = refcount_socket(AF_INET, SOCK_STREAM, 0);
     if (client < 0 || refcount_connect(client, address.clone(), sizeof(struct sockaddr_in))) return 37;
@@ -90,13 +90,13 @@ _Unsafe static int check_udp_and_order(void) {
     if (refcount_bind(server, address.clone(), sizeof(struct sockaddr_in)) || refcount_getsockname(server, address.clone(), length.clone())) return 41;
     Ptr<unsigned char> shared = buffer(200), addr_bytes = shared.offset_by(128), len_bytes = shared.offset_by(192);
     Ptr<Sockaddr> source = c2tc_reinterpret_cast_with_repr<unsigned char, Sockaddr>(&_Const addr_bytes, nullptr, (const C2TCByteRepr<Sockaddr> *_Borrow)&c2tc_sockaddr_repr);
-    Ptr<uint32_t> out_length = c2tc_reinterpret_cast<unsigned char, uint32_t>(&_Const len_bytes);
+    Ptr<uint32_t> out_length = c2tc_reinterpret_cast<uint32_t>(&_Const len_bytes);
     out_length.write(64);
     Ptr<int> word = Ptr<int>::alloc(0x12345678);
     if (refcount_sendto(client, word.to_any(), 4, MSG_CONFIRM, address.clone(), sizeof(struct sockaddr_in)) != 4 || socket_test_flags(2) != MSG_CONFIRM) return 42;
     // 数据与两个输出位于同一根对象；数据借用必须在地址写入之前结束。
     if (refcount_recvfrom(server, shared.to_any(), 4, MSG_PEEK, source.clone(), out_length.clone()) != 4 || socket_test_flags(3) != MSG_PEEK || out_length.read() != 16) return 43;
-    Ptr<int> received = c2tc_reinterpret_cast<unsigned char, int>(&_Const shared);
+    Ptr<int> received = c2tc_reinterpret_cast<int>(&_Const shared);
     if (received.read() != word.read()) return 44;
     { StrongPtr<Sockaddr> held_root = source.upgrade(); BorrowRef<Sockaddr> held = held_root.borrow(); if (held.deref()->sa_family != AF_INET) return 45; }
     Ptr<int> error = cpp2rust_errno(); error.write(111);

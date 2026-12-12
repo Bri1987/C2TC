@@ -437,6 +437,9 @@ elif len(sys.argv) == 3 and sys.argv[2] == 'memory':
         ('char-write-borrow', 'Failed to mut _Borrow because has been borrowed'),
         ('char-heap-uaf', 'whose lifetime has ended'),
         ('char-read-borrow', 'Failed to immut _Borrow because has been mut borrowed'),
+        ('any-copy-null', 'null pointer'),
+        ('any-set-null', 'null pointer'),
+        ('any-compare-null', 'null pointer'),
     )
 elif len(sys.argv) == 3 and sys.argv[2] == 'any':
     cases = (

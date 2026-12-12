@@ -330,7 +330,6 @@ private:
   llvm::Expected<std::string> Render(const MappedExpression *call,
                                      clang::CharSourceRange range,
                                      llvm::ArrayRef<SourceEdit> edits);
-  void BindVaView(std::vector<rule_call::RuleBinding> &bindings);
   llvm::Expected<std::string> Render(const clang::GenericSelectionExpr *expr,
                                      clang::CharSourceRange,
                                      llvm::ArrayRef<SourceEdit> edits);
@@ -380,8 +379,7 @@ private:
                                 const std::string &position);
   std::string ReadField(const AccessInfo &access, std::string place,
                         const std::string &index, FieldSelection field);
-  std::string PointerOffset(const clang::Expr &expr, std::string value,
-                            bool negate, bool check);
+  std::string PointerOffset(std::string value, bool negate, bool check);
   std::string OffsetPointer(const std::string &pointer,
                             const std::string &index);
   std::string WithPointerSlot(AccessReceiver receiver, const std::string &type,

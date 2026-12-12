@@ -99,7 +99,7 @@ _Safe void add_byte(unsigned char *_Borrow value, unsigned char *_Borrow delta) 
 _Safe int check_native_byte(void) {
     Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(0));
     Ptr<unsigned int> source = Ptr<unsigned int>::from_stack_single(&_Const owner);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const source);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const source);
     bytes.write(7);
     bytes.write_at(sizeof(unsigned int) - 1, 9);
     if (bytes.read() != 7 || bytes.read_at(sizeof(unsigned int) - 1) != 9) return 1;
@@ -118,7 +118,7 @@ _Safe int check_native_byte(void) {
     Value<FixedArray<unsigned int>> array = Value<FixedArray<unsigned int>>::new(
         RefCell<FixedArray<unsigned int>>::new(zeros));
     Ptr<unsigned int> words = Ptr<unsigned int>::from_stack_array(&_Const array);
-    Ptr<signed char> signed_bytes = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const words);
+    Ptr<signed char> signed_bytes = c2tc_reinterpret_cast<signed char>(&_Const words);
     signed_bytes.write_at(sizeof(unsigned int), -5);
     if (signed_bytes.read_at(sizeof(unsigned int)) != -5 || signed_bytes.read() != 0) return 5;
     // 同一个强状态重复借用时仍使用自定义表示，并重新读取源上的外部修改。
@@ -148,7 +148,7 @@ _Safe int main(int argc, char **argv) {
         if (mode == 'v' || mode == 'b') {
             Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(0));
             Ptr<unsigned int> source = Ptr<unsigned int>::from_stack_single(&_Const owner);
-            Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const source);
+            Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const source);
             if (mode == 'v') {
                 RefMut<unsigned int> guard = owner.deref()->borrow_mut();
                 bytes.write(1);

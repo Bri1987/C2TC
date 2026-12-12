@@ -159,15 +159,21 @@ Emitter::GetRuleFunctionRefName(const MappedExpression &use) {
     if (!parameters.empty())
       parameters += ", ";
     parameters += VariadicPackType() + " __c2tc_va_pack";
-    if (use.rule->usesVaArgs())
-      BindVaView(bindings);
+    if (use.rule->usesVaArgs()) {
+      // Only a function pointer wrapper receives a pack of unknown length.
+      support_.RequireHeader("va_args.th");
+      bindings.push_back(
+          {"VaArg __c2tc_empty_va = VaArg::from_int(0);", "__c2tc_empty_va"});
+      bindings.push_back({"Slice<VaArg> __c2tc_va_view = "
+                          "c2tc_va_pack_slice(&_Const __c2tc_va_pack, "
+                          "&_Const __c2tc_empty_va);", {}});
+    }
   }
   // A rule can reuse its input. The wrapper owns each by-value parameter
   // until cleanup when the body does not consume each one directly.
   const bool direct =
       use.rule->canCallDirectly(proto.getNumParams(), proto.isVariadic());
-  auto value =
-      ConvertIRFragment(use.rule->body, args, !direct || !bindings.empty());
+  auto value = ConvertIRFragment(use.rule->body, args, !direct);
   if (!value)
     return value.takeError();
   *value = WrapRuleBindings(std::move(*value), bindings);

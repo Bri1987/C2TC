@@ -83,6 +83,8 @@ static int counts_and_aliases(void) {
     if (sscanf("x", "%d", (int *)0) != 0) return 5;
     void *null = NULL;
     if (sscanf("0x0", "%p", &null) != 1 || null) return 6;
+    if (sscanf(once_text("7"), "%*d") != 0 || calls != 5) return 7;
+    if (scan(once_text("8"), "%*d") != 0 || calls != 6) return 8;
     return 0;
 }
 

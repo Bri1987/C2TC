@@ -11,7 +11,7 @@ _Safe int check_cursor(void) {
     values.push(c2tc_va_from_integer<int>(-7));
     values.push(c2tc_va_from_integer<unsigned long>(19));
     values.push(c2tc_va_from_float<float>(2.5f));
-    values.push(c2tc_va_from_ptr<int>(pointer.clone()));
+    values.push(VaArg::from_any(pointer.to_any()));
     values.push(c2tc_va_from_raw<F>(function));
     values.push(c2tc_va_from_integer<int>(9));
     int raw_value = 17;
@@ -73,6 +73,10 @@ _Safe int check_scalars(void) {
     if (c2tc_va_get_integer<int64_t>(&_Const clone) != INT64_MIN) return 24;
     VaArg record = va_args_make_record(31); VaArg record_copy = record.clone();
     VaPod pod = va_args_read_record(&_Const record_copy); if (pod.value != 31) return 25;
+    VaArg null_ptr = VaArg::from_any(AnyPtr::default_ptr());
+    VaArg copy = null_ptr.clone();
+    AnyPtr pointer = copy.pointer_value();
+    if (copy.tag() != VaPtr || !pointer.is_null()) return 27;
     F null = nullptr; VaArg null_arg = c2tc_va_from_raw<F>(null);
     _Unsafe F recovered = c2tc_va_get_raw<F>(&_Const null_arg); if (recovered != nullptr) return 28;
     return 0;

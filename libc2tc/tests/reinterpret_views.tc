@@ -190,13 +190,13 @@ _Safe int check_views(void) {
     Ptr<Grid> base = Ptr<Grid>::from_stack_single(&_Const grid_owner);
     Ptr<SampleItem> rows = c2tc_array_field_ptr<Grid, SampleItem>(&_Const base, grid_record(), 0);
     Ptr<int> nested = c2tc_array_field_ptr<SampleItem, int>(&_Const rows, cell_record(), 4);
-    Ptr<unsigned char> nested_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const nested);
-    Ptr<int> nested_again = c2tc_reinterpret_cast<unsigned char, int>(&_Const nested_bytes);
+    Ptr<unsigned char> nested_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const nested);
+    Ptr<int> nested_again = c2tc_reinterpret_cast<int>(&_Const nested_bytes);
     nested_again.write_at(1, 101); if (nested.read_at(1) != 101) return 17;
     Ptr<SampleItem> item = Ptr<SampleItem>::alloc(cell(500));
     Ptr<int> leaf = c2tc_field_ptr<SampleItem, int>(&_Const item, cell_record(), 0);
-    Ptr<unsigned char> leaf_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const leaf);
-    Ptr<int> leaf_again = c2tc_reinterpret_cast<unsigned char, int>(&_Const leaf_bytes);
+    Ptr<unsigned char> leaf_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const leaf);
+    Ptr<int> leaf_again = c2tc_reinterpret_cast<int>(&_Const leaf_bytes);
     if (!leaf_again.eq(&_Const leaf) || leaf_again.read() != 500) return 18;
     item.delete();
     // 立即快照仍准确析构拥有型容器；回调替换容器后编码源布局，不保留目标缓存。
@@ -210,11 +210,11 @@ _Safe int main(int argc, char **argv) {
     if (argc == 1) return check_views();
     Value<unsigned int> owner = Value<unsigned int>::new(RefCell<unsigned int>::new(7u));
     Ptr<unsigned int> word = Ptr<unsigned int>::from_stack_single(&_Const owner);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const word);
     if (argc == 2) { StrongPtr<unsigned char> strong = bytes.upgrade(); BorrowRef<unsigned char> first = strong.borrow(); BorrowRef<unsigned char> second = strong.borrow(); }
     if (argc == 3) { RefMut<unsigned int> guard = owner.deref()->borrow_mut(); int result = (int)bytes.read(); return result; }
     if (argc == 4) {
-        Ptr<int> heap = Ptr<int>::alloc(1); Ptr<unsigned char> view = c2tc_reinterpret_cast<int, unsigned char>(&_Const heap);
+        Ptr<int> heap = Ptr<int>::alloc(1); Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned char>(&_Const heap);
         { StrongPtr<unsigned char> guard_root = view.upgrade(); BorrowMut<unsigned char> guard = guard_root.borrow_mut(); *guard.deref() = 2; heap.delete(); }
     }
     if (argc == 5) {
@@ -225,7 +225,7 @@ _Safe int main(int argc, char **argv) {
     }
     if (argc == 6) {
         Ptr<SampleItem> heap = Ptr<SampleItem>::alloc(cell(1)); Ptr<int> field = c2tc_field_ptr<SampleItem, int>(&_Const heap, cell_record(), 0);
-        Ptr<unsigned char> view = c2tc_reinterpret_cast<int, unsigned char>(&_Const field); view.delete();
+        Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned char>(&_Const field); view.delete();
     }
     return 0;
 }

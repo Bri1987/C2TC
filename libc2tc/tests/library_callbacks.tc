@@ -33,7 +33,7 @@ _Unsafe int main(int argc, char **argv) {
     }
     counts = (struct Counts){0, 0};
     c2tc_ptr_with_c_str<signed char, void, struct Counts>(&_Const text, read_chars<signed char>, &_Mut counts);
-    Ptr<unsigned char> reinterpreted = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const text);
+    Ptr<unsigned char> reinterpreted = c2tc_reinterpret_cast<unsigned char>(&_Const text);
     if (!reinterpreted.is_reinterpreted()) return 4;
     c2tc_ptr_with_c_str<unsigned char, void, struct Counts>(&_Const reinterpreted, read_chars<unsigned char>, &_Mut counts);
     if (counts.calls != 2 || counts.sum != 390) return 5;

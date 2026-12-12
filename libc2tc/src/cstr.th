@@ -119,9 +119,6 @@ _Safe Ptr<T> c2tc_from_string_literal<T, U>(Slice<U> units) {
     return result;
 }
 
-// 小块逐字节访问比建立两个切片借用便宜。
-enum { C2TCBulkByteThreshold = 8 };
-
 // 普通数组和 Vec 的偏移都是元素下标，ByteSliceBorrow 会检查起点和剩余长度。
 static inline _Safe _Bool c2tc_plain_byte_buffer(enum PtrTag tag) {
     return tag == PtrStackArray || tag == PtrHeapArray || tag == PtrStackVec;
@@ -143,8 +140,7 @@ _Safe void Ptr<T>::memcpy(const This *_Borrow this, const Ptr<T> *_Borrow src, s
         return;
     }
     // 不同根可同时借用，目标切片仅清除本次覆盖区间内的指针来源。
-    if (length >= C2TCBulkByteThreshold && c2tc_plain_byte_buffer(dst_tag) &&
-        c2tc_plain_byte_buffer(src_tag) &&
+    if (c2tc_plain_byte_buffer(dst_tag) && c2tc_plain_byte_buffer(src_tag) &&
         this->access_storage()->root_address() != src->access_storage()->root_address()) {
         StrongPtr<T> source_root = src->upgrade();
         ByteSliceBorrow<T> source = ByteSliceBorrow<T>::new(&_Const source_root, length, 0, 0);
@@ -167,16 +163,14 @@ _Safe void Ptr<T>::memset(const This *_Borrow this, T value, size_t length) {
     _Static_assert(C2TC_IS_CCHAR(T), "Ptr::memset requires CChar");
     if (length == 0) return;
     if (this->is_reinterpreted()) {
-        // 填充值没有指针来源。借用零初始化的暂存区，短写入不需要堆分配。
-        unsigned char local[64] = {0};
-        Vec<unsigned char> heap = Vec<unsigned char>::new();
-        SliceMut<unsigned char> bytes = c2tc_byte_scratch_view(&_Mut local, &_Mut heap, length);
-        unsigned char byte = c2tc_cchar_to_byte<T>(value);
-        if (byte != 0)
-            for (size_t i = 0; i < length; ++i) *bytes.get_mut(i) = byte;
+        C2TCObjectBytes bytes = C2TCObjectBytes::zeroed(length);
+        {
+            C2TCObjectSliceMut output = bytes.view_mut();
+            for (size_t i = 0; i < length; ++i) *output.data.get_mut(i) = c2tc_cchar_to_byte<T>(value);
+        }
         size_t offset = 0;
         OriginalAlloc target = this->original_alloc(nullptr, &_Mut offset);
-        target.write_bytes(offset, bytes.sub(0, length));
+        target.write_object(offset, bytes.view());
         return;
     }
     // FieldSingle 的偏移是源布局地址，跨字段不能按目标内存连续写入。
@@ -194,27 +188,10 @@ _Safe void Ptr<T>::memset(const This *_Borrow this, T value, size_t length) {
 // 有符号字符也必须先转换为 unsigned char。
 _Safe int Ptr<T>::memcmp(const This *_Borrow this, const Ptr<T> *_Borrow other, size_t length) {
     _Static_assert(C2TC_IS_CCHAR(T), "Ptr::memcmp requires CChar");
-    // 短序列和非连续视图逐字节比较。长序列先比较首字节，避免为立即失配建立切片。
-    _Bool bulk = length >= C2TCBulkByteThreshold &&
-        c2tc_plain_byte_buffer(this->access_storage()->tag()) &&
-        c2tc_plain_byte_buffer(other->access_storage()->tag());
-    size_t prefix = bulk ? 1 : length;
-    for (size_t i = 0; i < prefix; ++i) {
+    for (size_t i = 0; i < length; ++i) {
         unsigned char a = c2tc_cchar_to_byte<T>(this->read_at((ptrdiff_t)i));
         unsigned char b = c2tc_cchar_to_byte<T>(other->read_at((ptrdiff_t)i));
         if (a != b) return (int)a - (int)b;
-    }
-    if (!bulk) return 0;
-
-    // 借用整个后缀，仍按实际比较的下标检查边界，不预读首个差异之后的字节。
-    StrongPtr<T> left = this->upgrade(), right = other->upgrade();
-    ByteSliceBorrow<T> a = ByteSliceBorrow<T>::new(&_Const left, 0, false, true);
-    ByteSliceBorrow<T> b = ByteSliceBorrow<T>::new(&_Const right, 0, false, true);
-    Slice<T> x = a.slice(), y = b.slice();
-    for (size_t i = prefix; i < length; ++i) {
-        unsigned char first = c2tc_cchar_to_byte<T>(*x.get(i));
-        unsigned char second = c2tc_cchar_to_byte<T>(*y.get(i));
-        if (first != second) return (int)first - (int)second;
     }
     return 0;
 }

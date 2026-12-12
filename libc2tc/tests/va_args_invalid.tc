@@ -37,11 +37,11 @@ _Safe int main(int argc, const char *argv[]) {
     }
     if (argc == 11) {
         Value<int> root = Value<int>::new(RefCell<int>::new(3)); Ptr<int> pointer = Ptr<int>::from_stack_single(&_Const root);
-        VaArg value = c2tc_va_from_ptr<int>(pointer); _Unsafe int *raw = c2tc_va_get_raw<int *>(&_Const value); return raw == nullptr ? 0 : 1;
+        VaArg value = VaArg::from_any(pointer.to_any()); _Unsafe int *raw = c2tc_va_get_raw<int *>(&_Const value); return raw == nullptr ? 0 : 1;
     }
     if (argc == 12) { VaArg value = c2tc_va_from_integer<int>(3); _Unsafe F fn = c2tc_va_get_raw<F>(&_Const value); return fn == nullptr ? 0 : 1; }
     if (argc == 13) {
-        Ptr<int> heap = Ptr<int>::alloc(8); VaArg value = c2tc_va_from_ptr<int>(heap.clone()); heap.delete();
+        Ptr<int> heap = Ptr<int>::alloc(8); VaArg value = VaArg::from_any(heap.to_any()); heap.delete();
         Ptr<int> recovered = c2tc_va_get_ptr<int>(&_Const value); int result = recovered.read(); return result;
     }
     if (argc == 14) {

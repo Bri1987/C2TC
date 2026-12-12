@@ -118,26 +118,28 @@ _Public:
         return this->operations()->as_bytes(this);
     }
     _Safe void memcpy(const This *_Borrow this, const AnyPtrState *_Borrow source, size_t length) {
-        if (this->operations()->cchar_memcpy != nullptr && source->matches_type_token(this->operations()->type_token)) {
-            this->operations()->cchar_memcpy(this, source, length);
+        const struct C2TCAnyOps *_Borrow ops = this->operations();
+        if (ops->cchar_memcpy != nullptr && source->matches_type_token(ops->type_token)) {
+            ops->cchar_memcpy(this, source, length);
             return;
         }
-        const C2TCByteReprOps *_Borrow _Nullable repr = this->byte_repr();
-        if (repr != nullptr && repr->variable_size && this->operations()->memcpy_values(this, source, length)) return;
+        if (ops->memcpy_values(this, source, length)) return;
         Ptr<unsigned char> dst = this->as_bytes(), src = source->as_bytes();
         dst.memcpy(&_Const src, length);
     }
     _Safe void memset(const This *_Borrow this, unsigned char value, size_t length) {
-        if (this->operations()->cchar_memset != nullptr) {
-            this->operations()->cchar_memset(this, value, length);
+        const struct C2TCAnyOps *_Borrow ops = this->operations();
+        if (ops->cchar_memset != nullptr) {
+            ops->cchar_memset(this, value, length);
             return;
         }
         Ptr<unsigned char> dst = this->as_bytes();
         dst.memset(value, length);
     }
     _Safe int memcmp(const This *_Borrow this, const AnyPtrState *_Borrow other, size_t length) {
-        if (this->operations()->cchar_memcmp != nullptr && other->matches_type_token(this->operations()->type_token))
-            return this->operations()->cchar_memcmp(this, other, length);
+        const struct C2TCAnyOps *_Borrow ops = this->operations();
+        if (ops->cchar_memcmp != nullptr && other->matches_type_token(ops->type_token))
+            return ops->cchar_memcmp(this, other, length);
         Ptr<unsigned char> left = this->as_bytes(), right = other->as_bytes();
         int result = left.memcmp(&_Const right, length);
         return result;
@@ -355,7 +357,7 @@ _Safe Ptr<T> c2tc_ptr_from_any<T>(
     Ptr<unsigned char> bytes = source->as_bytes();
     Ptr<T> result = repr != nullptr
         ? c2tc_reinterpret_cast_with_repr<unsigned char, T>(&_Const bytes, nullptr, repr)
-        : c2tc_reinterpret_cast<unsigned char, T>(&_Const bytes);
+        : c2tc_reinterpret_cast<T>(&_Const bytes);
     return result;
 }
 
@@ -498,9 +500,6 @@ _Safe C2TCByteRepr<AnyPtr> C2TCAnyPointerByteRepr<Tag>::ops(const This *_Borrow 
 
 
 // 字符直接访问，其余类型走字节视图。
-_Safe void AnyPtr::memcpy(const This *_Borrow this, const AnyPtr *_Borrow src, size_t length);
-_Safe void AnyPtr::memset(const This *_Borrow this, unsigned char value, size_t length);
-_Safe int AnyPtr::memcmp(const This *_Borrow this, const AnyPtr *_Borrow other, size_t length);
 
 // 公开来源由运行库保存弱句柄，不从整数构造裸地址。
 _Safe size_t AnyPtr::to_int(const This *_Borrow this);

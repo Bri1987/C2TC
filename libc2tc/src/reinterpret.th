@@ -23,10 +23,6 @@ static inline _Safe SliceMut<unsigned char> c2tc_byte_scratch_view(
     return c2tc_owned_bytes_view_mut(heap);
 }
 
-static inline _Safe void c2tc_zero_byte_slice(SliceMut<unsigned char> bytes) {
-    _Unsafe memset(bytes.as_mut_ptr(), 0, bytes.length());
-}
-
 // 字节编解码借用输入输出切片，解码结果保留具体类型。
 // byte_size 使用源 C 布局，不一定等于目标 sizeof(T)。
 _Safe void c2tc_byte_repr_type_token<T>(void) {}
@@ -779,7 +775,7 @@ _Safe void c2tc_slice_codec_loop<T, C, Bytes, Scratch, _Bool Write>(
             // 编码器允许只写部分字节，每个元素沿用从零初始化的视图。
             if (copied != 0) {
                 SliceMut<unsigned char> plain = c2tc_plain_bytes_mut(scratch, width);
-                c2tc_zero_byte_slice(plain);
+                _Unsafe memset(plain.as_mut_ptr(), 0, plain.length());
             }
             container->encode(index, scratch, repr);
         }

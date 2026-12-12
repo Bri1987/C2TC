@@ -13,7 +13,7 @@ _Private:
     // 原生 C 浮点统一用 long double 存储，避免变参经过 double 时丢失精度。
     long double float_value;
     void *raw;
-    Option<AnyPtr> pointer;
+    AnyPtr pointer;
     Option<C2TCSliceStrong> record;
     Option<C2TCByteValue> function;
 _Public:
@@ -63,14 +63,11 @@ _Safe VaArg c2tc_va_from_float<T>(T value) {
     _Static_assert(is_floating_point<T>(), "VaArg float requires a floating type");
     VaArg result = VaArg::from_float((long double)value); return result;
 }
-_Safe VaArg c2tc_va_from_function<F>(const F *_Borrow value) {
-    return VaArg::from_function(c2tc_function_byte_value<F>(value));
-}
 _Safe VaArg c2tc_va_from_raw<T>(T value) {
     _Static_assert(is_pointer<T>() && !is_borrow<T>() && !is_owned_pointer<T>(),
         "VaArg raw pointer requires a raw pointer");
     _Unsafe constexpr _Bool function = is_function<__remove_pointer<T>>();
-    if constexpr (function) return c2tc_va_from_function<T>(&_Const value);
+    if constexpr (function) return VaArg::from_function(c2tc_function_byte_value<T>(&_Const value));
     else return VaArg::from_raw(_Unsafe((void *)value));
 }
 _Unsafe static C2TCNativeBorrow c2tc_va_record_borrow(void *control, _Bool write) {
@@ -83,10 +80,6 @@ _Safe VaArg c2tc_va_from_record<T>(T value) {
         C2TCSliceStrong state = c2tc_new_slice_owner<T>(value, ops);
         return VaArg::from_record(state);
     }
-}
-_Safe VaArg c2tc_va_from_ptr<T>(Ptr<T> value) {
-    AnyPtr pointer = value.to_any();
-    VaArg result = VaArg::from_any(pointer); return result;
 }
 // 任一整数负载均可转成调用方请求的整数类型。
 _Safe T c2tc_va_get_integer<T>(const VaArg *_Borrow value) {
@@ -105,24 +98,20 @@ _Safe T c2tc_va_get_float<T>(const VaArg *_Borrow value) {
         default: return (T)value->floating_number();
     }
 }
-// Function restoration checks the exact signature and safety qualifier.
-_Safe void c2tc_va_restore_function<F>(C2TCByteValue value, F *_Borrow target) {
-    c2tc_copy_function_byte_value<F>(&_Const value, target);
-}
 _Safe T c2tc_va_get_raw<T>(const VaArg *_Borrow value) {
     _Static_assert(is_pointer<T>() && !is_borrow<T>() && !is_owned_pointer<T>(),
         "VaArgGet raw pointer requires a raw pointer");
     _Unsafe constexpr _Bool function = is_function<__remove_pointer<T>>();
     if constexpr (function) {
         T result = nullptr;
-        if (value->tag() == VaFunction)
-            c2tc_va_restore_function<T>(value->function_value(), &_Mut result);
-        else if (value->raw_pointer() != nullptr)
+        if (value->tag() == VaFunction) {
+            C2TCByteValue fn = value->function_value();
+            c2tc_copy_function_byte_value<T>(&_Const fn, &_Mut result);
+        } else if (value->raw_pointer() != nullptr)
             c2tc_fail("VaArgGet: function pointer has no type identity");
         return result;
     } else return _Unsafe((T)value->raw_pointer());
 }
-_Safe AnyPtr c2tc_va_get_any(const VaArg *_Borrow value);
 _Safe Ptr<T> c2tc_va_get_ptr<T>(const VaArg *_Borrow value) {
     AnyPtr pointer = value->pointer_value();
     Ptr<T> result = c2tc_ptr_from_any<T>(&_Const pointer, nullptr); return result;
@@ -143,31 +132,29 @@ static inline _Safe Slice<VaArg> c2tc_va_pack_slice(const FixedArray<VaArg> *_Bo
     Slice<VaArg> result = { .ptr = first, .len = length };
     return result;
 }
-static inline _Safe C2TCByteValue c2tc_va_get_function_value(const VaArg *_Borrow value) {
-    return value->function_value();
-}
 
 // Keep the spelled callback type when its parameters carry ownership.
 #define C2TC_VA_FROM_FUNCTION(value) ({ \
     __typeof__(0 ? (value) : (value)) __c2tc_fn = (value); \
-    VaArg __c2tc_arg = c2tc_va_from_function<__typeof__(__c2tc_fn)>(&_Const __c2tc_fn); \
+    VaArg __c2tc_arg = VaArg::from_function( \
+        c2tc_function_byte_value<__typeof__(__c2tc_fn)>(&_Const __c2tc_fn)); \
     __c2tc_arg; \
 })
 #define C2TC_VA_AS_FUNCTION(type, value) ({ \
     type __c2tc_fn = nullptr; \
     C2TCByteValue __c2tc_function_value = (value); \
-    c2tc_va_restore_function<type>(__c2tc_function_value, &_Mut __c2tc_fn); \
+    c2tc_copy_function_byte_value<type>(&_Const __c2tc_function_value, &_Mut __c2tc_fn); \
     __c2tc_fn; \
 })
 
 // 读取当前参数后释放借用，再移动游标。
 typedef C2TCVaReader<T, A> = _Safe T (*)(const A *_Borrow);
-// A 由 cursor 推导；立即读取复用 Ptr 的原生借用，reader 只依赖当前参数。
-_Safe T c2tc_va_read<T, A>(const A *_Borrow value, C2TCVaReader<T, A> *_Borrow reader) {
-    T result = (*reader)(value); return result;
-}
+// A 由 cursor 推导。TrustC 15 在这里写死 VaArg 会对 _Borrow 再取 &_Const。
 _Safe T c2tc_va_peek<T, A>(const Ptr<A> *_Borrow cursor, C2TCVaReader<T, A> reader) {
-    T result = c2tc_ptr_with<A, T, C2TCVaReader<T, A>>(cursor, c2tc_va_read<T, A>, &_Mut reader); return result;
+    StrongPtr<A> root = cursor->upgrade();
+    BorrowRef<A> guard = root.borrow();
+    T result = reader(guard.deref());
+    return result;
 }
 _Safe T c2tc_va_arg<T>(Ptr<VaArg> *_Borrow cursor, C2TCVaReader<T, VaArg> reader) {
     T result = c2tc_va_peek<T>(cursor, reader);

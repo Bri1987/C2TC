@@ -48,8 +48,7 @@ _Safe static Ptr<unsigned char> cjson_utils_cJSONUtils_strdup(const Ptr<unsigned
   size_t length = 0;
   Ptr<unsigned char> copy = Ptr<unsigned char>::null();
 
-  length = ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(string))))) +
-           ((unsigned long)1);
+  length = ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<char>(&_Const(string))))) + ((unsigned long)1);
   copy = c2tc_ptr_from_any_owned<unsigned char>(cJSON_malloc(length), nullptr);
   if ((copy).is_null()) {
     Ptr<unsigned char> __c2tc_return = Ptr<unsigned char>::null();
@@ -75,8 +74,8 @@ _Safe static int cjson_utils_compare_strings(
   }
 
   if (case_sensitive) {
-    int __c2tc_return_3 = refcount_strcmp(c2tc_reinterpret_cast<unsigned char, char>(&_Const(string1)),
-        c2tc_reinterpret_cast<unsigned char, char>(&_Const(string2)));
+    int __c2tc_return_3 =
+        refcount_strcmp(c2tc_reinterpret_cast<char>(&_Const(string1)), c2tc_reinterpret_cast<char>(&_Const(string2)));
     return __c2tc_return_3;
   }
 
@@ -203,8 +202,8 @@ _Safe Ptr<char> cJSONUtils_FindPointerFromObjectTo(const Ptr<cJSON> object, cons
 
   if ((object).eq(&_Const(target))) {
     /* found */
-    Ptr<char> __c2tc_return_2 = c2tc_reinterpret_cast_owned<unsigned char, char>(
-        cjson_utils_cJSONUtils_strdup(c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const ""))));
+    Ptr<char> __c2tc_return_2 = c2tc_reinterpret_cast_owned<char>(
+        cjson_utils_cJSONUtils_strdup(c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const ""))));
     return __c2tc_return_2;
   }
 
@@ -216,16 +215,15 @@ _Safe Ptr<char> cJSONUtils_FindPointerFromObjectTo(const Ptr<cJSON> object, cons
          }
        })),
       child_index++) {
-    Ptr<unsigned char> target_pointer = c2tc_reinterpret_cast_owned<char, unsigned char>(
+    Ptr<unsigned char> target_pointer = c2tc_reinterpret_cast_owned<unsigned char>(
         cJSONUtils_FindPointerFromObjectTo((current_child).clone(), (target).clone()));
     /* found the target? */
     if ((!((target_pointer).is_null()))) {
       if (cJSON_IsArray((object).clone())) {
         /* reserve enough memory for a 64 bit integer + '/' and '\0' */
         Ptr<unsigned char> full_pointer = c2tc_ptr_from_any_owned<unsigned char>(
-            cJSON_malloc(((unsigned long)(refcount_strlen(
-                             c2tc_reinterpret_cast<unsigned char, char>(&_Const(target_pointer))))) +
-                         20 + ((unsigned long)2)),
+            cJSON_malloc(((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<char>(&_Const(target_pointer))))) + 20 +
+                         ((unsigned long)2)),
             nullptr);
         /* check if conversion to unsigned long is valid
          * This should be eliminated at compile time by dead code elimination
@@ -238,9 +236,9 @@ _Safe Ptr<char> cJSONUtils_FindPointerFromObjectTo(const Ptr<cJSON> object, cons
         }
         ({
           C2TC_EXPR_SCOPE {
-            Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer));
+            Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<char>(&_Const(full_pointer));
             unsigned long __c2tc_format_arg_2 = (unsigned long)child_index;
-            Ptr<char> __c2tc_format_arg_3 = c2tc_reinterpret_cast_owned<unsigned char, char>((target_pointer).clone());
+            Ptr<char> __c2tc_format_arg_3 = c2tc_reinterpret_cast_owned<char>((target_pointer).clone());
             StrongPtr<char> __c2tc_format_arg_3_root = __c2tc_format_arg_3.upgrade();
             ByteSliceBorrow<char> __c2tc_format_arg_3_guard =
                 ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_3_root, 0, 0, 1);
@@ -250,15 +248,14 @@ _Safe Ptr<char> cJSONUtils_FindPointerFromObjectTo(const Ptr<cJSON> object, cons
         }); /* /<array_index><path> */
         cJSON_free((target_pointer).to_any());
 
-        Ptr<char> __c2tc_return_4 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer));
+        Ptr<char> __c2tc_return_4 = c2tc_reinterpret_cast<char>(&_Const(full_pointer));
         return __c2tc_return_4;
       }
 
       if (cJSON_IsObject((object).clone())) {
         Ptr<unsigned char> full_pointer = c2tc_ptr_from_any_owned<unsigned char>(
-            cJSON_malloc(((unsigned long)(refcount_strlen(
-                             c2tc_reinterpret_cast<unsigned char, char>(&_Const(target_pointer))))) +
-                         cjson_utils_pointer_encoded_length(c2tc_reinterpret_cast_owned<char, unsigned char>(
+            cJSON_malloc(((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<char>(&_Const(target_pointer))))) +
+                         cjson_utils_pointer_encoded_length(c2tc_reinterpret_cast_owned<unsigned char>(
                              __c2tc_cJSON_string_read(&_Const(current_child)))) +
                          2),
             nullptr);
@@ -267,12 +264,12 @@ _Safe Ptr<char> cJSONUtils_FindPointerFromObjectTo(const Ptr<cJSON> object, cons
           (full_pointer).write_at(__c2tc_index, ((unsigned char)('/')));
         }
         cjson_utils_encode_string_as_pointer((full_pointer).offset_by((ptrdiff_t)(1)),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(current_child))));
-        c2tc_discard(refcount_strcat(c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer)),
-            c2tc_reinterpret_cast<unsigned char, char>(&_Const(target_pointer))));
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(current_child))));
+        c2tc_discard(refcount_strcat(
+            c2tc_reinterpret_cast<char>(&_Const(full_pointer)), c2tc_reinterpret_cast<char>(&_Const(target_pointer))));
         cJSON_free((target_pointer).to_any());
 
-        Ptr<char> __c2tc_return_5 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_pointer));
+        Ptr<char> __c2tc_return_5 = c2tc_reinterpret_cast<char>(&_Const(full_pointer));
         return __c2tc_return_5;
       }
 
@@ -315,15 +312,15 @@ _Safe static int cjson_utils_decode_array_index_from_pointer(
     return __c2tc_return;
   }
 
-  for (position = 0; (((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) >= '0') &&
+  for (position = 0; (((int)((pointer).read_at(c2tc_checked_offset<false>(position)))) >= '0') &&
                      (((int)((pointer).read_at((ptrdiff_t)(0)))) <= '9');
        position++) {
-    parsed_index = (10 * parsed_index) +
-                   (size_t)(((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) - '0');
+    parsed_index =
+        (10 * parsed_index) + (size_t)(((int)((pointer).read_at(c2tc_checked_offset<false>(position)))) - '0');
   }
 
-  if ((((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) != '\0') &&
-      (((int)((pointer).read_at(c2tc_checked_offset<unsigned long, false>(position)))) != '/')) {
+  if ((((int)((pointer).read_at(c2tc_checked_offset<false>(position)))) != '\0') &&
+      (((int)((pointer).read_at(c2tc_checked_offset<false>(position)))) != '/')) {
     int __c2tc_return_2 = 0;
     return __c2tc_return_2;
   }
@@ -348,7 +345,7 @@ _Safe static Ptr<cJSON> cjson_utils_get_item_from_pointer(
     (pointer).advance(1);
     if (cJSON_IsArray((current_element).clone())) {
       Value<unsigned long> index = Rc<RefCell<unsigned long>>::new (RefCell<unsigned long>::new (0));
-      if (!cjson_utils_decode_array_index_from_pointer(c2tc_reinterpret_cast<char, unsigned char>(&_Const(pointer)),
+      if (!cjson_utils_decode_array_index_from_pointer(c2tc_reinterpret_cast<unsigned char>(&_Const(pointer)),
               Ptr<unsigned long>::from_stack_single(&_Const(index)))) {
         Ptr<cJSON> __c2tc_return_2 = Ptr<cJSON>::null();
         return __c2tc_return_2;
@@ -366,8 +363,8 @@ _Safe static Ptr<cJSON> cjson_utils_get_item_from_pointer(
       /* GetObjectItem. */
       while (((!((current_element).is_null()))) &&
              !cjson_utils_compare_pointers(
-                 c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(current_element))),
-                 c2tc_reinterpret_cast<char, unsigned char>(&_Const(pointer)), case_sensitive)) {
+                 c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(current_element))),
+                 c2tc_reinterpret_cast<unsigned char>(&_Const(pointer)), case_sensitive)) {
         {
           Ptr<cJSON> __c2tc_rhs = __c2tc_cJSON_next_read(&_Const(current_element));
           current_element = __c2tc_rhs;
@@ -528,8 +525,8 @@ _Safe static Ptr<cJSON> cjson_utils_detach_path(Ptr<cJSON> object, Ptr<unsigned 
           }
         }
 
-        child_pointer = c2tc_reinterpret_cast_owned<char, unsigned char>(
-            refcount_strrchr(c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), '/')); /* last '/' */
+        child_pointer = c2tc_reinterpret_cast_owned<unsigned char>(
+            refcount_strrchr(c2tc_reinterpret_cast<char>(&_Const(parent_pointer)), '/')); /* last '/' */
         if ((child_pointer).is_null()) {
           {
             __c2tc_jump = 1;
@@ -544,7 +541,7 @@ _Safe static Ptr<cJSON> cjson_utils_detach_path(Ptr<cJSON> object, Ptr<unsigned 
         (child_pointer).advance(1);
 
         parent = cjson_utils_get_item_from_pointer(
-            (object).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), case_sensitive);
+            (object).clone(), c2tc_reinterpret_cast<char>(&_Const(parent_pointer)), case_sensitive);
         cjson_utils_decode_pointer_inplace((child_pointer).clone());
 
         if (cJSON_IsArray((parent).clone())) {
@@ -558,8 +555,8 @@ _Safe static Ptr<cJSON> cjson_utils_detach_path(Ptr<cJSON> object, Ptr<unsigned 
           }
           detached_item = cjson_utils_detach_item_from_array((parent).clone(), c2tc_value_read(&_Const(index)));
         } else if (cJSON_IsObject((parent).clone())) {
-          detached_item = cJSON_DetachItemFromObject(
-              (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)));
+          detached_item =
+              cJSON_DetachItemFromObject((parent).clone(), c2tc_reinterpret_cast<char>(&_Const(child_pointer)));
         } else {
           /* Couldn't find object to remove child from. */
           {
@@ -608,8 +605,8 @@ _Safe static Ptr<cJSON> cjson_utils_sort_list(Ptr<cJSON> list, const int case_se
 
   while (((!((current_item).is_null()))) && ((!(__c2tc_cJSON_next_is_null(&_Const(current_item))))) &&
          (cjson_utils_compare_strings(
-              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(current_item))),
-              c2tc_reinterpret_cast_owned<char, unsigned char>(
+              c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(current_item))),
+              c2tc_reinterpret_cast_owned<unsigned char>(
                   __c2tc_cJSON_string_read_value(__c2tc_cJSON_next_read(&_Const(current_item)))),
               case_sensitive) < 0)) {
     /* Test for list sorted. */
@@ -673,8 +670,8 @@ _Safe static Ptr<cJSON> cjson_utils_sort_list(Ptr<cJSON> list, const int case_se
   while (((!((first).is_null()))) && ((!((second).is_null())))) {
     Ptr<cJSON> smaller = Ptr<cJSON>::null();
     if (cjson_utils_compare_strings(
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(first))),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(second))),
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(first))),
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(second))),
             case_sensitive) < 0) {
       smaller = (first).clone();
     } else {
@@ -860,9 +857,8 @@ _Safe static int cjson_utils_compare_json(Ptr<cJSON> a, Ptr<cJSON> b, const int 
          })) {
       cJSON_bool identical = ((cJSON_bool)0);
       /* compare object keys */
-      if (cjson_utils_compare_strings(
-              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(a))),
-              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(b))), case_sensitive)) {
+      if (cjson_utils_compare_strings(c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(a))),
+              c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(b))), case_sensitive)) {
         /* missing member */
         int __c2tc_return_9 = ((cJSON_bool)0);
         return __c2tc_return_9;
@@ -1158,8 +1154,7 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
         if ((opcode == ((unsigned int)(((int)2)))) || (opcode == ((unsigned int)(((int)3))))) {
           /* Get rid of old. */
           Ptr<cJSON> old_item = cjson_utils_detach_path((object).clone(),
-              c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(path))),
-              case_sensitive);
+              c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(path))), case_sensitive);
           if ((old_item).is_null()) {
             status = 13;
             {
@@ -1193,7 +1188,7 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
 
           if (opcode == ((unsigned int)(((int)4)))) {
             value = cjson_utils_detach_path((object).clone(),
-                c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(from))),
+                c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(from))),
                 case_sensitive);
           }
           if (opcode == ((unsigned int)(((int)5)))) {
@@ -1251,10 +1246,10 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
 
         /* split pointer in parent and child */
         parent_pointer = cjson_utils_cJSONUtils_strdup(
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(path))));
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_valuestring_read(&_Const(path))));
         if ((!((parent_pointer).is_null()))) {
-          child_pointer = c2tc_reinterpret_cast_owned<char, unsigned char>(
-              refcount_strrchr(c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), '/'));
+          child_pointer = c2tc_reinterpret_cast_owned<unsigned char>(
+              refcount_strrchr(c2tc_reinterpret_cast<char>(&_Const(parent_pointer)), '/'));
         }
         if ((!((child_pointer).is_null()))) {
           {
@@ -1264,7 +1259,7 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
           (child_pointer).advance(1);
         }
         parent = cjson_utils_get_item_from_pointer(
-            (object).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(parent_pointer)), case_sensitive);
+            (object).clone(), c2tc_reinterpret_cast<char>(&_Const(parent_pointer)), case_sensitive);
         cjson_utils_decode_pointer_inplace((child_pointer).clone());
 
         /* add, remove, replace, move, copy, test. */
@@ -1276,8 +1271,8 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
             break;
           }
         } else if (cJSON_IsArray((parent).clone())) {
-          if (refcount_strcmp(c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)),
-                  c2tc_from_literal(&_Const "-")) == 0) {
+          if (refcount_strcmp(c2tc_reinterpret_cast<char>(&_Const(child_pointer)), c2tc_from_literal(&_Const "-")) ==
+              0) {
             cJSON_AddItemToArray((parent).clone(), (value).clone());
             value = Ptr<cJSON>::null();
           } else {
@@ -1303,13 +1298,11 @@ _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, co
         } else if (cJSON_IsObject((parent).clone())) {
           if (case_sensitive) {
             cJSON_DeleteItemFromObjectCaseSensitive(
-                (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)));
+                (parent).clone(), c2tc_reinterpret_cast<char>(&_Const(child_pointer)));
           } else {
-            cJSON_DeleteItemFromObject(
-                (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)));
+            cJSON_DeleteItemFromObject((parent).clone(), c2tc_reinterpret_cast<char>(&_Const(child_pointer)));
           }
-          cJSON_AddItemToObject(
-              (parent).clone(), c2tc_reinterpret_cast<unsigned char, char>(&_Const(child_pointer)), (value).clone());
+          cJSON_AddItemToObject((parent).clone(), c2tc_reinterpret_cast<char>(&_Const(child_pointer)), (value).clone());
           value = Ptr<cJSON>::null();
         } else /* parent is not an object */
         {
@@ -1421,21 +1414,21 @@ _Safe static void cjson_utils_compose_patch(const Ptr<cJSON> patches, const Ptr<
     return;
   }
   cJSON_AddItemToObject((patch).clone(), c2tc_from_literal(&_Const "op"),
-      cJSON_CreateString(c2tc_reinterpret_cast<unsigned char, char>(&_Const(operation))));
+      cJSON_CreateString(c2tc_reinterpret_cast<char>(&_Const(operation))));
 
   if ((suffix).is_null()) {
     cJSON_AddItemToObject((patch).clone(), c2tc_from_literal(&_Const "path"),
-        cJSON_CreateString(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path))));
+        cJSON_CreateString(c2tc_reinterpret_cast<char>(&_Const(path))));
   } else {
     size_t suffix_length = cjson_utils_pointer_encoded_length((suffix).clone());
-    size_t path_length = ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path)))));
+    size_t path_length = ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<char>(&_Const(path)))));
     Ptr<unsigned char> full_path =
         c2tc_ptr_from_any_owned<unsigned char>(cJSON_malloc(path_length + suffix_length + ((unsigned long)2)), nullptr);
 
     ({
       C2TC_EXPR_SCOPE {
-        Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_path));
-        Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(path));
+        Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<char>(&_Const(full_path));
+        Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast<char>(&_Const(path));
         StrongPtr<char> __c2tc_format_arg_2_root = __c2tc_format_arg_2.upgrade();
         ByteSliceBorrow<char> __c2tc_format_arg_2_guard =
             ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_2_root, 0, 0, 1);
@@ -1443,12 +1436,11 @@ _Safe static void cjson_utils_compose_patch(const Ptr<cJSON> patches, const Ptr<
       }
     });
     cjson_utils_encode_string_as_pointer(
-        c2tc_ptr_offset_by_owned(
-            (full_path).offset_by(c2tc_checked_offset<unsigned long, false>(path_length)), (ptrdiff_t)(1)),
+        c2tc_ptr_offset_by_owned((full_path).offset_by(c2tc_checked_offset<false>(path_length)), (ptrdiff_t)(1)),
         (suffix).clone());
 
     cJSON_AddItemToObject((patch).clone(), c2tc_from_literal(&_Const "path"),
-        cJSON_CreateString(c2tc_reinterpret_cast<unsigned char, char>(&_Const(full_path))));
+        cJSON_CreateString(c2tc_reinterpret_cast<char>(&_Const(full_path))));
     cJSON_free((full_path).to_any());
   }
 
@@ -1460,8 +1452,8 @@ _Safe static void cjson_utils_compose_patch(const Ptr<cJSON> patches, const Ptr<
 
 _Safe void cJSONUtils_AddPatchToArray(
     const Ptr<cJSON> array, const Ptr<char> operation, const Ptr<char> path, const Ptr<cJSON> value) {
-  cjson_utils_compose_patch((array).clone(), c2tc_reinterpret_cast<char, unsigned char>(&_Const(operation)),
-      c2tc_reinterpret_cast<char, unsigned char>(&_Const(path)), Ptr<unsigned char>::null(), (value).clone());
+  cjson_utils_compose_patch((array).clone(), c2tc_reinterpret_cast<unsigned char>(&_Const(operation)),
+      c2tc_reinterpret_cast<unsigned char>(&_Const(path)), Ptr<unsigned char>::null(), (value).clone());
 }
 
 _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr<unsigned char> path,
@@ -1472,7 +1464,7 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
 
   if ((__c2tc_cJSON_type_read(&_Const(from)) & 0xFF) != (__c2tc_cJSON_type_read(&_Const(to)) & 0xFF)) {
     cjson_utils_compose_patch((patches).clone(),
-        c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
+        c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
         Ptr<unsigned char>::null(), (to).clone());
     return;
   }
@@ -1483,7 +1475,7 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
         !cjson_utils_compare_double(
             __c2tc_cJSON_valuedouble_read(&_Const(from)), __c2tc_cJSON_valuedouble_read(&_Const(to)))) {
       cjson_utils_compose_patch((patches).clone(),
-          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
+          c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
           Ptr<unsigned char>::null(), (to).clone());
     }
     return;
@@ -1492,7 +1484,7 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
     if (refcount_strcmp(__c2tc_cJSON_valuestring_read(&_Const(from)), __c2tc_cJSON_valuestring_read(&_Const(to))) !=
         0) {
       cjson_utils_compose_patch((patches).clone(),
-          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
+          c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "replace")), (path).clone(),
           Ptr<unsigned char>::null(), (to).clone());
     }
     return;
@@ -1502,8 +1494,8 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
     Ptr<cJSON> from_child = __c2tc_cJSON_child_read(&_Const(from));
     Ptr<cJSON> to_child = __c2tc_cJSON_child_read(&_Const(to));
     Ptr<unsigned char> new_path = c2tc_ptr_from_any_owned<unsigned char>(
-        cJSON_malloc(((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path))))) +
-                     20 + ((unsigned long)2)),
+        cJSON_malloc(
+            ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<char>(&_Const(path))))) + 20 + ((unsigned long)2)),
         nullptr); /* Allow space for 64bit int. log10(2^64) = 20 */
 
     /* generate patches for all array elements that exist in both "from" and "to" */
@@ -1529,8 +1521,8 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
       }
       ({
         C2TC_EXPR_SCOPE {
-          Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(new_path));
-          Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast_owned<unsigned char, char>((path).clone());
+          Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<char>(&_Const(new_path));
+          Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast_owned<char>((path).clone());
           unsigned long __c2tc_format_arg_3 = (unsigned long)index;
           StrongPtr<char> __c2tc_format_arg_2_root = __c2tc_format_arg_2.upgrade();
           ByteSliceBorrow<char> __c2tc_format_arg_2_guard =
@@ -1557,9 +1549,9 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
         cJSON_free((new_path).to_any());
         return;
       }
-      c2tc_native_sprintf(c2tc_reinterpret_cast<unsigned char, char>(&_Const(new_path)), "%lu", (unsigned long)index);
+      c2tc_native_sprintf(c2tc_reinterpret_cast<char>(&_Const(new_path)), "%lu", (unsigned long)index);
       cjson_utils_compose_patch((patches).clone(),
-          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "remove")), (path).clone(),
+          c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "remove")), (path).clone(),
           (new_path).clone(), Ptr<cJSON>::null());
     }
     /* add new elements in 'to' that were not in 'from' */
@@ -1571,8 +1563,8 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
          })),
          index++) {
       cjson_utils_compose_patch((patches).clone(),
-          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "add")), (path).clone(),
-          c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "-")), (to_child).clone());
+          c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "add")), (path).clone(),
+          c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "-")), (to_child).clone());
     }
     cJSON_free((new_path).to_any());
     return;
@@ -1595,24 +1587,22 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
         diff = -1;
       } else {
         diff = cjson_utils_compare_strings(
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(to_child))),
-            case_sensitive);
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))),
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(to_child))), case_sensitive);
       }
 
       if (diff == 0) {
         /* both object keys are the same */
-        size_t path_length =
-            ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<unsigned char, char>(&_Const(path)))));
+        size_t path_length = ((unsigned long)(refcount_strlen(c2tc_reinterpret_cast<char>(&_Const(path)))));
         size_t from_child_name_length = cjson_utils_pointer_encoded_length(
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))));
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))));
         Ptr<unsigned char> new_path = c2tc_ptr_from_any_owned<unsigned char>(
             cJSON_malloc(path_length + from_child_name_length + ((unsigned long)2)), nullptr);
 
         ({
           C2TC_EXPR_SCOPE {
-            Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<unsigned char, char>(&_Const(new_path));
-            Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast_owned<unsigned char, char>((path).clone());
+            Ptr<char> __c2tc_format_arg_0 = c2tc_reinterpret_cast<char>(&_Const(new_path));
+            Ptr<char> __c2tc_format_arg_2 = c2tc_reinterpret_cast_owned<char>((path).clone());
             StrongPtr<char> __c2tc_format_arg_2_root = __c2tc_format_arg_2.upgrade();
             ByteSliceBorrow<char> __c2tc_format_arg_2_guard =
                 ByteSliceBorrow<char>::new (&_Const __c2tc_format_arg_2_root, 0, 0, 1);
@@ -1620,9 +1610,8 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
           }
         });
         cjson_utils_encode_string_as_pointer(
-            c2tc_ptr_offset_by_owned(
-                (new_path).offset_by(c2tc_checked_offset<unsigned long, false>(path_length)), (ptrdiff_t)(1)),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))));
+            c2tc_ptr_offset_by_owned((new_path).offset_by(c2tc_checked_offset<false>(path_length)), (ptrdiff_t)(1)),
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))));
 
         /* create a patch for the element */
         cjson_utils_create_patches(
@@ -1640,8 +1629,8 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
       } else if (diff < 0) {
         /* object element doesn't exist in 'to' --> remove it */
         cjson_utils_compose_patch((patches).clone(),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "remove")), (path).clone(),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))),
+            c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "remove")), (path).clone(),
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(from_child))),
             Ptr<cJSON>::null());
 
         {
@@ -1651,8 +1640,8 @@ _Safe static void cjson_utils_create_patches(const Ptr<cJSON> patches, const Ptr
       } else {
         /* object element doesn't exist in 'from' --> add it */
         cjson_utils_compose_patch((patches).clone(),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "add")), (path).clone(),
-            c2tc_reinterpret_cast_owned<char, unsigned char>(__c2tc_cJSON_string_read(&_Const(to_child))),
+            c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "add")), (path).clone(),
+            c2tc_reinterpret_cast_owned<unsigned char>(__c2tc_cJSON_string_read(&_Const(to_child))),
             (to_child).clone());
 
         {
@@ -1679,7 +1668,7 @@ _Safe Ptr<cJSON> cJSONUtils_GeneratePatches(const Ptr<cJSON> from, const Ptr<cJS
 
   patches = cJSON_CreateArray();
   cjson_utils_create_patches((patches).clone(),
-      c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "")), (from).clone(), (to).clone(),
+      c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "")), (from).clone(), (to).clone(),
       ((cJSON_bool)0));
 
   Ptr<cJSON> __c2tc_return_2 = patches;
@@ -1696,7 +1685,7 @@ _Safe Ptr<cJSON> cJSONUtils_GeneratePatchesCaseSensitive(const Ptr<cJSON> from, 
 
   patches = cJSON_CreateArray();
   cjson_utils_create_patches((patches).clone(),
-      c2tc_reinterpret_cast_owned<char, unsigned char>(c2tc_from_literal(&_Const "")), (from).clone(), (to).clone(),
+      c2tc_reinterpret_cast_owned<unsigned char>(c2tc_from_literal(&_Const "")), (from).clone(), (to).clone(),
       ((cJSON_bool)1));
 
   Ptr<cJSON> __c2tc_return_2 = patches;

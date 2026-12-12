@@ -14,7 +14,7 @@
 
 _Safe static size_t kc_bounded_strlen_0(Ptr<char> s, size_t max_len) {
   size_t n = 0;
-  while (n < max_len && (s).read_at(c2tc_checked_offset<unsigned long, false>(n)) != '\0') {
+  while (n < max_len && (s).read_at(c2tc_checked_offset<false>(n)) != '\0') {
     n++;
   }
   unsigned long __c2tc_return_0 = n;

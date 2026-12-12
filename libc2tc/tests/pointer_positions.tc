@@ -28,7 +28,7 @@ _Safe _Bool inline_field_distance(void) {
     C2TCByteRepr<PositionRecord> repr = c2tc_byte_repr_ops<PositionRecordRepr>();
     Ptr<unsigned char> start = c2tc_reinterpret_cast_with_repr<PositionRecord, unsigned char>(
         &_Const record, &_Const repr, nullptr);
-    Ptr<unsigned char> field = c2tc_reinterpret_cast<int, unsigned char>(&_Const member);
+    Ptr<unsigned char> field = c2tc_reinterpret_cast<unsigned char>(&_Const member);
     ptrdiff_t expected = (ptrdiff_t)offsetof(PositionRecord, second);
     ptrdiff_t forward = field.difference(&_Const start);
     ptrdiff_t backward = start.difference(&_Const field);
@@ -121,8 +121,8 @@ _Safe int main(int argc, char **argv) {
         AnyPtr invalid = first.view().pointer();
         return 8;
     }
-    Ptr<char> lc = c2tc_reinterpret_cast<unsigned char, char>(&_Const lp);
-    Ptr<char> rc = c2tc_reinterpret_cast<unsigned char, char>(&_Const rp);
+    Ptr<char> lc = c2tc_reinterpret_cast<char>(&_Const lp);
+    Ptr<char> rc = c2tc_reinterpret_cast<char>(&_Const rp);
     if (lc.eq(&_Const rc) || lc.read() != 17 || rc.read() != 29) return 6;
     C2TCByteValue char_bits = C2TCByteValue::object(lc.to_any());
     if (char_bits.bits() != encoded) return 16;

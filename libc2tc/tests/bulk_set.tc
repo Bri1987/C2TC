@@ -73,7 +73,7 @@ _Safe int check_set(void) {
     first.memset(12, 2);
     if (first.read() != 12 || first.read_at(1) != 12 || pair.strong_ref_count() != 1) return 8;
     Ptr<unsigned int> word = Ptr<unsigned int>::alloc(0x01020304);
-    Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned char>(&_Const word);
     Ptr<unsigned char> bytes = view.offset_by(1);
     bytes.memset(0x5a, 2);
     if (word.read() != 0x015a5a04) return 7;
@@ -81,7 +81,7 @@ _Safe int check_set(void) {
 
     // 跨过暂存区的 64 字节分界，首尾两个元素不应被覆盖。
     Ptr<unsigned int> words = Ptr<unsigned int>::alloc_array(set_bytes<unsigned int>(20));
-    Ptr<unsigned char> raw = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const words);
+    Ptr<unsigned char> raw = c2tc_reinterpret_cast<unsigned char>(&_Const words);
     Ptr<unsigned char> body = raw.offset_by(sizeof(unsigned int));
     body.memset(0x5a, 18 * sizeof(unsigned int));
     if (words.read_at(1) != 0x5a5a5a5a || words.read_at(18) != 0x5a5a5a5a) return 9;
@@ -106,7 +106,7 @@ _Safe int main(int argc, char **argv) {
         BorrowMut<unsigned char> guard = guard_root.borrow_mut(); heap.memset(0, 1); return 99;
     }
     Ptr<unsigned int> word = Ptr<unsigned int>::alloc(0x01020304);
-    Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const word);
+    Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned char>(&_Const word);
     if (scenario == 'v') view.memset(0, 5);
     return 99;
 }

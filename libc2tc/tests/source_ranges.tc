@@ -19,7 +19,7 @@ _Safe int main(int argc, char **argv) {
     Ptr<signed char> array = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 1);
     Ptr<signed char> item = array.offset_by(2);
     if (!same_range(field.source_range(), whole) || !same_range(item.source_range(), whole)) return 2;
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const item);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const item);
     if (!same_range(bytes.source_range(), whole) || bytes.length() != 3) return 3;
     Ptr<signed char> view = c2tc_value_view_cast<signed char, signed char>(&_Const item, unchanged, unchanged);
     AnyPtr erased = view.to_any();
@@ -29,7 +29,7 @@ _Safe int main(int argc, char **argv) {
     Ptr<Vec<signed char>> vector_field = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const parent, record(), 8);
     Ptr<signed char> vector = c2tc_vec_decay<signed char>(&_Const vector_field);
     struct C2TCPointerRange separate = vector.source_range();
-    Ptr<unsigned char> vector_bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const vector);
+    Ptr<unsigned char> vector_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const vector);
     if (separate.length != 2 || separate.begin.region == whole.begin.region ||
         !same_range(vector_bytes.source_range(), separate)) return 10;
 
@@ -59,7 +59,7 @@ _Safe int main(int argc, char **argv) {
     Ptr<unsigned char> heap = c2tc_ptr_from_any_default_owned<unsigned char>(refcount_malloc(24));
     Ptr<unsigned char> end = heap.offset_by(24);
     if (!same_range(heap.source_range(), end.source_range()) || heap.source_range().length != 24) return 7;
-    Ptr<int> words = c2tc_reinterpret_cast<unsigned char, int>(&_Const heap);
+    Ptr<int> words = c2tc_reinterpret_cast<int>(&_Const heap);
     if (!same_range(heap.source_range(), words.source_range())) return 8;
     heap.delete();
     Ptr<int> empty = Ptr<int>::null();

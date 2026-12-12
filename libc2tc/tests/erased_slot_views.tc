@@ -22,7 +22,7 @@ _Safe int main(int argc, char **argv) {
         Ptr<char> first = view.read();
         if (first.read() != 65) return 2;
         Ptr<unsigned char> next = Ptr<unsigned char>::from_stack_single(&_Const b);
-        view.write(c2tc_reinterpret_cast_owned<unsigned char, char>(next));
+        view.write(c2tc_reinterpret_cast_owned<char>(next));
         Ptr<unsigned char> actual = source.read();
         if (actual.read() != 66) return 3;
         if (c2tc_ptr_storage_address(&_Const source) != c2tc_ptr_storage_address(&_Const view)) return 4;

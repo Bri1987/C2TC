@@ -89,9 +89,8 @@ std::string Emitter::ConvertScalarCast(std::string value, clang::QualType to,
     if (to->isIntegerType() || tag) {
       support_.RequireHeader("cast.th");
       auto integer = tag ? tag->getDecl()->getIntegerType() : to;
-      auto cast = llvm::formatv("c2tc_float_to_int<{0}, {1}>({2})",
-                                GetUnboxedTypeAsString(integer),
-                                GetUnboxedTypeAsString(from), value)
+      auto cast = llvm::formatv("c2tc_float_to_int<{0}>({1})",
+                                GetUnboxedTypeAsString(integer), value)
                       .str();
       return tag ? llvm::formatv("(({0})({1}))", GetUnboxedTypeAsString(to),
                                  cast)
@@ -245,12 +244,10 @@ llvm::Expected<std::string> Emitter::Render(PointerMath math,
   }
   const bool first = lhs->getType()->isPointerType();
   const auto *base = first ? lhs : rhs;
-  const auto *amount = first ? rhs : lhs;
   auto &pointer = first ? *left : *right;
   auto &step = first ? *right : *left;
   auto receiver = first ? math.left : math.right;
-  auto delta =
-      PointerOffset(*amount, std::move(step), subtract, math.check_step);
+  auto delta = PointerOffset(std::move(step), subtract, math.check_step);
   if (receiver == AccessReceiver::Local)
     return llvm::formatv("({0}).offset_by({1})", pointer, delta).str();
   auto value = CopyPointer(std::move(pointer), receiver);
@@ -364,7 +361,7 @@ std::string Emitter::PointerValueConversion(clang::QualType from,
       to->getPointeeType()->isArithmeticType()) {
     support_.RequireHeader("rc.th");
     return llvm::formatv("c2tc_reinterpret_cast_owned<{0}, {1}>",
-                         ConvertPointeeType(from), ConvertPointeeType(to))
+                         ConvertPointeeType(to), ConvertPointeeType(from))
         .str();
   }
   auto key = std::make_pair(from.getCanonicalType(), to.getCanonicalType());
@@ -520,14 +517,13 @@ std::string Emitter::BuildPointerCastCall(clang::QualType from,
   }
   auto pointer = local ? borrowed : CopyPointer(std::move(value), receiver);
   auto ownership = local ? "" : "_owned";
-  auto source_element = ConvertPointeeType(from);
   if (source_repr.empty() && target_repr.empty())
-    return llvm::formatv("c2tc_reinterpret_cast{0}<{1}, {2}>({3})", ownership,
-                         source_element, target, pointer)
+    return llvm::formatv("c2tc_reinterpret_cast{0}<{1}>({2})", ownership,
+                         target, pointer)
         .str();
   return llvm::formatv(
              "c2tc_reinterpret_cast_with_repr{0}<{1}, {2}>({3}, {4}, {5})",
-             ownership, source_element, target, pointer,
+             ownership, ConvertPointeeType(from), target, pointer,
              source_repr.empty() ? "nullptr" : BorrowByteRepr(source_repr),
              target_repr.empty() ? "nullptr" : BorrowByteRepr(target_repr))
       .str();
@@ -644,15 +640,16 @@ std::string Emitter::ReadVariadicArgument(clang::QualType type,
   std::string reader;
   const bool function = type->isFunctionPointerType();
   if (function)
-    reader = "c2tc_va_get_function_value";
+    reader = "VaArg::function_value";
   else if (rules_.IsNativePointer(type))
     reader = "c2tc_va_get_raw<" + name + ">";
   else if (type->isVoidPointerType())
-    reader = "c2tc_va_get_any";
+    reader = "VaArg::pointer_value";
   else if (type->isPointerType())
     return BuildPointerCastCall(
         names_.context().VoidPtrTy, type, AccessReceiver::Temporary,
-        llvm::formatv("{0}<AnyPtr>({1}, c2tc_va_get_any)", take, cursor).str());
+        llvm::formatv("{0}<AnyPtr>({1}, VaArg::pointer_value)", take, cursor)
+            .str());
   else if (auto *record = type->getAsRecordDecl())
     reader = LayoutType(*record) + "::get_va_arg";
   else
@@ -989,7 +986,7 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
   // must evaluate all source arguments even when the body ignores some.
   const bool variadic = rule.usesVaArgs();
   const auto count = variadic ? rule.params.size() : source_args.size();
-  const bool direct = !variadic && rule.canCallDirectly(count);
+  const bool direct = rule.canCallDirectly(count, variadic);
   std::vector<rule_call::RuleBinding> bindings;
   std::vector<RuleArgument> arguments;
   if (!passthrough) {
@@ -1005,25 +1002,38 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "[C2TC-UNSUPPORTED] native pointer "
                                        "argument requires a boundary contract");
-      if (!direct) {
+      // Evaluate fixed arguments before building the pack. A single-use
+      // rule consumes these bindings, so they need neither clone nor discard.
+      if (!direct || variadic) {
         auto name = "__c2tc_arg_" + std::to_string(i);
         bindings.push_back(
             {llvm::formatv("{0} {1} = {2};", GetUnboxedTypeAsString(arg_type),
                            name, value)
                  .str(),
-             OwnsValue(arg_type) ? name : std::string()});
+             !direct && OwnsValue(arg_type) ? name : std::string()});
         value = std::move(name);
       }
       arguments.push_back({arg_type, std::move(value)});
     }
   }
   if (variadic) {
-    auto pack = EmitVariadicPack(source_args.drop_front(count), edits);
-    if (!pack)
-      return pack.takeError();
-    bindings.push_back({"FixedArray<VaArg> __c2tc_va_pack = " + *pack + ";",
-                        "__c2tc_va_pack"});
-    BindVaView(bindings);
+    support_.RequireHeader("va_args.th");
+    auto rest = source_args.drop_front(count);
+    if (rest.empty()) {
+      // An empty Slice still needs a live, non-null borrow.
+      bindings.push_back(
+          {"VaArg __c2tc_empty_va = VaArg::from_int(0);", "__c2tc_empty_va"});
+      bindings.push_back(
+          {"Slice<VaArg> __c2tc_va_view = { &_Const __c2tc_empty_va, 0 };", {}});
+    } else {
+      auto pack = EmitVariadicPack(rest, edits);
+      if (!pack)
+        return pack.takeError();
+      bindings.push_back({"FixedArray<VaArg> __c2tc_va_pack = " + *pack + ";",
+                          "__c2tc_va_pack"});
+      bindings.push_back({"Slice<VaArg> __c2tc_va_view = "
+                          "c2tc_fixed_slice(&_Const __c2tc_va_pack);", {}});
+    }
   }
   auto text = passthrough ? Compose(range, edits)
                           : ConvertIRFragment(rule.body, arguments, !direct);
@@ -1049,16 +1059,6 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
   if (!call->result_used && OwnsValue(type))
     *text = "c2tc_discard(" + *text + ")";
   return text;
-}
-
-void Emitter::BindVaView(std::vector<rule_call::RuleBinding> &bindings) {
-  support_.RequireHeader("va_args.th");
-  bindings.push_back(
-      {"VaArg __c2tc_empty_va = VaArg::from_int(0);", "__c2tc_empty_va"});
-  bindings.push_back({"Slice<VaArg> __c2tc_va_view = "
-                      "c2tc_va_pack_slice(&_Const __c2tc_va_pack, "
-                      "&_Const __c2tc_empty_va);",
-                      {}});
 }
 
 llvm::Expected<std::string>
@@ -1306,8 +1306,7 @@ Emitter::AccessOperands(const AccessInfo &access,
       return value.takeError();
     index = access.path == AccessPath::FixedArrayElement
                 ? "(size_t)(" + *value + ")"
-                : PointerOffset(*access.index, std::move(*value), false,
-                                access.check_index);
+                : PointerOffset(std::move(*value), false, access.check_index);
   }
   return std::pair(std::move(*place), std::move(index));
 }
@@ -1838,16 +1837,12 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
   return evaluate("__c2tc_field_value");
 }
 
-std::string Emitter::PointerOffset(const clang::Expr &expr, std::string value,
-                                   bool negate, bool check) {
+std::string Emitter::PointerOffset(std::string value, bool negate, bool check) {
   const auto sign = negate ? "-" : "";
   if (!check)
     return llvm::formatv("{0}(ptrdiff_t)({1})", sign, value).str();
   support_.RequireHeader("rc.th");
-  return llvm::formatv("c2tc_checked_offset<{0}, {1}>({2})",
-                       GetUnboxedTypeAsString(expr.getType()), negate,
-                       std::move(value))
-      .str();
+  return llvm::formatv("c2tc_checked_offset<{0}>({1})", negate, value).str();
 }
 
 std::string Emitter::OffsetPointer(const std::string &pointer,
@@ -2522,12 +2517,12 @@ Emitter::Update(const AccessInfo &access, const std::string &place,
   }
   if (auto *compound =
           clang::dyn_cast<clang::CompoundAssignOperator>(access.operation)) {
-    auto value = Operand(compound->getRHS(), edits);
+    auto *amount = compound->getRHS();
+    auto value = Operand(amount, edits);
     if (!value)
       return value.takeError();
-    auto *amount = compound->getRHS();
     rhs = pointer_update
-              ? PointerOffset(*amount, std::move(*value),
+              ? PointerOffset(std::move(*value),
                               compound->getOpcode() == clang::BO_SubAssign,
                               access.check_step)
               : std::move(*value);

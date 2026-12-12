@@ -276,8 +276,8 @@ _Safe int check_vector_parent(void) {
     }
     Ptr<int> first_values = c2tc_record_elements<SampleItem, int>(&_Const items, cell_record(), 16, FieldVec);
     Ptr<int> second_values = c2tc_record_elements<SampleItem, int>(&_Const second, cell_record(), 16, FieldVec);
-    Ptr<unsigned int> repr = c2tc_reinterpret_cast<int, unsigned int>(&_Const second_value);
-    Ptr<int> detail_repr = c2tc_reinterpret_cast<unsigned int, int>(&_Const detail);
+    Ptr<unsigned int> repr = c2tc_reinterpret_cast<unsigned int>(&_Const second_value);
+    Ptr<int> detail_repr = c2tc_reinterpret_cast<int>(&_Const detail);
     if (detail_repr.read() != 45 || !c2tc_position_equal(detail_repr.position(), detail.position())) return 56;
     if (items.storage().field != 128 || items.position().offset != 0 ||
         second_values.storage().field != 16 || second_values.position().offset != 0 ||
@@ -315,7 +315,7 @@ _Safe int check_vector_parent(void) {
         if (second_value.recover_parent(&_Const request, &_Mut result)) return 48;
         guard.deref()->vectors.get_mut(1)->value = 202;
     }
-    Ptr<SampleItem> parent = c2tc_reinterpret_cast<int, SampleItem>(&_Const second_value);
+    Ptr<SampleItem> parent = c2tc_reinterpret_cast<SampleItem>(&_Const second_value);
     Ptr<int> field = c2tc_field_ptr<SampleItem, int>(&_Const parent, cell_record(), 0);
     if (!parent.eq(&_Const second) || field.read() != 202) return 49;
 
@@ -396,7 +396,7 @@ _Safe int check_fixed_array_parent(int argc) {
         detail.control == left_first.storage().control || left_value.read() != 20 || left_detail.read() != 25 ||
         right_value.read() != 40 || left_first.read() != 10) return 60;
 
-    Ptr<int> detail_repr = c2tc_reinterpret_cast<unsigned int, int>(&_Const left_detail);
+    Ptr<int> detail_repr = c2tc_reinterpret_cast<int>(&_Const left_detail);
     right_value.write(41);
     detail_repr.write(26);
     if (left_detail.read() != 26 || left_value.read() != 20 || right_value.read() != 41 ||
@@ -419,9 +419,9 @@ _Safe int check_fixed_array_parent(int argc) {
         result.tag != PtrField || result.shape != FieldArray || result.field != 0 || result.offset != 1)
         return 64;
 
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const left_detail);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const left_detail);
     Ptr<unsigned char> start = bytes.offset_by(-12);
-    Ptr<SampleItem> recovered = c2tc_reinterpret_cast<unsigned char, SampleItem>(&_Const start);
+    Ptr<SampleItem> recovered = c2tc_reinterpret_cast<SampleItem>(&_Const start);
     Ptr<int> recovered_value = c2tc_field_ptr<SampleItem, int>(&_Const recovered, cell_record(), 0);
     if (!recovered.eq(&_Const left_second) || recovered_value.read() != 110 ||
         recovered_value.storage().control != detail.control) return 65;
@@ -455,7 +455,7 @@ _Safe int check_nested_fixed_array_parent(int argc) {
         Ptr<SampleItem> end = left.offset_by((ptrdiff_t)left.length());
         if (!end.eq(&_Const right)) return 67;
         Ptr<unsigned int> detail = c2tc_field_ptr<SampleItem, unsigned int>(&_Const end, cell_record(), 12);
-        Ptr<int> repr = c2tc_reinterpret_cast<unsigned int, int>(&_Const detail);
+        Ptr<int> repr = c2tc_reinterpret_cast<int>(&_Const detail);
         int result = repr.read();
         return result;
     }
@@ -475,7 +475,7 @@ _Safe int check_nested_fixed_array_parent(int argc) {
         left_value.read() != 110 || left_detail.read() != 115 || right_value.read() != 210 ||
         left_detail.position().offset != left_second.position().offset + 12) return 68;
 
-    Ptr<int> detail_repr = c2tc_reinterpret_cast<unsigned int, int>(&_Const left_detail);
+    Ptr<int> detail_repr = c2tc_reinterpret_cast<int>(&_Const left_detail);
     detail_repr.write(116);
     right_value.write(211);
     if (left_detail.read() != 116 || left_value.read() != 110 || right_value.read() != 211) return 69;
@@ -499,9 +499,9 @@ _Safe int check_nested_fixed_array_parent(int argc) {
         parent.control != left_array.control || parent.field != left_array.field ||
         parent.offset != 1 || parent.shape != FieldArray) return 72;
 
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const left_detail);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const left_detail);
     Ptr<unsigned char> start = bytes.offset_by(-12);
-    Ptr<SampleItem> recovered = c2tc_reinterpret_cast<unsigned char, SampleItem>(&_Const start);
+    Ptr<SampleItem> recovered = c2tc_reinterpret_cast<SampleItem>(&_Const start);
     Ptr<int> recovered_value = c2tc_field_ptr<SampleItem, int>(&_Const recovered, cell_record(), 0);
     if (!recovered.eq(&_Const left_second) || recovered.storage().control != left_array.control ||
         recovered_value.read() != 310 || recovered_value.storage().control != detail.control) return 73;
@@ -554,7 +554,7 @@ _Safe int main(int argc, char **argv) {
             unsigned int result = detail.read();
             return (int)result;
         }
-        Ptr<int> repr = c2tc_reinterpret_cast<unsigned int, int>(&_Const detail);
+        Ptr<int> repr = c2tc_reinterpret_cast<int>(&_Const detail);
         Ptr<Vec<SampleItem>> container = c2tc_field_ptr<Grid, Vec<SampleItem>>(&_Const base, grid_record(), 128);
         Vec<SampleItem> shorter = Vec<SampleItem>::new();
         shorter.push(cell(500));

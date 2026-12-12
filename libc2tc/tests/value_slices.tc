@@ -76,7 +76,7 @@ _Safe int pointer_slices(void) {
         Ptr<Ptr<unsigned char>> source = Ptr<Ptr<unsigned char>>::alloc_array(
             FixedArray<Ptr<unsigned char>>::from_vec(values));
         Ptr<Ptr<char>> view = c2tc_value_view_cast<Ptr<unsigned char>, Ptr<char>>(&_Const source,
-            c2tc_reinterpret_cast_owned<unsigned char, char>, c2tc_reinterpret_cast_owned<char, unsigned char>);
+            c2tc_reinterpret_cast_owned<char, unsigned char>, c2tc_reinterpret_cast_owned<unsigned char, char>);
         {
             PtrSliceBorrow<Ptr<char>> guard = PtrSliceBorrow<Ptr<char>>::new(&_Const view, 2, 1);
             SliceMut<Ptr<char>> slice = guard.slice_mut();

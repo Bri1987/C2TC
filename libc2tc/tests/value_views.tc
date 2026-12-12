@@ -2,7 +2,7 @@
 
 _Safe Ptr<Ptr<T>> pointer_view<S, T>(const Ptr<Ptr<S>> *_Borrow source) {
     return c2tc_value_view_cast<Ptr<S>, Ptr<T>>(source,
-        c2tc_reinterpret_cast_owned<S, T>, c2tc_reinterpret_cast_owned<T, S>);
+        c2tc_reinterpret_cast_owned<T, S>, c2tc_reinterpret_cast_owned<S, T>);
 }
 
 _Safe static StrongPtr<Ptr<char>> escape_view_root(const Value<unsigned char> *_Borrow target) {

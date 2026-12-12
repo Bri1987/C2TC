@@ -3,9 +3,11 @@ TRUSTC_CLANG ?= $(ROOT)/../llvm-project/build/bin/clang
 LIBTC ?= $(ROOT)/../llvm-project/libtc
 PYTHON ?= python3
 CFLAGS ?= -g -O0
-override CFLAGS += -I"$(ROOT)/libc2tc-macros/include"
+override CFLAGS += -I"$(ROOT)/libc2tc-macros/include" \
+    -I"$(LIBTC)/src/raw_table" -I"$(LIBTC)/src/hash" -I"$(LIBTC)/src/result"
 RUNTIME_SOURCES := "$(ROOT)/libc2tc/src/field.tc" "$(ROOT)/libc2tc/src/heap_owner.tc" \
-    "$(ROOT)/libc2tc/src/reinterpret.tc" "$(ROOT)/libc2tc/src/void.tc"
+    "$(ROOT)/libc2tc/src/reinterpret.tc" "$(ROOT)/libc2tc/src/void.tc" \
+    "$(LIBTC)/src/raw_table/raw_table.tc" "$(LIBTC)/src/hash/sip.tc"
 STDIO_RUNTIME_SOURCES := $(RUNTIME_SOURCES) \
     "$(ROOT)/libc2tc/src/alloc.tc" "$(ROOT)/libc2tc/src/compat.tc" \
     "$(ROOT)/libc2tc/src/static_storage.tc" "$(ROOT)/libc2tc/src/io.tc" \

@@ -144,7 +144,7 @@ _Safe int refcount_socketpair(int a0, int a1, int a2, Ptr<int> a3) {
     Ptr<int> error = cpp2rust_errno();
     int previous = error.read(), failure, result;
     {
-        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const a3);
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const a3);
         StrongPtr<unsigned char> root = bytes.upgrade();
         ByteSliceBorrow<unsigned char> guard = ByteSliceBorrow<unsigned char>::new(&_Const root, 2 * sizeof(int), true, 0);
         _Unsafe {

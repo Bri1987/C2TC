@@ -14,8 +14,8 @@ _Safe int check(void) {
     unsigned raw[3] = {1, 99, 3};
     Ptr<unsigned> source = Ptr<unsigned>::alloc_array(c2tc_fixed_array<unsigned, 3>(&_Const raw));
     Ptr<unsigned> view = c2tc_value_view_cast<unsigned, unsigned>(&_Const source, convert_read, convert_write);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned, unsigned char>(&_Const view);
-    Ptr<unsigned> words = c2tc_reinterpret_cast<unsigned char, unsigned>(&_Const bytes);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const view);
+    Ptr<unsigned> words = c2tc_reinterpret_cast<unsigned>(&_Const bytes);
     if (words.read() != ~1u) return 1;
     _Unsafe if (reads != 1 || writes != 0) return 2;
     unsigned pattern = 0x01020304;
@@ -53,7 +53,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 1) { int result = check(); return result; }
     Ptr<unsigned> source = Ptr<unsigned>::alloc(1);
     Ptr<unsigned> view = c2tc_value_view_cast<unsigned, unsigned>(&_Const source, convert_read, convert_write);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned, unsigned char>(&_Const view);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const view);
     if (argc == 2) {
         StrongPtr<unsigned char> root = bytes.upgrade();
         BorrowRef<unsigned char> guard = root.borrow();
@@ -72,7 +72,7 @@ _Safe int main(int argc, char **argv) {
         unsigned char illegal = bytes.read_at(sizeof(unsigned));
     } else if (argc == 7) {
         Ptr<double> wide = c2tc_value_view_cast<unsigned, double>(&_Const source, widen, narrow);
-        Ptr<unsigned char> incompatible = c2tc_reinterpret_cast<double, unsigned char>(&_Const wide);
+        Ptr<unsigned char> incompatible = c2tc_reinterpret_cast<unsigned char>(&_Const wide);
     } else if (argc == 8) {
         C2TCByteRepr<Ptr<unsigned>> repr =
             c2tc_byte_repr_ops<C2TCPointerByteRepr<unsigned, C2TCScalarByteRepr<unsigned>>>();

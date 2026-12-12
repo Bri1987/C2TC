@@ -45,7 +45,7 @@ static _Safe int c2tc_native_asprintf(Ptr<Ptr<char>> out, const char *_Borrow fm
 // 不用整块分配长度充当剩余容量，也不把未检查的目标交给 vsprintf。
 __attribute__((format(printf, 2, 3), unused))
 static _Safe int c2tc_native_sprintf(Ptr<char> out, const char *_Borrow fmt, ...) {
-    Vec<char> formatted = Vec<char>::new();
+    Vec<unsigned char> formatted = Vec<unsigned char>::new();
     int result;
     _Unsafe {
         char *raw = nullptr;
@@ -55,17 +55,14 @@ static _Safe int c2tc_native_sprintf(Ptr<char> out, const char *_Borrow fmt, ...
         va_end(ap);
         size_t length;
         _Safe { length = result >= 0 && raw != nullptr ? (size_t)result + 1 : 0; }
-        Vec<char> adopted = c2tc_vec_adopt<char>(raw, length, length);
-        _Safe { safe_swap<Vec<char>>(&_Mut formatted, &_Mut adopted); }
+        Vec<unsigned char> adopted = c2tc_vec_adopt<unsigned char>((unsigned char *)raw, length, length);
+        _Safe { safe_swap<Vec<unsigned char>>(&_Mut formatted, &_Mut adopted); }
     }
     if (result >= 0) {
         size_t length = formatted.length();
         if (length == 0) c2tc_fail("successful sprintf returned no buffer");
-        StrongPtr<char> root = out.upgrade();
-        ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const root, length, 1, 0);
-        char *_Borrow target = guard.write_data();
-        const char *_Borrow source = formatted.get(0);
-        _Unsafe __builtin_memcpy((char *)target, (const char *)source, length);
+        Slice<unsigned char> bytes = { formatted.get(0), length };
+        out.write_c_bytes(bytes);
     }
     return result;
 }

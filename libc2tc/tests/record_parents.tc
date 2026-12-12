@@ -30,7 +30,7 @@ _Safe int check_nonparents(void) {
         struct PtrParentRequest request = { c2tc_field_type_token<SliceRecord>, second.position(), 32 };
         struct PtrStorage result = {0};
         if (data.recover_parent(&_Const request, &_Mut result) || native.recover_parent(&_Const request, &_Mut result)) return 7;
-        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const data);
+        Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const data);
         if (bytes.recover_parent(&_Const request, &_Mut result)) return 8;
     }
     return 0;
@@ -39,9 +39,9 @@ _Safe int check_nonparents(void) {
 _Safe int main(int argc, char **argv) {
     Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<signed char> field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const owner, record(), 4);
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const field);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const field);
     Ptr<unsigned char> begin = bytes.offset_by(-4);
-    Ptr<SliceRecord> parent = c2tc_reinterpret_cast<unsigned char, SliceRecord>(&_Const begin);
+    Ptr<SliceRecord> parent = c2tc_reinterpret_cast<SliceRecord>(&_Const begin);
     if (parent.element_size() != 32) return 1;
     Ptr<signed char> first = c2tc_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 0);
     if (first.read() != 7) return 2;
@@ -53,7 +53,7 @@ _Safe int main(int argc, char **argv) {
     Ptr<unsigned char> layered_begin = layered.offset_by(-4);
     {
         RefMut<SliceRecord> guard = owner.deref()->borrow_mut();
-        Ptr<SliceRecord> converted = c2tc_reinterpret_cast<unsigned char, SliceRecord>(&_Const layered_begin);
+        Ptr<SliceRecord> converted = c2tc_reinterpret_cast<SliceRecord>(&_Const layered_begin);
         if (!c2tc_position_equal(converted.position(), parent.position())) return 3;
         guard.deref()->first = 13;
     }
@@ -63,7 +63,7 @@ _Safe int main(int argc, char **argv) {
     {
         Value<SliceRecord> local = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
         Ptr<signed char> local_field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const local, record(), 0);
-        Ptr<SliceRecord> next = c2tc_reinterpret_cast<signed char, SliceRecord>(&_Const local_field);
+        Ptr<SliceRecord> next = c2tc_reinterpret_cast<SliceRecord>(&_Const local_field);
         safe_swap<Ptr<SliceRecord>>(&_Mut stale, &_Mut next);
     }
     if (record_drops != 1 || stale.is_alive()) return 5;

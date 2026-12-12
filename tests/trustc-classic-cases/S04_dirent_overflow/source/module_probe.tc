@@ -16,14 +16,14 @@ typedef uint64_t kc_ino_t;
 // 只补测试入口. original/ 中的业务源码与原项目逐字节一致.
 
 _Owned struct kc_dirent {
-  _Public : unsigned long long ino;
+  _Public : uint64_t ino;
   unsigned int flags;
   FixedArray<char> name;
   __attribute__((always_inline)) ~kc_dirent(kc_dirent this) {}
 };
 
 #define __c2tc_field_kc_dirent_ino(F)                                                          \
-  F((unsigned long long), ino, 0, 8, (((unsigned long long)0)), (this->ino), Leaf, ())
+  F((uint64_t), ino, 0, 8, (((uint64_t)0)), (this->ino), Leaf, ())
 #define __c2tc_field_kc_dirent_flags(F)                                                        \
   F((unsigned int), flags, 8, 4, (((unsigned int)0)), (this->flags), Leaf, ())
 #define __c2tc_field_kc_dirent_name(F)                                                         \
@@ -39,14 +39,14 @@ C2TC_DEFINE_CLONE((kc_dirent), __c2tc_fields_kc_dirent)
 C2TC_DEFINE_RECORD((kc_dirent), 64, __c2tc_fields_kc_dirent_search)
 
 _Owned struct kc_dirent_view {
-  _Public : unsigned long long ino;
+  _Public : uint64_t ino;
   unsigned int flags;
   Ptr<char> name;
   __attribute__((always_inline)) ~kc_dirent_view(kc_dirent_view this) {}
 };
 
 #define __c2tc_field_kc_dirent_view_ino(F)                                                     \
-  F((unsigned long long), ino, 0, 8, (((unsigned long long)0)), (this->ino), Leaf, ())
+  F((uint64_t), ino, 0, 8, (((uint64_t)0)), (this->ino), Leaf, ())
 #define __c2tc_field_kc_dirent_view_flags(F)                                                   \
   F((unsigned int), flags, 8, 4, (((unsigned int)0)), (this->flags), Leaf, ())
 #define __c2tc_field_kc_dirent_view_name(F)                                                    \
@@ -84,8 +84,8 @@ C2TC_DECLARE_RECORD_BYTE_REPR(__c2tc_layout_kc_dirent_wire_header_3872)
 #endif
 
 #define __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_ino(F)                           \
-  F((unsigned long long), ino, 0, 8, (((unsigned long long)0)), (this->ino), Leaf,             \
-    (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long long>>()))
+  F((uint64_t), ino, 0, 8, (((uint64_t)0)), (this->ino), Leaf,                                 \
+    (c2tc_byte_repr_ops<C2TCScalarByteRepr<uint64_t>>()))
 #define __c2tc_field___c2tc_layout_kc_dirent_wire_header_3872_name_len(F)                      \
   F((unsigned short), name_len, 8, 2, (((unsigned short)0)), (this->name_len), Leaf,           \
     (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned short>>()))
@@ -109,7 +109,7 @@ C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER(__c2tc_layout_kc_dirent_wire_header_3872)
 _Safe static size_t dirent_name_len_0(Ptr<char> name) {
   size_t n = 0;
   while ((!((name).is_null())) &&
-         (name).read_at(c2tc_checked_offset<unsigned long, false>(n)) != '\0' && n < 48 * 4u) {
+         (name).read_at(c2tc_checked_offset<false>(n)) != '\0' && n < 48 * 4u) {
     n++;
   }
   unsigned long __c2tc_return_0 = n;
@@ -129,9 +129,9 @@ _Safe int kc_dirent_init(Ptr<kc_dirent> entry, kc_ino_t ino, Ptr<char> name, uns
   }
 
   {
-    unsigned long long __c2tc_rhs = ino;
+    uint64_t __c2tc_rhs = ino;
     C2TC_WITH_MUT((kc_dirent), &_Const(entry), __c2tc_record, {
-      unsigned long long *_Borrow __c2tc_slot = &_Mut __c2tc_record->ino;
+      uint64_t *_Borrow __c2tc_slot = &_Mut __c2tc_record->ino;
       *__c2tc_slot = __c2tc_rhs;
     });
   }
@@ -171,7 +171,7 @@ _Safe size_t kc_dirent_wire_size(Ptr<kc_dirent_view> view) {
 }
 
 C2TC_DEFINE_FIELD_PLACE(__c2tc_field_kc_dirent_view_3334_ino, (kc_dirent_view),
-                        (unsigned long long), ino)
+                        (uint64_t), ino)
 _Safe int kc_dirent_pack(Ptr<kc_dirent_view> view, Ptr<unsigned char> out, size_t out_len) {
   if ((view).is_null() ||
       c2tc_ptr_is_null_owned<Ptr<char>>(__c2tc_field_kc_dirent_view_3334_name_read(&_Const(view))) ||
@@ -210,7 +210,7 @@ _Safe int kc_dirent_pack(Ptr<kc_dirent_view> view, Ptr<unsigned char> out, size_
     c2tc_discard<AnyPtr>(refcount_memcpy(
         c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
             c2tc_ptr_offset_by_owned<unsigned char>((out).offset_by((ptrdiff_t)(((unsigned long)16))),
-                                           c2tc_checked_offset<unsigned long, false>(name_len)),
+                                           c2tc_checked_offset<false>(name_len)),
             (ptrdiff_t)(1))),
         c2tc_ptr_to_any_default_owned<Ptr<unsigned int>>(Ptr<unsigned int>::from_stack_single(&_Const(tag))),
         ((unsigned long)4)));
@@ -255,8 +255,8 @@ _Safe static void dirent_write_xattr_tail_1(Ptr<unsigned char> record, size_t he
   c2tc_discard<AnyPtr>(refcount_memcpy(
       c2tc_ptr_to_any_default_owned<Ptr<unsigned char>>(c2tc_ptr_offset_by_owned<unsigned char>(
           c2tc_ptr_offset_by_owned<unsigned char>(
-              (record).offset_by(c2tc_checked_offset<unsigned long, false>(header)),
-              c2tc_checked_offset<unsigned long, false>(name_len)),
+              (record).offset_by(c2tc_checked_offset<false>(header)),
+              c2tc_checked_offset<false>(name_len)),
           (ptrdiff_t)(1u))),
       c2tc_ptr_to_any_default_owned<Ptr<unsigned int>>(Ptr<unsigned int>::from_stack_single(&_Const(tag))),
       ((unsigned long)4)));

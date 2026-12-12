@@ -340,7 +340,7 @@ _Safe static int check_projection_lifetime(void) {
             Ptr<int> field = c2tc_value_field_ptr<Frame, int>(&_Const owner, frame_record(), 0);
             Ptr<int> alias = field.clone();
             if (owner.weak_ref_count() != 1 || alias.read() != 10) return 25;
-            Ptr<unsigned int> bytes = c2tc_reinterpret_cast<int, unsigned int>(&_Const alias);
+            Ptr<unsigned int> bytes = c2tc_reinterpret_cast<unsigned int>(&_Const alias);
             if (!bytes.is_reinterpreted()) return 26;
             safe_swap<Ptr<unsigned int>>(&_Mut view, &_Mut bytes);
         }
@@ -450,9 +450,9 @@ _Safe int check_adjacent_arrays(int argc) {
         left.length() != 2 || right.length() != 3 || left_decay.length() != 2 || right_decay.length() != 3) return 60;
 
     Ptr<int> left_end = left.offset_by((ptrdiff_t)left.length());
-    Ptr<unsigned char> left_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const left_decay);
-    Ptr<unsigned char> right_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const right);
-    Ptr<unsigned char> left_byte_end = c2tc_reinterpret_cast<int, unsigned char>(&_Const left_end);
+    Ptr<unsigned char> left_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const left_decay);
+    Ptr<unsigned char> right_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const right);
+    Ptr<unsigned char> left_byte_end = c2tc_reinterpret_cast<unsigned char>(&_Const left_end);
     if (!left_end.eq(&_Const right) || !left_byte_end.eq(&_Const right_bytes) ||
         left_byte_end.byte_offset() != left_byte_end.view_range().length) return 61;
     if (argc == 18) { int result = left_end.read(); return result; }
@@ -470,8 +470,8 @@ _Safe int check_adjacent_arrays(int argc) {
 
     Ptr<int> last_left = left_decay.offset_by(1);
     Ptr<int> middle_right = right.offset_by(1);
-    Ptr<unsigned int> left_word = c2tc_reinterpret_cast<int, unsigned int>(&_Const last_left);
-    Ptr<unsigned int> right_word = c2tc_reinterpret_cast<int, unsigned int>(&_Const middle_right);
+    Ptr<unsigned int> left_word = c2tc_reinterpret_cast<unsigned int>(&_Const last_left);
+    Ptr<unsigned int> right_word = c2tc_reinterpret_cast<unsigned int>(&_Const middle_right);
     if (left_word.read() != 11 || right_word.read() != 21 ||
         !c2tc_position_equal(left_word.position(), last_left.position()) ||
         !c2tc_position_equal(right_word.position(), middle_right.position())) return 65;
@@ -482,8 +482,8 @@ _Safe int check_adjacent_arrays(int argc) {
 
     Ptr<unsigned char> left_start = left_bytes.offset_by(-LeftArrayOffset);
     Ptr<unsigned char> right_start = right_bytes.offset_by(-RightArrayOffset);
-    Ptr<AdjacentArrays> left_parent = c2tc_reinterpret_cast<unsigned char, AdjacentArrays>(&_Const left_start);
-    Ptr<AdjacentArrays> right_parent = c2tc_reinterpret_cast<unsigned char, AdjacentArrays>(&_Const right_start);
+    Ptr<AdjacentArrays> left_parent = c2tc_reinterpret_cast<AdjacentArrays>(&_Const left_start);
+    Ptr<AdjacentArrays> right_parent = c2tc_reinterpret_cast<AdjacentArrays>(&_Const right_start);
     if (!left_parent.eq(&_Const base) || !right_parent.eq(&_Const base) ||
         left_parent.storage().tag != PtrStackSingle || right_parent.storage().tag != PtrStackSingle ||
         left_parent.element_size() != AdjacentArraysSize || right_parent.element_size() != AdjacentArraysSize) return 67;
@@ -519,9 +519,9 @@ _Safe int check_nested_array_coordinates(int argc) {
         left.length() != 2 || right.length() != 3 || left.read() != 110 || right.read() != 120) return 69;
 
     Ptr<int> left_end = left.offset_by((ptrdiff_t)left.length());
-    Ptr<unsigned char> left_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const left);
-    Ptr<unsigned char> right_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const right);
-    Ptr<unsigned char> left_end_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const left_end);
+    Ptr<unsigned char> left_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const left);
+    Ptr<unsigned char> right_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const right);
+    Ptr<unsigned char> left_end_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const left_end);
     if (!left_end.eq(&_Const right) || !left_end_bytes.eq(&_Const right_bytes) ||
         left_end_bytes.byte_offset() != left_end_bytes.view_range().length) return 70;
     if (argc == 22) { unsigned char result = left_end_bytes.read(); return (int)result; }
@@ -537,8 +537,8 @@ _Safe int check_nested_array_coordinates(int argc) {
 
     Ptr<int> left_second = left.offset_by(1);
     Ptr<int> right_second = right.offset_by(1);
-    Ptr<unsigned int> left_word = c2tc_reinterpret_cast<int, unsigned int>(&_Const left_second);
-    Ptr<unsigned int> right_word = c2tc_reinterpret_cast<int, unsigned int>(&_Const right_second);
+    Ptr<unsigned int> left_word = c2tc_reinterpret_cast<unsigned int>(&_Const left_second);
+    Ptr<unsigned int> right_word = c2tc_reinterpret_cast<unsigned int>(&_Const right_second);
     if (left_word.read() != 111 || right_word.read() != 121 ||
         !c2tc_position_equal(left_word.position(), left_second.position()) ||
         !c2tc_position_equal(right_word.position(), right_second.position())) return 73;
@@ -549,8 +549,8 @@ _Safe int check_nested_array_coordinates(int argc) {
 
     Ptr<unsigned char> left_start = left_bytes.offset_by(-LeftArrayOffset);
     Ptr<unsigned char> right_start = right_bytes.offset_by(-RightArrayOffset);
-    Ptr<AdjacentArrays> left_parent = c2tc_reinterpret_cast<unsigned char, AdjacentArrays>(&_Const left_start);
-    Ptr<AdjacentArrays> right_parent = c2tc_reinterpret_cast<unsigned char, AdjacentArrays>(&_Const right_start);
+    Ptr<AdjacentArrays> left_parent = c2tc_reinterpret_cast<AdjacentArrays>(&_Const left_start);
+    Ptr<AdjacentArrays> right_parent = c2tc_reinterpret_cast<AdjacentArrays>(&_Const right_start);
     if (!left_parent.eq(&_Const record) || !right_parent.eq(&_Const record) ||
         left_parent.storage().tag != PtrStackArray || right_parent.storage().tag != PtrStackArray ||
         left_parent.get_offset() != 1 || right_parent.get_offset() != 1) return 75;
@@ -619,9 +619,9 @@ _Safe int check_nested_field_and_vec_coordinates(void) {
         member.position().offset != CoordinateRowSize + CoordinateInner + 4 || member.length() != 1 ||
         member.read() != 102 || !projection->base.eq(&_Const inner) ||
         !member.eq(&_Const alias) || member_storage.control == alias.storage().control) return 77;
-    Ptr<unsigned char> member_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const member);
+    Ptr<unsigned char> member_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const member);
     Ptr<unsigned char> inner_start = member_bytes.offset_by(-4);
-    Ptr<struct Pair> restored = c2tc_reinterpret_cast<unsigned char, struct Pair>(&_Const inner_start);
+    Ptr<struct Pair> restored = c2tc_reinterpret_cast<struct Pair>(&_Const inner_start);
     Ptr<int> restored_member = c2tc_field_ptr<struct Pair, int>(&_Const restored, pair_record(), 4);
     if (!restored.eq(&_Const inner) || restored.storage().control != inner.storage().control ||
         restored_member.read() != 102) return 78;
@@ -638,7 +638,7 @@ _Safe int check_nested_field_and_vec_coordinates(void) {
         a.root != b.root || a.region == b.region || a.offset != 0 || b.offset != 0 ||
         !left_alias.eq(&_Const left) || left.read() != 110 || right.read() != 120) return 79;
 
-    Ptr<unsigned int> right_view = c2tc_reinterpret_cast<int, unsigned int>(&_Const right);
+    Ptr<unsigned int> right_view = c2tc_reinterpret_cast<unsigned int>(&_Const right);
     Ptr<unsigned int> right_second = right_view.offset_by(1);
     if (!c2tc_position_equal(right_view.position(), b) || right_second.position().offset != sizeof(int) ||
         !c2tc_position_equal(right_view.source_range().begin, b) || right_view.source_range().length != 2 * sizeof(int) ||
@@ -692,10 +692,10 @@ _Safe int check_flexible_tail_coordinate(void) {
     struct PtrStorage storage = tail.storage();
     if (storage.tag != PtrNested || storage.shape != FieldArray || storage.field != sizeof(int) ||
         tail.position().offset != sizeof(int) || tail.length() != 2 || tail.read_at(1) != 12) return 82;
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const tail);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const tail);
     if (!c2tc_position_equal(bytes.position(), tail.position()) || bytes.length() != 2 * sizeof(int)) return 83;
     Ptr<unsigned char> start = bytes.offset_by(-(ptrdiff_t)sizeof(int));
-    Ptr<CoordinateTail> restored = c2tc_reinterpret_cast<unsigned char, CoordinateTail>(&_Const start);
+    Ptr<CoordinateTail> restored = c2tc_reinterpret_cast<CoordinateTail>(&_Const start);
     Ptr<int> header = c2tc_field_ptr<CoordinateTail, int>(&_Const restored, layout, 0);
     if (!restored.eq(&_Const base) || restored.element_size() != sizeof(int) || header.read() != 7) return 84;
     return 0;

@@ -92,42 +92,41 @@ _Safe static _Bool c2tc_address_word(const AnyPtrState *_Borrow state) {
         state->matches_type_token(c2tc_any_type_token<uintptr_t>);
 }
 
+// 空范围不访问存储。非空范围先排除空指针，再由状态选择类型化操作或字节视图。
+_Safe const AnyPtrState *_Borrow AnyPtr::require_state(const This *_Borrow this) {
+    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
+    if (state == nullptr) c2tc_fail("Cannot access an object through a null pointer.");
+    return state;
+}
+
 _Safe void AnyPtr::memcpy(const This *_Borrow this, const AnyPtr *_Borrow src, size_t length) {
-    const AnyPtrState *_Borrow _Nullable dst = this->borrow_state();
-    const AnyPtrState *_Borrow _Nullable source = src->borrow_state();
-    if (dst != nullptr && source != nullptr) {
-        if (length == sizeof(uintptr_t)) {
-            if (source->has_slots() && c2tc_address_word(dst)) {
-                Ptr<AnyPtr> slot = source->as_slots();
-                AnyPtr value = slot.read();
-                Ptr<uintptr_t> word = c2tc_any_recover_checked<uintptr_t>(dst);
-                word.write(value.to_int());
-                return;
-            }
-            if (dst->has_slots() && c2tc_address_word(source)) {
-                Ptr<uintptr_t> word = c2tc_any_recover_checked<uintptr_t>(source);
-                Ptr<AnyPtr> slot = dst->as_slots();
-                slot.write(AnyPtr::from_int(word.read()));
-                return;
-            }
+    if (length == 0) return;
+    const AnyPtrState *_Borrow dst = this->require_state();
+    const AnyPtrState *_Borrow source = src->require_state();
+    if (length == sizeof(uintptr_t)) {
+        if (source->has_slots() && c2tc_address_word(dst)) {
+            Ptr<AnyPtr> slot = source->as_slots();
+            AnyPtr value = slot.read();
+            Ptr<uintptr_t> word = c2tc_any_recover_checked<uintptr_t>(dst);
+            word.write(value.to_int());
+            return;
         }
-        dst->memcpy(source, length);
-        return;
+        if (dst->has_slots() && c2tc_address_word(source)) {
+            Ptr<uintptr_t> word = c2tc_any_recover_checked<uintptr_t>(source);
+            Ptr<AnyPtr> slot = dst->as_slots();
+            slot.write(AnyPtr::from_int(word.read()));
+            return;
+        }
     }
-    Ptr<unsigned char> left = this->as_bytes(), right = src->as_bytes();
-    left.memcpy(&_Const right, length);
+    dst->memcpy(source, length);
 }
 _Safe void AnyPtr::memset(const This *_Borrow this, unsigned char value, size_t length) {
-    const AnyPtrState *_Borrow _Nullable state = this->borrow_state();
-    if (state != nullptr) { state->memset(value, length); return; }
-    Ptr<unsigned char> bytes = this->as_bytes(); bytes.memset(value, length);
+    if (length == 0) return;
+    this->require_state()->memset(value, length);
 }
 _Safe int AnyPtr::memcmp(const This *_Borrow this, const AnyPtr *_Borrow other, size_t length) {
-    const AnyPtrState *_Borrow _Nullable left = this->borrow_state();
-    const AnyPtrState *_Borrow _Nullable right = other->borrow_state();
-    if (left != nullptr && right != nullptr) return left->memcmp(right, length);
-    Ptr<unsigned char> a = this->as_bytes(), b = other->as_bytes();
-    int result = a.memcmp(&_Const b, length); return result;
+    if (length == 0) return 0;
+    return this->require_state()->memcmp(other->require_state(), length);
 }
 
 // 已公开存储的数值坐标通过弱视图恢复权限；未登记的整数只保留为无访问权限的哨兵。

@@ -214,7 +214,7 @@ _Safe static int c2tc_vformat_piece(struct C2TCVOutput out,
             c2tc_fail("[C2TC-UNSUPPORTED] vsnprintf does not support wide string output.");
         case 'p': {
             if (spec->length != VFormatDefault) c2tc_fail("vsnprintf: invalid percent-p length");
-            AnyPtr pointer = c2tc_va_arg<AnyPtr>(arguments, c2tc_va_get_any);
+            AnyPtr pointer = c2tc_va_arg<AnyPtr>(arguments, VaArg::pointer_value);
             void *address = c2tc_any_pointer_value(&_Const pointer);
             return c2tc_vformat_emit<void *>(out, format, spec, address);
         }

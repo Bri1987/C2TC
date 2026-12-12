@@ -36,11 +36,11 @@ _Safe int check_projected(void) {
     Ptr<signed char> vec = c2tc_vec_decay<signed char>(&_Const container);
     vec.write('v'); vec.write_at(1, 0);
     if (vec.c_str_length() != 1) return 4;
-    Ptr<unsigned char> view = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const field);
+    Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned char>(&_Const field);
     Vec<unsigned char> bytes = view.to_c_bytes();
     if (bytes.length() != 1 || *bytes.get(0) != 'a' || owner.strong_ref_count() != 1) return 5;
     Ptr<unsigned int> scalar = Ptr<unsigned int>::alloc(65);
-    Ptr<signed char> snapshot = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const scalar);
+    Ptr<signed char> snapshot = c2tc_reinterpret_cast<signed char>(&_Const scalar);
     int value = c2tc_ptr_with_c_str<signed char, int, int>(&_Const snapshot, first_byte, &_Mut context);
     scalar.delete();
     return value == 'A' ? 0 : 31;
@@ -49,7 +49,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 1) return check_projected();
     if (argc >= 13) {
         Ptr<unsigned int> scalar = Ptr<unsigned int>::alloc(65);
-        Ptr<signed char> text = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const scalar);
+        Ptr<signed char> text = c2tc_reinterpret_cast<signed char>(&_Const scalar);
         if (argc == 13) {
             FreeContext release = { .source = scalar.clone() };
             int result = c2tc_ptr_with_c_str<signed char, int, FreeContext>(&_Const text, release_snapshot, &_Mut release);
@@ -75,7 +75,7 @@ _Safe int main(int argc, char **argv) {
     }
     if (argc == 6) {
         Ptr<unsigned int> scalar = Ptr<unsigned int>::alloc(0x41414141);
-        Ptr<signed char> text = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const scalar); size_t length = text.c_str_length(); return (int)length;
+        Ptr<signed char> text = c2tc_reinterpret_cast<signed char>(&_Const scalar); size_t length = text.c_str_length(); return (int)length;
     }
     if (argc <= 9) {
         Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
@@ -95,7 +95,7 @@ _Safe int main(int argc, char **argv) {
     }
     Value<signed char> zero = Value<signed char>::new(RefCell<signed char>::new(0));
     Ptr<signed char> source = Ptr<signed char>::from_stack_single(&_Const zero);
-    Ptr<char> input_text = c2tc_reinterpret_cast<signed char, char>(&_Const source);
+    Ptr<char> input_text = c2tc_reinterpret_cast<char>(&_Const source);
     Ptr<char> copy = refcount_strdup(input_text);
     if (argc == 10) return 0; // NUL 也必须有一字节实际拥有者。
     copy.delete();

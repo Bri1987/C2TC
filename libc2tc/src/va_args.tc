@@ -1,9 +1,10 @@
 #include "va_args.th"
 
-// 未选中的拥有型分支保持 None。
+// kind 区分空指针实参与非指针实参。两者都不持有控制块。
 _Safe VaArg VaArg::empty(enum C2TCVaArgKind kind) {
     VaArg result = { .kind = kind, .signed_value = 0, .unsigned_value = 0, .float_value = 0,
-        .raw = nullptr, .pointer = Option<AnyPtr>::None(), .record = Option<C2TCSliceStrong>::None(), .function = Option<C2TCByteValue>::None() };
+        .raw = nullptr, .pointer = AnyPtr::default_ptr(),
+        .record = Option<C2TCSliceStrong>::None(), .function = Option<C2TCByteValue>::None() };
     return result;
 }
 _Safe VaArg VaArg::from_int(int32_t value) { VaArg result = VaArg::empty(VaInt); result.signed_value = value; return result; }
@@ -14,7 +15,7 @@ _Safe VaArg VaArg::from_float(long double value) { VaArg result = VaArg::empty(V
 _Safe VaArg VaArg::from_raw(void *value) { VaArg result = VaArg::empty(VaRawPtr); result.raw = value; return result; }
 _Safe VaArg VaArg::from_any(AnyPtr value) {
     VaArg result = VaArg::empty(VaPtr);
-    c2tc_option_insert<AnyPtr>(&_Mut result.pointer, value);
+    safe_swap<AnyPtr>(&_Mut result.pointer, &_Mut value);
     return result;
 }
 _Safe VaArg VaArg::from_record(C2TCSliceStrong value) {
@@ -43,15 +44,10 @@ _Safe VaArg VaArg::clone(const This *_Borrow this) {
 // 只复制 AnyPtr 的 Rc，内部 Ptr 仍为弱访问。
 _Safe AnyPtr VaArg::pointer_value(const This *_Borrow this) {
     // 种类不符是源 C 的 va_arg UB；按空指针负载返回，后续访问仍由受检 Ptr 拒绝。
-    if (this->kind != VaPtr || this->pointer.is_none())
-        return AnyPtr::default_ptr();
-    const AnyPtr *_Borrow pointer = c2tc_option_ref<AnyPtr>(&_Const this->pointer);
-    AnyPtr result = pointer->clone(); return result;
+    if (this->kind != VaPtr) return AnyPtr::default_ptr();
+    AnyPtr result = this->pointer.clone(); return result;
 }
 
-_Safe AnyPtr c2tc_va_get_any(const VaArg *_Borrow value) {
-    return value->pointer_value();
-}
 _Safe VaArg VaArg::from_function(C2TCByteValue value) {
     VaArg result = VaArg::empty(VaFunction);
     c2tc_option_insert<C2TCByteValue>(&_Mut result.function, value);

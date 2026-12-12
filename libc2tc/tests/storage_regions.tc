@@ -43,7 +43,7 @@ _Safe int main(int argc, char **argv) {
     if (first_bits.bits() == second_bits.bits() || first_bits.bits() != again_bits.bits()) return 25;
     Ptr<int> end = first.offset_by(2);
     if (!same_range(end.source_range(), range)) return 3;
-    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const first);
+    Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const first);
     AnyPtr erased = second.to_any();
     if (!same_range(bytes.source_range(), range) || erased.source_range().length != 2 * sizeof(int)) return 4;
     size_t address = first.to_int();
@@ -90,7 +90,7 @@ _Safe int main(int argc, char **argv) {
     if (!through_field.eq(&_Const direct) || direct.source_range().length != 2 ||
         direct.position().region == tail.position().region) return 9;
     Ptr<signed char> record_start = tail.offset_by(-4);
-    Ptr<SliceRecord> recovered = c2tc_reinterpret_cast<signed char, SliceRecord>(&_Const record_start);
+    Ptr<SliceRecord> recovered = c2tc_reinterpret_cast<SliceRecord>(&_Const record_start);
     if (!c2tc_position_equal(recovered.position(), record_item.position())) return 10;
 
     unsigned stable_weaks = owner.weak_ref_count();
@@ -132,7 +132,7 @@ _Safe int main(int argc, char **argv) {
 
     Ptr<Vec<int>> heap_owner = Ptr<Vec<int>>::alloc(numbers(51));
     Ptr<int> heap = c2tc_vec_decay<int>(&_Const heap_owner);
-    Ptr<unsigned char> heap_bytes = c2tc_reinterpret_cast<int, unsigned char>(&_Const heap);
+    Ptr<unsigned char> heap_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const heap);
     if (!same_range(heap.source_range(), heap_bytes.source_range())) return 18;
     heap.delete();
     if (argc == 2) { int invalid = first.read_at(2); }

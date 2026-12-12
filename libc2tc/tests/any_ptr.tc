@@ -166,7 +166,7 @@ _Safe static int check_cross_unit_caches(void) {
     {
         StrongPtr<unsigned int> cache = StrongPtr<unsigned int>::empty();
         {
-            Ptr<unsigned int> view = c2tc_reinterpret_cast<int, unsigned int>(&_Const pointer);
+            Ptr<unsigned int> view = c2tc_reinterpret_cast<unsigned int>(&_Const pointer);
             if (!view.is_reinterpreted()) return 26;
             StrongPtr<unsigned int> next = view.upgrade();
             safe_swap<StrongPtr<unsigned int>>(&_Mut cache, &_Mut next);
