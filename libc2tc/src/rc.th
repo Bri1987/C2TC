@@ -269,12 +269,13 @@ _Safe BorrowMut<T> BorrowMut<T>::make(const struct C2TCBorrowAnchor *_Borrow anc
 }
 
 typedef BorrowGuard<T, _Bool Write> = __conditional(Write, BorrowMut<T>, BorrowRef<T>);
-typedef GuardProjection<S, T, C, _Bool Write> =
-    _Safe ProjectionBorrow<T, Write> (*)(ProjectionBorrow<S, Write>, C);
+// 投影只借用父对象，目标字段随同一个原生借用一起转交。
+typedef GuardProjection<S, T, _Bool Write> =
+    _Safe ProjectionBorrow<T, Write> (*)(ProjectionBorrow<S, Write>);
 
-_Safe static BorrowGuard<T, Write> c2tc_map_guard<S, T, C, _Bool Write>(
-    BorrowGuard<S, Write> guard, GuardProjection<S, T, C, Write> project, C context) {
-    ProjectionBorrow<T, Write> target = project(guard.deref(), context);
+_Safe static BorrowGuard<T, Write> c2tc_map_guard<S, T, _Bool Write>(
+    BorrowGuard<S, Write> guard, GuardProjection<S, T, Write> project) {
+    ProjectionBorrow<T, Write> target = project(guard.deref());
     C2TCNativeBorrow native = C2TCNativeBorrow::empty();
     _Unsafe {
         PtrAccessTarget<T, Write> *address = (PtrAccessTarget<T, Write> *)target;

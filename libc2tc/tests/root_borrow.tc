@@ -56,6 +56,8 @@ _Safe void exercise_root(const Ptr<int> *_Borrow pointer, const Value<Frame> *_B
     }
 }
 
+_Safe const int *_Borrow root_lead(const Frame *_Borrow value) { return &_Const value->lead; }
+
 #if defined(C2TC_ESCAPE_STRONG_NESTED)
 _Safe const C2TCMetadataHeader *_Borrow _Nullable escape_strong_nested(const Ptr<int> *_Borrow pointer) {
     StrongPtr<int> owner = pointer->upgrade();
@@ -99,14 +101,11 @@ _Safe BorrowMut<int> escape_make_write(const struct C2TCBorrowAnchor *_Borrow an
     BorrowMut<int> guard = BorrowMut<int>::make(anchor, C2TCNativeBorrow::empty(), &_Mut local);
     return guard;
 }
-#elif defined(C2TC_ESCAPE_MAP_CONTEXT)
-_Safe const int *_Borrow select_context(const int *_Borrow source, const int *_Borrow context) {
-    return context;
-}
-_Safe BorrowRef<int> escape_map_context(const StrongPtr<int> *_Borrow root) {
-    int local = 1;
-    BorrowRef<int> source = root->borrow();
-    BorrowRef<int> mapped = c2tc_map_guard<int, int, const int *_Borrow, false>(source, select_context, &_Const local);
+#elif defined(C2TC_ESCAPE_MAP_ROOT)
+_Safe BorrowRef<int> escape_map_root(const Ptr<Frame> *_Borrow pointer) {
+    StrongPtr<Frame> root = pointer->upgrade();
+    BorrowRef<Frame> source = root.borrow();
+    BorrowRef<int> mapped = c2tc_map_guard<Frame, int, false>(source, root_lead);
     return mapped;
 }
 #elif defined(C2TC_MOVE_ROOT)
@@ -117,7 +116,6 @@ _Safe void move_root(const Ptr<int> *_Borrow pointer) {
     *guard.deref() = 99;
 }
 #elif defined(C2TC_ESCAPE_PLACE)
-_Safe const int *_Borrow root_lead(const Frame *_Borrow value) { return &_Const value->lead; }
 _Safe int *_Borrow root_lead_mut(Frame *_Borrow value) { return &_Mut value->lead; }
 _Safe BorrowMut<int> escape_place(const Ptr<Frame> *_Borrow pointer) {
     FieldPlace<Ptr<Frame>, Frame, int> place = FieldPlace<Ptr<Frame>, Frame, int>::new(pointer, root_lead, root_lead_mut);

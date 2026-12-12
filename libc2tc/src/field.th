@@ -505,10 +505,6 @@ _Safe Ptr<T> c2tc_value_field<T, unsigned Shape, S>(const Value<S> *_Borrow base
 }
 
 // Ptr/各 Place 共用 borrow/borrow_mut；具体泛型实例不伪称原生 _Impl。
-// getter 通过 _Borrow 把字段的借用期限绑定到父对象。
-typedef C2TCFieldGet<S, T> = _Safe const T *_Borrow (*)(const S *_Borrow);
-typedef C2TCFieldGetMut<S, T> = _Safe T *_Borrow (*)(S *_Borrow);
-
 // 根类型由 base 的真实 place_root 推导，静态组合不再擦除 StrongPtr。
 typedef C2TCPlaceRoot<P> = __typeof__(((const P *)nullptr)->place_root());
 
@@ -522,15 +518,7 @@ _Safe BorrowRef<T> Ptr<T>::borrow(const This *_Borrow this, const StrongPtr<T> *
 _Safe BorrowMut<T> Ptr<T>::borrow_mut(const This *_Borrow this, const StrongPtr<T> *_Borrow root) {
     return root->borrow_mut();
 }
-// 对应各 Place::read/write/with/with_mut；共享值复制、替换析构和回调边界。
-_Safe T c2tc_place_read<P, T>(const P *_Borrow place) {
-    C2TCPlaceRoot<P> root = place->place_root();
-    BorrowRef<T> guard = place->borrow(&_Const root); T value = c2tc_clone<T>(guard.deref()); return value;
-}
-_Safe void c2tc_place_write<P, T>(const P *_Borrow place, T value) {
-    C2TCPlaceRoot<P> root = place->place_root();
-    BorrowMut<T> guard = place->borrow_mut(&_Const root); c2tc_store<T>(guard.deref(), &_Mut value);
-}
+
 // 与 Ptr::with 一致，void 回调不物化结果；返回借用仍由原生 _Borrow 检查。
 _Safe R c2tc_place_with<P, T, R, C>(const P *_Borrow place, PtrAccessCallback<T, R, C, false> callback, C *_Borrow context) {
     C2TCPlaceRoot<P> root = place->place_root();
@@ -558,38 +546,33 @@ _Safe R c2tc_read_with<S, B, R>(const B *_Borrow base, C2TCReader<R, S> read) {
 _Owned struct FieldPlace<B, S, T> {
 _Public:
     B base;
-    C2TCFieldGet<S, T> get;
-    C2TCFieldGetMut<S, T> get_mut;
+    GuardProjection<S, T, false> get;
+    GuardProjection<S, T, true> get_mut;
     ~FieldPlace(FieldPlace<B, S, T> this) {}
 };
 _Safe FieldPlace<B, S, T> FieldPlace<B, S, T>::new(const B *_Borrow base,
-    C2TCFieldGet<S, T> get, C2TCFieldGetMut<S, T> get_mut) {
+    GuardProjection<S, T, false> get, GuardProjection<S, T, true> get_mut) {
     FieldPlace<B, S, T> place = { .base = base->clone(), .get = get, .get_mut = get_mut }; return place;
 }
 _Safe FieldPlace<B, S, T> FieldPlace<B, S, T>::clone(const This *_Borrow this) {
     FieldPlace<B, S, T> place = FieldPlace<B, S, T>::new(&_Const this->base, this->get, this->get_mut); return place;
 }
 _Safe C2TCPlaceRoot<B> FieldPlace<B, S, T>::place_root(const This *_Borrow this) { return this->base.place_root(); }
-_Safe const T *_Borrow c2tc_get_field<B, S, T>(const S *_Borrow source,
-    const FieldPlace<B, S, T> *_Borrow place) {
-    return place->get(source);
-}
-_Safe T *_Borrow c2tc_get_field_mut<B, S, T>(S *_Borrow source,
-    const FieldPlace<B, S, T> *_Borrow place) {
-    return place->get_mut(source);
-}
 _Safe BorrowRef<T> FieldPlace<B, S, T>::borrow(const This *_Borrow this, const C2TCPlaceRoot<B> *_Borrow root) {
     BorrowRef<S> guard = this->base.borrow(root);
-    return c2tc_map_guard<S, T, const FieldPlace<B, S, T> *_Borrow, false>(guard, c2tc_get_field<B, S, T>, this);
+    return c2tc_map_guard<S, T, false>(guard, this->get);
 }
 _Safe BorrowMut<T> FieldPlace<B, S, T>::borrow_mut(const This *_Borrow this, const C2TCPlaceRoot<B> *_Borrow root) {
     BorrowMut<S> guard = this->base.borrow_mut(root);
-    return c2tc_map_guard<S, T, const FieldPlace<B, S, T> *_Borrow, true>(guard, c2tc_get_field_mut<B, S, T>, this);
+    return c2tc_map_guard<S, T, true>(guard, this->get_mut);
 }
-_Safe T FieldPlace<B, S, T>::read(const This *_Borrow this) { T value = c2tc_place_read<FieldPlace<B, S, T>, T>(this); return value; }
+_Safe T FieldPlace<B, S, T>::read(const This *_Borrow this) {
+    T value = c2tc_read_with(this, c2tc_clone<T>);
+    return value;
+}
 
 // c2tc_store 将旧的拥有型字段换入 value，先结束借用，再由参数析构旧值。
-_Safe void c2tc_field_write<S, T>(const Ptr<S> *_Borrow base, C2TCFieldGetMut<S, T> get, T value) {
+_Safe void c2tc_field_write<S, T>(const Ptr<S> *_Borrow base, GuardProjection<S, T, true> get, T value) {
     {
         StrongPtr<S> root = base->upgrade();
         BorrowMut<S> guard = root.borrow_mut();
@@ -599,7 +582,7 @@ _Safe void c2tc_field_write<S, T>(const Ptr<S> *_Borrow base, C2TCFieldGetMut<S,
 // Encode just the overwritten field. Reused storage may still contain
 // fragments of unrelated pointers, which must not be decoded as a record.
 _Safe void c2tc_field_write_at<T, S>(const Ptr<S> *_Borrow base, size_t field,
-    C2TCFieldGetMut<S, T> get, T value, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    GuardProjection<S, T, true> get, T value, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
     if (base->is_reinterpreted()) {
         size_t offset = 0;
         OriginalAlloc allocation = base->original_alloc(nullptr, &_Mut offset);
@@ -621,7 +604,11 @@ _Safe void c2tc_field_write_at<T, S>(const Ptr<S> *_Borrow base, size_t field,
 _Safe void FieldPlace<B, S, T>::write(const This *_Borrow this, T value) {
     if constexpr (is_same<B, Ptr<S>>()) {
         c2tc_field_write(&_Const this->base, this->get_mut, value);
-    } else c2tc_place_write<FieldPlace<B, S, T>, T>(this, value);
+    } else {
+        C2TCPlaceRoot<B> root = this->place_root();
+        BorrowMut<T> guard = this->borrow_mut(&_Const root);
+        c2tc_store<T>(guard.deref(), &_Mut value);
+    }
 }
 
 // 索引操作复用原 Ptr。

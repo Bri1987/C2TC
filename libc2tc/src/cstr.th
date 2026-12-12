@@ -230,21 +230,19 @@ _Safe R c2tc_ptr_with_c_str<T, R, C>(const Ptr<T> *_Borrow pointer,
     if constexpr (is_void<R>()) { callback(slice, context); return; }
     else { R result = callback(slice, context); return result; }
 }
+_Safe size_t c2tc_c_str_length<T>(Slice<T> slice, _TC_UNUSED const int *_Borrow context) { return slice.length(); }
 // 单次切片复制，预留追加 NUL 的一字节容量。
-_Safe size_t c2tc_c_str_length<T>(Slice<T> slice, int *_Borrow context) { return slice.length(); }
-_Safe Vec<U> c2tc_c_str_collect<T, U>(Slice<T> slice, int *_Borrow context) {
+_Safe Vec<U> c2tc_c_str_collect<T, U>(Slice<T> slice, _TC_UNUSED const int *_Borrow context) {
     Vec<U> values = c2tc_vec_with_capacity<U>(slice.length() + 1);
     for (size_t i = 0; i < slice.length(); ++i) values.push((U)*slice.get(i));
     return values;
 }
 _Safe size_t Ptr<T>::c_str_length(const This *_Borrow this) {
-    int context = 0;
-    size_t result = c2tc_ptr_with_c_str<T, size_t, int>(this, c2tc_c_str_length<T>, &_Mut context);
+    size_t result = c2tc_ptr_with_c_str(this, c2tc_c_str_length<T>, &_Const c2tc_read_context);
     return result;
 }
 _Safe Vec<T> Ptr<T>::to_c_bytes(const This *_Borrow this) {
-    int context = 0;
-    Vec<T> result = c2tc_ptr_with_c_str<T, Vec<T>, int>(this, c2tc_c_str_collect<T, T>, &_Mut context);
+    Vec<T> result = c2tc_ptr_with_c_str(this, c2tc_c_str_collect<T, T>, &_Const c2tc_read_context);
     return result;
 }
 
@@ -275,9 +273,8 @@ _Safe Ptr<T> Ptr<T>::alloc_c_str(Slice<unsigned char> bytes) {
 
 // 直接以 unsigned char 收集受检视图中的字节。
 _Safe Vec<unsigned char> Ptr<T>::to_c_u8_bytes(const This *_Borrow this) {
-    int context = 0;
-    Vec<unsigned char> result = c2tc_ptr_with_c_str<T, Vec<unsigned char>, int>(
-        this, c2tc_c_str_collect<T, unsigned char>, &_Mut context);
+    Vec<unsigned char> result = c2tc_ptr_with_c_str(
+        this, c2tc_c_str_collect<T, unsigned char>, &_Const c2tc_read_context);
     return result;
 }
 #endif

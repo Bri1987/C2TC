@@ -31,16 +31,19 @@ _Safe static Value<TrackedStatic> tracked_owner(void) {
 }
 
 _Unsafe static void initialize(long initial) {
+    // tracked 先声明、后完成，析构时必须仍能访问 counter。
+    _Bool start_tracked = c2tc_static_begin(&_Const tracked_key);
     if (c2tc_static_begin(&_Const counter_key)) {
         Value<long> counter = Value<long>::new(RefCell<long>::new(0));
         c2tc_static_store<long>(&_Const counter_key, counter);
+        if (c2tc_static_begin(&_Const counter_key)) abort();
         Value<long> before = c2tc_static_get<long>(&_Const counter_key);
         Ptr<long> address = Ptr<long>::from_stack_single(&_Const before);
         Value<long> value = Value<long>::new(RefCell<long>::new(initial));
         c2tc_static_initialize<long>(&_Const counter_key, value);
         if (address.read() != initial) abort();
     }
-    if (c2tc_static_begin(&_Const tracked_key)) {
+    if (start_tracked) {
         TrackedStatic value = { .tag = 1 };
         Value<TrackedStatic> owner = Value<TrackedStatic>::new(
             RefCell<TrackedStatic>::new(value));

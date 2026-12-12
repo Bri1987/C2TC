@@ -1,10 +1,11 @@
 #include "static_storage.th"
 #include <pthread.h>
+#include <hash/sip.th>
+#include <map/hash_map.th>
 
-// 槽接管一份真实 Rc 责任；初始化未完成时也由原生 Vec 元素析构释放。
+// 槽接管一份真实 Rc 责任；尚未完成初始化的 owner 随表项析构。
 _Owned struct C2TCStaticEntry {
 _Public:
-    uintptr_t key;
     C2TCSliceStrong owner;
     // An empty owner means initialization is pending, or destruction has run if initialized.
     _Bool initialized;
@@ -13,22 +14,28 @@ _Public:
 
 _Owned struct C2TCStaticRegistry {
 _Public:
-    Vec<C2TCStaticEntry> entries;
-    Vec<size_t> initialized;
+    HashMap<uintptr_t, C2TCStaticEntry, SipHasher13> entries;
+    // 递归初始化时，完成顺序可能与声明顺序不同。扩容后仍按 key 逆序析构。
+    Vec<uintptr_t> initialized;
+
+    _Safe C2TCStaticEntry *_Borrow require_entry(This *_Borrow this, uintptr_t key) {
+        Option<C2TCStaticEntry *_Borrow> entry = this->entries.get_mut(&_Const key);
+        if (entry.is_none()) c2tc_fail("static storage: object accessed before declaration");
+        return option_unwrap(entry);
+    }
+
+    // 先结束对注册表的借用，再析构取出的 owner。析构函数可访问其他静态对象。
+    _Safe C2TCSliceStrong next_owner(This *_Borrow this) {
+        uintptr_t key = this->initialized.pop();
+        C2TCStaticEntry *_Borrow entry = this->require_entry(key);
+        return c2tc_take_reset<C2TCSliceStrong>(&_Mut entry->owner, C2TCSliceStrong::empty());
+    }
     ~C2TCStaticRegistry(C2TCStaticRegistry this) {}
 };
 
 static pthread_key_t c2tc_static_key;
 static pthread_once_t c2tc_static_once = PTHREAD_ONCE_INIT;
 static int c2tc_static_error;
-
-// The returned owner drops after the entry borrow ends. Its destructor may
-// access other static objects, so no registry borrow spans that call.
-_Safe static C2TCSliceStrong c2tc_static_next_owner(C2TCStaticRegistry *_Borrow registry) {
-    size_t index = registry->initialized.pop();
-    C2TCStaticEntry *_Borrow entry = registry->entries.get_mut(index);
-    return c2tc_take_reset<C2TCSliceStrong>(&_Mut entry->owner, C2TCSliceStrong::empty());
-}
 
 _Unsafe static void c2tc_static_destroy(void *opaque) {
     if (opaque == NULL) return;
@@ -37,7 +44,7 @@ _Unsafe static void c2tc_static_destroy(void *opaque) {
     if (pthread_setspecific(c2tc_static_key, opaque) != 0)
         c2tc_fail("static storage: cleanup key assignment failed");
     while (registry->initialized.length() != 0) {
-        C2TCSliceStrong owner = c2tc_static_next_owner((C2TCStaticRegistry *_Borrow)registry);
+        C2TCSliceStrong owner = registry->next_owner();
     }
     if (pthread_setspecific(c2tc_static_key, NULL) != 0)
         c2tc_fail("static storage: cleanup key detachment failed");
@@ -68,8 +75,8 @@ _Unsafe static C2TCStaticRegistry *c2tc_static_registry(void) {
         (C2TCStaticRegistry *)pthread_getspecific(c2tc_static_key);
     if (registry != NULL) return registry;
     C2TCStaticRegistry value = {
-        .entries = Vec<C2TCStaticEntry>::new(),
-        .initialized = Vec<size_t>::new()
+        .entries = HashMap<uintptr_t, C2TCStaticEntry, SipHasher13>::with_hasher(SipHasher13::new()),
+        .initialized = Vec<uintptr_t>::new()
     };
     C2TCStaticRegistry *_Owned boxed = safe_malloc(value);
     registry = __move_to_raw(boxed);
@@ -80,28 +87,19 @@ _Unsafe static C2TCStaticRegistry *c2tc_static_registry(void) {
     return registry;
 }
 
-_Safe static size_t c2tc_static_index(const C2TCStaticRegistry *_Borrow registry,
-                                      uintptr_t key, _Bool declaring) {
-    for (size_t i = 0; i < registry->entries.length(); ++i)
-        if (registry->entries.get(i)->key == key) return i;
-    if (declaring) return registry->entries.length();
-    c2tc_fail("static storage: object accessed before declaration");
-}
-
 _Safe _Bool c2tc_static_begin(const struct C2TCStaticKey *_Borrow key) {
     uintptr_t identity = c2tc_borrow_address<struct C2TCStaticKey>(key);
     _Unsafe C2TCStaticRegistry *_Borrow registry = (C2TCStaticRegistry *_Borrow)c2tc_static_registry();
-    size_t index = c2tc_static_index(registry, identity, true);
-    if (index != registry->entries.length()) {
-        const C2TCStaticEntry *_Borrow entry = registry->entries.get(index);
+    Option<C2TCStaticEntry *_Borrow> found = registry->entries.get_mut(&_Const identity);
+    if (found.is_some()) {
+        const C2TCStaticEntry *_Borrow entry = option_unwrap(found);
         if (entry->owner.identity() != nullptr) return false;
         if (entry->initialized) c2tc_fail("static storage: object accessed after destruction");
         c2tc_fail("static storage: recursive initialization");
     }
-    C2TCStaticEntry entry = {
-        .key = identity, .owner = C2TCSliceStrong::empty(), .initialized = false
-    };
-    registry->entries.push(entry);
+    C2TCStaticEntry entry = { .owner = C2TCSliceStrong::empty(), .initialized = false };
+    Option<C2TCStaticEntry> previous = registry->entries.insert(identity, entry);
+    if (previous.is_some()) c2tc_fail("static storage: recursive initialization");
     return true;
 }
 
@@ -109,8 +107,8 @@ _Safe void c2tc_static_publish(const struct C2TCStaticKey *_Borrow key,
                               C2TCSliceStrong owner, C2TCFieldType type) {
     if (!owner.has_type(type)) c2tc_fail("static storage: owner type mismatch");
     _Unsafe C2TCStaticRegistry *_Borrow registry = (C2TCStaticRegistry *_Borrow)c2tc_static_registry();
-    size_t index = c2tc_static_index(registry, c2tc_borrow_address<struct C2TCStaticKey>(key), false);
-    C2TCStaticEntry *_Borrow entry = registry->entries.get_mut(index);
+    uintptr_t identity = c2tc_borrow_address<struct C2TCStaticKey>(key);
+    C2TCStaticEntry *_Borrow entry = registry->require_entry(identity);
     if (entry->owner.identity() != nullptr || entry->initialized)
         c2tc_fail("static storage: owner published twice");
     safe_swap<C2TCSliceStrong>(&_Mut entry->owner, &_Mut owner);
@@ -119,8 +117,8 @@ _Safe void c2tc_static_publish(const struct C2TCStaticKey *_Borrow key,
 _Safe C2TCSliceStrong c2tc_static_lookup(const struct C2TCStaticKey *_Borrow key,
                                   C2TCFieldType expected_type) {
     _Unsafe C2TCStaticRegistry *_Borrow registry = (C2TCStaticRegistry *_Borrow)c2tc_static_registry();
-    size_t index = c2tc_static_index(registry, c2tc_borrow_address<struct C2TCStaticKey>(key), false);
-    const C2TCStaticEntry *_Borrow entry = registry->entries.get(index);
+    uintptr_t identity = c2tc_borrow_address<struct C2TCStaticKey>(key);
+    const C2TCStaticEntry *_Borrow entry = registry->require_entry(identity);
     if (entry->owner.identity() == nullptr)
         c2tc_fail("static storage: unavailable object");
     if (!entry->owner.has_type(expected_type))
@@ -130,10 +128,10 @@ _Safe C2TCSliceStrong c2tc_static_lookup(const struct C2TCStaticKey *_Borrow key
 
 _Safe void c2tc_static_complete(const struct C2TCStaticKey *_Borrow key) {
     _Unsafe C2TCStaticRegistry *_Borrow registry = (C2TCStaticRegistry *_Borrow)c2tc_static_registry();
-    size_t index = c2tc_static_index(registry, c2tc_borrow_address<struct C2TCStaticKey>(key), false);
-    C2TCStaticEntry *_Borrow entry = registry->entries.get_mut(index);
+    uintptr_t identity = c2tc_borrow_address<struct C2TCStaticKey>(key);
+    C2TCStaticEntry *_Borrow entry = registry->require_entry(identity);
     if (entry->owner.identity() == nullptr || entry->initialized)
         c2tc_fail("static storage: invalid initialization completion");
     entry->initialized = true;
-    registry->initialized.push(index);
+    registry->initialized.push(identity);
 }
