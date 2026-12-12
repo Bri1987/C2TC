@@ -32,7 +32,7 @@ _Safe int check_code_units(void) {
     _Unsafe Slice<unsigned char> bytes = Slice<unsigned char>::new((const unsigned char *_Borrow)&high[0], 2);
     Ptr<signed char> signed_value = c2tc_from_string_literal<signed char, unsigned char>(bytes);
     Ptr<unsigned char> unsigned_value = c2tc_from_string_literal<unsigned char, unsigned char>(bytes);
-    if (signed_value.read() != -23 || unsigned_value.read() != 0xe9 || signed_value.c_str_len() != 2) return 16;
+    if (signed_value.read() != -23 || unsigned_value.read() != 0xe9 || signed_value.c_str_length() != 2) return 16;
     _Unsafe if (signed_value.storage().control == unsigned_value.storage().control) return 17;
     // 宽字符的高位和有符号位也属于缓存键，不只比较每个 code unit 的低字节。
     uint32_t wide32[2] = {0x01020304, 0xfedcba98};
@@ -59,7 +59,7 @@ _Safe int check_array_and_key(void) {
     _Unsafe {
         Slice<unsigned char> contents = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 3);
         Ptr<unsigned char> pointer = c2tc_from_string_literal<unsigned char, unsigned char>(contents);
-        if (pointer.length() != 4 || pointer.c_str_len() != 1) return 22;
+        if (pointer.length() != 4 || pointer.c_str_length() != 1) return 22;
         Ptr<unsigned char> middle = pointer.offset_by(2); if (middle.read() != 'b') return 23;
         Slice<unsigned char> with_zero = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 2);
         Slice<unsigned char> without_zero = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 1);
@@ -68,7 +68,7 @@ _Safe int check_array_and_key(void) {
         if (two.length() != 3 || one.length() != 2 || two.eq(&_Const one)) return 24;
         Slice<unsigned char> empty = Slice<unsigned char>::new((const unsigned char *_Borrow)&source[0], 0);
         Ptr<unsigned char> zero = c2tc_from_string_literal<unsigned char, unsigned char>(empty);
-        if (zero.length() != 1 || zero.read() != 0 || zero.c_str_len() != 0) return 25;
+        if (zero.length() != 1 || zero.read() != 0 || zero.c_str_length() != 0) return 25;
     }
     unsigned char mutable_key[1] = {'m'};
     _Unsafe Slice<unsigned char> key = Slice<unsigned char>::new((const unsigned char *_Borrow)&mutable_key[0], 1);

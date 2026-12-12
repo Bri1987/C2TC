@@ -44,7 +44,7 @@ set_target_properties(c2trustc PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 set(TRUSTC_CLANG "${PROJECT_SOURCE_DIR}/../llvm-project/build/bin/clang" CACHE FILEPATH "TrustC compiler")
 set(LIBTC "${PROJECT_SOURCE_DIR}/../llvm-project/libtc" CACHE PATH "TrustC standard library")
-set(C2TC_RUNTIME_SRC "${PROJECT_SOURCE_DIR}/libc2tc/src" CACHE PATH "v1 runtime source directory")
+set(C2TC_RUNTIME_SRC "${PROJECT_SOURCE_DIR}/libc2tc/src" CACHE PATH "libc2tc source directory")
 find_program(GNU_MAKE NAMES gmake make)
 if(NOT GNU_MAKE)
   set(GNU_MAKE make)

@@ -364,7 +364,7 @@ _Safe static int c2tc_scan_characters<T>(struct C2TCScanSpec spec,
         _Static_assert(sizeof(wchar_t) == sizeof(wint_t), "[C2TC-UNSUPPORTED] unsupported scanf wide character layout");
         sentinel = (T)WEOF;
     }
-    Vec<T> buffer = c2tc_rule_vec_with_capacity<T>(limit + 1);
+    Vec<T> buffer = c2tc_vec_with_capacity<T>(limit + 1);
     for (size_t i = 0; i <= limit; ++i) buffer.push(sentinel);
     int result;
     _Unsafe result = c2tc_scan_native(stream, format, c2tc_rule_vec_data<T>(&_Const buffer), (intmax_t *)consumed);
@@ -453,7 +453,7 @@ _Safe static int c2tc_scan_stream(FILE *stream, size_t input_length,
             if (skipped > SIZE_MAX - reported) c2tc_fail("scanf character count overflow");
             reported += skipped;
         }
-        Vec<unsigned char> directive = c2tc_rule_vec_with_capacity<unsigned char>(spec.end - at + 4 + allocate);
+        Vec<unsigned char> directive = c2tc_vec_with_capacity<unsigned char>(spec.end - at + 4 + allocate);
         for (size_t i = at; i < spec.end; ++i) {
             if (allocate && i == spec.conversion_at) directive.push('m');
             directive.push(*format.get(i));

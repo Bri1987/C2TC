@@ -106,7 +106,7 @@ _Safe const int *_Borrow select_context(const int *_Borrow source, const int *_B
 _Safe BorrowRef<int> escape_map_context(const StrongPtr<int> *_Borrow root) {
     int local = 1;
     BorrowRef<int> source = root->borrow();
-    BorrowRef<int> mapped = c2tc_map_read<int, int, const int *_Borrow>(source, select_context, &_Const local);
+    BorrowRef<int> mapped = c2tc_map_guard<int, int, const int *_Borrow, false>(source, select_context, &_Const local);
     return mapped;
 }
 #elif defined(C2TC_MOVE_ROOT)

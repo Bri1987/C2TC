@@ -1,6 +1,5 @@
 #ifndef C2TC_RC_H
 #define C2TC_RC_H
-#define C2TC_RUNTIME_V1 1
 
 // The shared generators expand this at use time, even if their header was
 // included first. Let the optimizer decide which runtime helper calls to inline.
@@ -26,7 +25,7 @@
     (is_same<__VA_ARGS__, char>() || is_same<__VA_ARGS__, signed char>() || \
      is_same<__VA_ARGS__, unsigned char>())
 
-// Keep the v1 capacity and initialization checks at its native boundary.
+// Check capacity before passing it to Vec.
 _Safe Vec<T> c2tc_vec_with_capacity<T>(size_t capacity) {
     if (capacity > SIZE_MAX / sizeof(T)) {
         _Unsafe tc_bad_alloc_handler(SIZE_MAX);
@@ -50,6 +49,11 @@ _Unsafe Vec<T> c2tc_vec_adopt<T>(T *data, size_t count, size_t capacity) {
 _Safe const T *_Borrow c2tc_option_ref<T>(const Option<T> *_Borrow option) {
     if (option->is_none()) tc_unwrap_failed();
     _Unsafe return (const T *_Borrow)(const void *)option->val;
+}
+
+_Safe void c2tc_option_insert<T>(Option<T> *_Borrow slot, T value) {
+    Option<T> next = Option<T>::Some(value);
+    safe_swap<Option<T>>(slot, &_Mut next);
 }
 
 // Address identity can be observed through an existing borrow.
@@ -280,15 +284,6 @@ _Safe static BorrowGuard<T, Write> c2tc_map_guard<S, T, C, _Bool Write>(
         return result;
     }
 }
-_Safe BorrowRef<T> c2tc_map_read<S, T, C>(
-    BorrowRef<S> guard, GuardProjection<S, T, C, false> project, C context) {
-    return c2tc_map_guard<S, T, C, false>(guard, project, context);
-}
-_Safe BorrowMut<T> c2tc_map_write<S, T, C>(
-    BorrowMut<S> guard, GuardProjection<S, T, C, true> project, C context) {
-    return c2tc_map_guard<S, T, C, true>(guard, project, context);
-}
-
 static inline _Safe void c2tc_assert(_Bool condition) {
     if (!condition) c2tc_fail("assertion failed");
 }
@@ -402,9 +397,8 @@ _Public:
         // TrustC can omit Vec's field cleanup in a release-only translation
         // unit. Release the elements and buffer, leaving a valid empty Vec.
         _Safe {
-            if constexpr (is_move_semantic<T>()) this.elements.clear();
-            this.elements.len = 0;
-            this.elements.buf.shrink_to_fit(0);
+            this.elements.clear();
+            this.elements.shrink_to_fit();
             // Drop the pointer fragments even when TrustC skips field cleanup.
             C2TCByteProvenance released = C2TCByteProvenance::empty();
             safe_swap<C2TCByteProvenance>(&_Mut this.provenance, &_Mut released);
@@ -573,11 +567,6 @@ _Safe void c2tc_value_write_at<T>(
 _Safe void c2tc_value_write_at_owned<T>(
         Value<FixedArray<T>> owner, size_t index, T next) {
     c2tc_value_write_at<T>(&_Const owner, index, next);
-}
-
-_Safe Slice<T> c2tc_empty_native_slice<T>(void) {
-    _Alignas(T) static const unsigned char storage[sizeof(T) == 0 ? 1 : sizeof(T)];
-    _Unsafe return Slice<T>::new((const T *_Borrow)(const void *)storage, 0);
 }
 
 // 定长数组的整段视图：长度来自数组本身；空数组没有可借用的首元素，拒绝构造。
@@ -1056,6 +1045,8 @@ _Safe static _Bool c2tc_nested_recover_parent(const C2TCMetadataHeader *_Borrow 
     const struct PtrParentRequest *_Borrow request, struct PtrStorage *_Borrow result);
 _Unsafe struct C2TCByteStorage c2tc_field_byte_storage<T>(
     const C2TCFieldRoot *_Borrow root, void *value, size_t field, enum FieldShape shape);
+// TrustC 15 crashes on a forward declaration with a Write-dependent borrow.
+// Keep concrete read/write signatures until the generic declaration compiles.
 _Unsafe const T *_Borrow c2tc_field_locate_in_borrow<T>(const C2TCFieldRoot *_Borrow root,
     const void *_Borrow value, size_t offset, size_t field, enum FieldShape shape);
 _Unsafe T *_Borrow c2tc_field_locate_mut_in_borrow<T>(const C2TCFieldRoot *_Borrow root,
@@ -1269,8 +1260,7 @@ _Public:
     _Safe void store(This *_Borrow this, T value, C2TCNativeBorrow source) {
         {
             RefMut<Option<T>> guard = this->cell.borrow_mut();
-            Option<T> next = Option<T>::Some(value);
-            safe_swap<Option<T>>(guard.deref(), &_Mut next);
+            c2tc_option_insert<T>(guard.deref(), value);
         }
         safe_swap<C2TCNativeBorrow>(&_Mut this->source, &_Mut source);
     }
@@ -1279,7 +1269,7 @@ _Public:
     }
     _Unsafe void *original_address(const This *_Borrow this) { return this->source.address(); }
     _Safe void finish_source(This *_Borrow this) {
-        C2TCNativeBorrow source = c2tc_take_reset<C2TCNativeBorrow>(&_Mut this->source, C2TCNativeBorrow::empty());
+        this->source.finish();
     }
     _Safe void release_read(This *_Borrow this) {
         if (this->cell.borrow_count.get() == 1) this->finish_source();
@@ -2032,9 +2022,7 @@ _Unsafe void c2tc_apply_field_access<T, R, C, _Bool Write, _Bool Field>(
     if constexpr (is_same<R, void>()) frame->callback(field, frame->context);
     else {
         R value = frame->callback(field, frame->context);
-        Option<R> result = Option<R>::Some(value);
-        // The synchronous caller supplies a result slot for every non-void R.
-        safe_swap<Option<R>>(frame->result, &_Mut result);
+        c2tc_option_insert<R>(frame->result, value);
     }
 }
 
@@ -2199,14 +2187,13 @@ _Public:
     _Safe void memset(const This *_Borrow this, T value, size_t length);
     _Safe int memcmp(const This *_Borrow this, const Ptr<T> *_Borrow other, size_t length);
     _Safe size_t c_str_length(const This *_Borrow this);
-    _Safe size_t c_str_len(const This *_Borrow this) { return this->c_str_length(); }
     _Safe Vec<T> to_c_bytes(const This *_Borrow this);
     _Safe void write_c_bytes(const This *_Borrow this, Slice<unsigned char> bytes);
     _Safe Ptr<T> alloc_c_str(Slice<unsigned char> bytes);
     _Safe Vec<unsigned char> to_c_u8_bytes(const This *_Borrow this);
     _Safe AnyPtr to_any(const This * _Borrow this);
     _Safe AnyPtr to_any_with_repr(
-        const This *_Borrow this, const C2TCByteRepr<T> *_Borrow repr);
+        const This *_Borrow this, const C2TCByteRepr<T> *_Borrow _Nullable repr);
     _Safe size_t to_int(const This *_Borrow this);
     _Safe Ptr<T> from_int(size_t value);
 
@@ -2266,7 +2253,7 @@ _Safe Ptr<T> Ptr<T>::from_stack_array(const Value<FixedArray<T>> * _Borrow owner
     return Ptr<T>::from_kind(PtrKind<T>::stack_array(weak));
 }
 
-// A free-function spelling also works in the target parser's cast context.
+// TrustC 15 misparses (Ptr<T>::from_stack_array(...)) as a cast. Keep this form until that parses.
 _Safe Ptr<T> c2tc_ptr_from_stack_array<T>(
     const Value<FixedArray<T>> *_Borrow owner) {
     return Ptr<T>::from_stack_array(owner);
@@ -2968,7 +2955,6 @@ _Owned struct ByteSliceBorrow<T> {
 _Private:
     const StrongPtr<T> *_Borrow root;
     C2TCNativeBorrow native;
-    _Bool snapshot_view;
     T *data;
     Vec<unsigned char> snapshot;
     size_t count;
@@ -2978,7 +2964,7 @@ _Public:
     _Safe ByteSliceBorrow<T> new(const StrongPtr<T> *_Borrow root, size_t length, _Bool mutable_access, _Bool to_end);
     _Safe ByteSliceBorrow<T> empty_slice(const StrongPtr<T> *_Borrow root) {
         ByteSliceBorrow<T> result = {
-            .root = root, .native = C2TCNativeBorrow::empty(), .snapshot_view = false,
+            .root = root, .native = C2TCNativeBorrow::empty(),
             .data = nullptr, .snapshot = Vec<unsigned char>::new(), .count = 0,
             .mutable_access = false, .empty = 0
         };
@@ -2997,12 +2983,12 @@ _Public:
     _Safe const T *_Borrow read_data(const This *_Borrow this);
     _Safe T *_Borrow write_data(This *_Borrow this);
     ~ByteSliceBorrow(ByteSliceBorrow<T> this) {
-        _Unsafe if (this.snapshot_view && this.mutable_access) {
-            struct StrongPtrStorage state = this.root->storage();
+        struct StrongPtrStorage state = this.root->storage();
+        _Unsafe if (this.mutable_access && state.tag == PtrReinterpreted) {
             C2TCReinterpretedStrong<T> *view = c2tc_reinterpreted_strong<T>(state.control);
             unsigned char empty = 0;
-            Slice<unsigned char> input = Slice<unsigned char>::new(
-                (const unsigned char *_Borrow)(this.count == 0 ? &empty : this.snapshot.buf.ptr), this.count);
+            Slice<unsigned char> input = { .ptr = this.count ? this.snapshot.get(0) : &_Const empty,
+                .len = this.count };
             // A plain byte snapshot has no provenance for the bytes it overwrites.
             view->alloc.write_object_borrowed(this.native.address(), state.offset,
                 (C2TCObjectSlice){ input, nullptr, 0 });
@@ -3050,11 +3036,8 @@ _Safe ByteSliceBorrow<T> ByteSliceBorrow<T>::new(
         c2tc_original_check_range(total, state.offset, length, "The requested slice extends beyond the byte view.");
         snapshot = c2tc_zeroed_bytes(length);
         _Unsafe {
-            unsigned char empty = 0;
             native = view->source.native_borrow(mutable_access);
-            SliceMut<unsigned char> output = SliceMut<unsigned char>::new(
-                (unsigned char *_Borrow)(length == 0 ? &empty : snapshot.buf.ptr), length);
-            view->alloc.read_bytes_borrowed(native.address(), state.offset, output);
+            view->alloc.read_bytes_borrowed(native.address(), state.offset, c2tc_owned_bytes_view_mut(&_Mut snapshot));
             data = (T *)snapshot.buf.ptr;
         }
     } else {
@@ -3080,7 +3063,7 @@ _Safe ByteSliceBorrow<T> ByteSliceBorrow<T>::new(
             if (length != 0) data = (T *)selected.as_ptr();
         }
     }
-    ByteSliceBorrow<T> result = { .root = root, .native = native, .snapshot_view = state.tag == PtrReinterpreted,
+    ByteSliceBorrow<T> result = { .root = root, .native = native,
         .data = data, .snapshot = snapshot, .count = length, .mutable_access = mutable_access, .empty = 0 };
     return result;
 }

@@ -158,19 +158,17 @@ def main():
                              'global_step_values', 'static_step'):
                 body = re.search(r'\b' + function + r'\([^)]*\)\s*\{(.*?)\n\}',
                                  text, re.S)
-                assert body and 'Option<' not in body[1] and 'option_unwrap<' not in body[1], (target, function)
+                assert body and 'Option<' not in body[1] and 'option_unwrap' not in body[1], (target, function)
         if name == 'pointer_basics' and model == 'refcount':
-            for helper in ('c2tc_value_ptr_read_at<int>',
-                           'c2tc_value_ptr_read_at_owned<int>',
-                           'c2tc_ptr_read_at_owned<int>', 'c2tc_ptr_read_at_owned<Ptr<int>>',
-                           'c2tc_value_write_at<int>',
-                           'c2tc_value_write_at<Ptr<int>>'):
+            for helper in ('c2tc_value_ptr_read_at(', 'c2tc_value_ptr_read_at_owned(',
+                           'c2tc_ptr_read_at_owned(identity(', 'Ptr<int> copy = c2tc_ptr_read_at_owned(',
+                           'c2tc_value_write_at(&_Const (values)', 'c2tc_value_write_at(&_Const (pointers)'):
                 assert helper in text, (target, helper)
         if name == 'pointer_inc_dec' and model == 'refcount':
             body = re.search(r'\bunused_steps\([^)]*\)\s*\{(.*?)\n\}', text, re.S)
             assert body and 'RefMut<' not in body[1], target
-            for helper in ('c2tc_value_ptr_advance<int>',
-                           'c2tc_value_ptr_advance_owned<int>'):
+            for helper in ('c2tc_value_ptr_advance(',
+                           'c2tc_value_ptr_advance_owned('):
                 assert helper in body[1], (target, helper)
         if name == 'unused_parameters' and model == 'refcount':
             for function in ('scalar', 'callback', 'prefix', 'managed', 'rebuilt'):
@@ -245,7 +243,8 @@ def main():
                 if name == 'converter2_pointer_roots' and model == 'refcount':
                     assert 'c2tc_copy_object_bytes_forward' in text, target
                 if name == 'pointer_representation':
-                    for helper in ('c2tc_ptr_to_any<unsigned char>',
+                    assert 'c2tc_ptr_to_any<' not in text, target
+                    for helper in ('.to_any()',
                                    'c2tc_ptr_from_any<unsigned char>',
                                    'c2tc_ptr_to_any_owned<', 'c2tc_ptr_from_any_owned<'):
                         assert helper in text, (target, helper)
@@ -519,7 +518,7 @@ def main():
             if name == 'native_char' and model == 'refcount':
                 assert re.search(r'\bPtr\s*<\s*char\s*>', text), target
                 assert 'Ptr<Ptr<char>>' in text and 'int8_t' not in text, target
-                assert 'c2tc_ptr_from_stack_array<signed char>' in text, target
+                assert 'c2tc_ptr_from_stack_array(&_Const (signed_copy)' in text, target
             if name in ('enum_values', 'enum_records', 'native_enums'):
                 assert re.search(r'\benum\s+\w+\s*:\s*[^;{]+;', text), target
                 assert re.search(r'\benum\s+\w+\s*:\s*[^;{]+\{', text), target
@@ -578,16 +577,15 @@ def main():
                 for function in ('apply', 'call_with_update', 'call_forward', 'main'):
                     assert 'Cannot call a null function pointer.' in bodies[function], (target, function)
                 assert 'C2TC_EXPR_SCOPE' not in bodies['apply'], target
-                assert 'c2tc_postfix_inc<int>' in bodies['call_with_update'], target
+                assert 'c2tc_postfix_inc(' in bodies['call_with_update'], target
                 assert re.search(r'\bgoto\s+done\s*;', bodies['call_forward']), target
                 assert '__c2tc_goto' not in bodies['call_forward'], target
             if name == 'mapped_record_initializers' and model == 'refcount':
                 for record in ('Passwd', 'Pollfd', 'Timeval'):
                     assert re.search(r'\(\s*' + record + r'\s*\)\s*\{', text), target
                 assert not re.search(r'_Owned\s+struct\s+ClockPair\b', text), target
-                assert not re.search(r'c2tc_clone<\s*(?:Timeval|Timespec)\s*>', text), target
+                assert 'c2tc_clone' not in text, target
                 assert not re.search(r'_Owned\s+struct\s+NativeNumbers\b', text), target
-                assert not re.search(r'c2tc_clone<\s*(?:Pollfd|InAddr|Winsize)\s*>', text), target
             if name == 'assignments':
                 assert re.search(r'\(\s*x\s*=\s*5\s*\)', text), target
                 assert re.search(r'\(\s*x\s*\+=\s*3\s*\)', text), target
@@ -606,7 +604,7 @@ def main():
                 assert 'long double' in text, target
                 assert ('__builtin_va_arg' in text) == (model == 'unsafe'), target
             if name == 'native_float_inc':
-                helpers = re.findall(r'c2tc_(?:prefix|postfix)_(?:inc|dec)<\s*(?:float|double|long double)\s*>', text)
+                helpers = re.findall(r'c2tc_(?:prefix|postfix)_(?:inc|dec)\(&_Mut', text)
                 assert bool(helpers) == (model == 'refcount'), target
             if name == 'scoped_access' and model == 'refcount':
                 assert 'C2TC_WITH_MUT_AT(' in re.sub(r'\s+', '', text), target
@@ -618,23 +616,26 @@ def main():
                 assert '__c2tc_rule_function_memmove' in text, target
             if name == 'native_checked_assign' and model == 'refcount':
                 compact = re.sub(r'\s+', '', text)
-                assert 'c2tc_ptr_eq_owned<' not in compact, target
+                assert 'c2tc_ptr_eq_owned' not in compact, target
                 assert '(p).is_null()' in compact, target
                 assert '(p).write(7)' in compact, target
-                assert '(p).write_at((ptrdiff_t)(1),value)' in compact, target
-                assert 'C2TC_WITH_MUT((Item),&_Const(record),__c2tc_root,{__c2tc_root->value=11;})' in compact, target
+                assert '__c2tc_index=(ptrdiff_t)(1);(p).write_at(__c2tc_index,value)' in compact, target
+                assert 'c2tc_field_write_at<structItem,int>(&_Const(record),0,__c2tc_Item_value_get_mut<structItem>,11)' in compact, target
                 assert re.search(r'__c2tc_rhs=answer(?:_\d+)?\(\)', compact), target
             if name == 'global_identity' and model == 'refcount':
                 for var in ('values', 'rows', 'cell'):
                     assert re.search(rf'C2TC_DEFINE_GLOBAL_VALUE_NAMED\(\s*__c2tc_{var}_get\b', text), target
             if name == 'global_value_access' and model == 'refcount':
                 assert 'C2TC_WITH_VALUE_PTR_OWNED(' in text, target
-                assert 'c2tc_value_ptr_read_owned<' in text, target
+                assert 'c2tc_value_ptr_read_owned(' in text, target
             if name == 'void_roundtrip' and model == 'refcount':
                 assert text.count('c2tc_ptr_from_any_slot<') == 2, target
             if name == 'expressions':
                 assert '?' in text and '__c2tc_result' not in text, target
-                assert 'c2tc_discard' not in text, target
+                # count_void updates a global and must release its guard and owner.
+                assert 'c2tc_discard' not in text[text.index('int main('):], target
+                assert 'c2tc_discard(__c2tc_guard);' in text, target
+                assert 'c2tc_discard(__c2tc_target);' in text, target
                 assert re.search(r'add(?:_\d+)?\s*\(\s*value\s*,\s*value\s*\)', text), target
             if name == 'native_promotions':
                 for dest, src in [('promoted_signed', 'small_signed'),
@@ -746,7 +747,7 @@ def main():
                     assert re.search(r'\b' + local + r'\s*;', text), target
                 assert re.search(r'for\s*\(\s*int\s+defaulted\s*;', text), target
                 assert re.search(r'for\s*\(\s*volatile int observed\s*;\s*;', text), target
-                assert not re.search(r'safe_swap<[^>]*Phase', text), target
+                assert 'safe_swap(' not in text and 'safe_swap<' not in text, target
             if name == 'native_getrandom':
                 assert ('refcount_getrandom(' in text) == (model == 'refcount'), target
             if name in ('native_cstring', 'libfnptr_memory'):
@@ -813,7 +814,7 @@ def main():
                 assert 'Pair_x_read' in bodies[3], target
                 assert all(loop in bodies[5] for loop in ('while', 'for', 'do')), target
             if name == 'native_field_reads' and model == 'refcount':
-                assert all('c2tc_clone<' not in body
+                assert all('c2tc_clone' not in body
                            for body in function_bodies(text, ('plain_read', 'nested_read'))), target
                 # 两个拥有型临时父对象仍须持有到字段复制结束。
                 assert len(re.findall(r'\b__c2tc_parent\s*=', text)) == 2, target
@@ -823,7 +824,7 @@ def main():
                 bodies = function_bodies(text, names)
                 assert not re.search(r'\bget_mut\s*\(', bodies[0]), target
                 assert all(re.search(r'\bget_mut\s*\(', bodies[i]) for i in (1, 4)), target
-                assert 'c2tc_clone<' not in bodies[0] + bodies[4], target
+                assert 'c2tc_clone' not in bodies[0] + bodies[4], target
             if name == 'array_read_fields' and model == 'refcount':
                 names = ('sum', 'nested', 'field_array', 'updates', 'index_update', 'copied', 'copied_pair')
                 starts = [re.search(r'\b' + name + r'(?:_\d+)?\s*\(', text).start() for name in names]
@@ -832,8 +833,8 @@ def main():
                 assert all('.get_mut(' not in body and body.count('.get(') >= 2 for body in bodies[:3]), target
                 assert '.get_mut(' in bodies[3], target
                 assert '.get_mut(' in bodies[4] and '.get(' in bodies[4], target
-                assert 'c2tc_clone<' in bodies[5] and '.get(' in bodies[5], target
-                assert 'c2tc_clone<' not in bodies[6] and '.get(' in bodies[6], target
+                assert 'c2tc_clone(' in bodies[5] and '.get(' in bodies[5], target
+                assert 'c2tc_clone' not in bodies[6] and '.get(' in bodies[6], target
             if name == 'native_record_arrays' and model == 'refcount':
                 assert re.search(r'\bPair\s+values\s*\[\s*3\s*\]', text), target
                 assert re.search(r'\bPair\s+defaults\s*\[\s*3\s*\]', text), target
@@ -862,14 +863,17 @@ def main():
                     assert re.search(r'Value<\s*int\s*>\s+value\s*=', text), target
                 assert not re.search(r'\b(?:C2TC_score|c2tc_score|rustls_score|c2tc_counter)_\b', text), target
             if name == 'field_pointer_write' and model == 'refcount':
-                assert 'c2tc_field_write<' in text, target
+                assert 'c2tc_field_write(' in text, target
             if name == 'field_value_write' and model == 'refcount':
                 for field in ('number', 'small', 'flag', 'fraction', 'phase', 'state', 'plain', 'hooks'):
                     operation = 'c2tc_field_write_at' if field in ('number', 'small', 'flag') else 'c2tc_field_write'
-                    assert re.search(operation + r'<[^;]+_Fields_' + field + r'_get_mut<', text), target
+                    inferred = field in ('state', 'plain', 'hooks')
+                    call = operation + (r'\(' if inferred else r'<Fields, ')
+                    assert re.search(call + r'[^;]+_Fields_' + field + r'_get_mut<', text), target
+                assert 'c2tc_field_write_at(' in text, target
             if name == 'field_null' and model == 'refcount':
                 assert re.search(r'\b__c2tc_\w+_is_null(?:_value)?\(', text), target
-                assert not re.search(r'c2tc_ptr_is_null_owned<Ptr<[^>]+>>\(\s*__c2tc_\w+_read', text), target
+                assert not re.search(r'c2tc_ptr_is_null_owned(?:<Ptr<[^>]+>>)?\(\s*__c2tc_\w+_read', text), target
             if args.suite == 'assertdecl':
                 labels = (('global', 'macro', 'header', 'nested', 'record', 'offset')
                           if name == 'static_assert_values' else ('local', 'alignment', 'block', 'loop'))
@@ -1011,11 +1015,25 @@ def main():
         assert any('(bad).read()' in line and filename == str(target)
                    for line, filename, _ in locations(target)), target
 
+        source = out / 'source_lines_nested.c'
+        source.write_text('struct Slot { int *value; };\n'
+                          'int load(struct Slot *s) {\n'
+                          '    return *\n'
+                          '        s->value;\n'
+                          '}\n')
+        target = out / 'source-lines-nested.tc'
+        run([*converter, '--file', source, '--o', target, '--rules', args.rules,
+             '--pretty', '--source-lines'], out / 'source-lines-nested.log')
+        mapped = [(filename, number) for line, filename, number in locations(target)
+                  if 'c2tc_ptr_read_owned(' in line or '_value_read(' in line]
+        assert mapped == [(str(source), 3), (str(source), 4)], (target, mapped)
+
         source = SECURITY_SOURCES['t01_uaf'].resolve()
         target = out / 'source-lines-t01.tc'
         run([*converter, '--file', source, '--o', target, '--rules', args.rules,
              '--pretty', '--source-lines'], out / 'source-lines-t01.log')
-        assert any('c2tc_ptr_read_owned<int>(' in line and
+        assert 'c2tc_ptr_with_source_size(' in target.read_text(), target
+        assert any('c2tc_ptr_read_owned(' in line and
                    filename == str(source) and number == 31
                    for line, filename, number in locations(target)), target
         results.append('source-lines/refcount')

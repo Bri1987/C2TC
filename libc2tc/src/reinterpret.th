@@ -13,7 +13,6 @@
 #include <tc_conditional.th>
 
 // 调用域持有零初始化缓冲所用的栈数组或 Vec。
-_Safe Vec<unsigned char> c2tc_zeroed_bytes(size_t length);
 static inline _Safe SliceMut<unsigned char> c2tc_byte_scratch_view(
     unsigned char (*_Borrow local)[64], Vec<unsigned char> *_Borrow heap, size_t length) {
     if (length <= sizeof(*local)) {
@@ -43,7 +42,7 @@ struct C2TCByteRepr<T> {
     C2TCByteEncode<T> to_bytes;
     C2TCByteDecode<T> from_bytes;
     // TrustC 扩展：FixedArray 擦除维度后，仍区分源数组形状。
-    _Safe void (*layout_token)(void);
+    C2TCTypeToken layout_token;
     // byte_size 仍描述源布局；变长值的复制另按当前值的大小和既有形状处理。
     _Bool variable_size;
     // 区分合法的零字节记录与没有统一 byte_size 的 Box；不以零猜测布局。
@@ -203,9 +202,8 @@ _Safe void c2tc_byte_repr_assign<T>(const C2TCByteRepr<T> *_Borrow repr,
 // 恢复与调用回调时需要已配对的类型和内部描述符。
 struct C2TCByteCallbackBits<F> { unsigned char bytes[sizeof(F)]; };
 
-typedef C2TCByteReprToken = _Safe void (*)(void);
 struct C2TCByteReprCallbacks {
-    C2TCByteReprToken type_token;
+    C2TCTypeToken type_token;
     struct C2TCByteCallbackBits<C2TCByteEncode<int>> encoder;
     struct C2TCByteCallbackBits<C2TCByteDecode<int>> decoder;
     struct C2TCByteCallbackBits<C2TCByteValueSize<int>> value_sizer;
@@ -221,7 +219,7 @@ _Private:
     _Bool native_scalar;
 _Public:
     size_t byte_size;
-    _Safe void (*layout_token)(void);
+    C2TCTypeToken layout_token;
     _Bool variable_size;
     _Bool has_fixed_size;
     _Bool can_overwrite_byte;
@@ -229,7 +227,7 @@ _Public:
     ~C2TCByteReprOps(C2TCByteReprOps this) {}
 
     _Unsafe C2TCByteReprOps from_callbacks(struct C2TCByteReprCallbacks callbacks,
-        size_t byte_size, C2TCByteReprToken layout_token, _Bool variable_size,
+        size_t byte_size, C2TCTypeToken layout_token, _Bool variable_size,
         _Bool has_fixed_size, _Bool can_overwrite_byte, _Bool native_scalar) {
         C2TCByteReprOps result = { .callbacks = callbacks, .byte_size = byte_size,
             .layout_token = layout_token, .variable_size = variable_size,

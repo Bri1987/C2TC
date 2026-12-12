@@ -60,9 +60,10 @@ std::string SupportCollector::DefineOnce(const std::string &name,
 }
 
 std::string SupportCollector::RenderPreamble() const {
-  std::string output = "#include \"c2tc_runtime.th\"\n";
+  std::string output = "#include \"rc.th\"\n";
   for (auto header : headers_)
-    output += llvm::formatv("#include \"{0}\"\n", header).str();
+    if (header != "rc.th")
+      output += llvm::formatv("#include \"{0}\"\n", header).str();
   for (auto size : byte_sizes_)
     output += DefineOnce(
         "ByteSize_" + std::to_string(size),

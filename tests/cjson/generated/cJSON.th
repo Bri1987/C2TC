@@ -1,7 +1,6 @@
 #pragma once
-#include "c2tc_runtime.th"
-#include "libc2tc_macros.th"
 #include "rc.th"
+#include "libc2tc_macros.th"
 #include "reinterpret.th"
 #include "void.th"
 _Owned struct cJSON;
@@ -51,18 +50,18 @@ C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(cJSON, __c2tc_cJSON_repr)
 #endif
 
 #define __c2tc_cJSON_next_field(F)                                                                                     \
-  F((Ptr<cJSON>), next, 0, 8, (Ptr<cJSON>::null()), (c2tc_clone<Ptr<cJSON>>(&_Const this->next)), Leaf,                \
+  F((Ptr<cJSON>), next, 0, 8, (Ptr<cJSON>::null()), (this->next.clone()), Leaf,                                        \
       (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
 #define __c2tc_cJSON_prev_field(F)                                                                                     \
-  F((Ptr<cJSON>), prev, 8, 8, (Ptr<cJSON>::null()), (c2tc_clone<Ptr<cJSON>>(&_Const this->prev)), Leaf,                \
+  F((Ptr<cJSON>), prev, 8, 8, (Ptr<cJSON>::null()), (this->prev.clone()), Leaf,                                        \
       (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
 #define __c2tc_cJSON_child_field(F)                                                                                    \
-  F((Ptr<cJSON>), child, 16, 8, (Ptr<cJSON>::null()), (c2tc_clone<Ptr<cJSON>>(&_Const this->child)), Leaf,             \
+  F((Ptr<cJSON>), child, 16, 8, (Ptr<cJSON>::null()), (this->child.clone()), Leaf,                                     \
       (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
 #define __c2tc_cJSON_type_field(F)                                                                                     \
   F((int), type, 24, 4, (((int)0)), (this->type), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
 #define __c2tc_cJSON_valuestring_field(F)                                                                              \
-  F((Ptr<char>), valuestring, 32, 8, (Ptr<char>::null()), (c2tc_clone<Ptr<char>>(&_Const this->valuestring)), Leaf,    \
+  F((Ptr<char>), valuestring, 32, 8, (Ptr<char>::null()), (this->valuestring.clone()), Leaf,                           \
       (c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()))
 #define __c2tc_cJSON_valueint_field(F)                                                                                 \
   F((int), valueint, 40, 4, (((int)0)), (this->valueint), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
@@ -70,7 +69,7 @@ C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(cJSON, __c2tc_cJSON_repr)
   F((double), valuedouble, 48, 8, (((double)0)), (this->valuedouble), Leaf,                                            \
       (c2tc_byte_repr_ops<C2TCScalarByteRepr<double>>()))
 #define __c2tc_cJSON_string_field(F)                                                                                   \
-  F((Ptr<char>), string, 56, 8, (Ptr<char>::null()), (c2tc_clone<Ptr<char>>(&_Const this->string)), Leaf,              \
+  F((Ptr<char>), string, 56, 8, (Ptr<char>::null()), (this->string.clone()), Leaf,                                     \
       (c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()))
 #define __c2tc_cJSON_fields(F)                                                                                         \
   __c2tc_cJSON_next_field(F) __c2tc_cJSON_prev_field(F) __c2tc_cJSON_child_field(F) __c2tc_cJSON_type_field(F)         \

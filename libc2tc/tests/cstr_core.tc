@@ -3,19 +3,19 @@
 
 // 对照新版 cstr 的 embedded-NUL 用例：offset 和 count 均停在第一个 NUL。
 _Safe int check_text<T>(const Ptr<T> *_Borrow text) {
-    if (text->c_str_len() != 2) return 10;
+    if (text->c_str_length() != 2) return 10;
     Vec<T> bytes = text->to_c_bytes();
     if (bytes.length() != 2 || *bytes.get(0) != (T)'a' || *bytes.get(1) != (T)'b') return 11;
     Ptr<T> tail = text->offset_by(3);
     Vec<T> suffix = tail.to_c_bytes();
     if (suffix.length() != 2 || *suffix.get(0) != (T)'c' || *suffix.get(1) != (T)'d') return 12;
     Ptr<T> zero = text->offset_by(2);
-    if (zero.c_str_len() != 0) return 13;
+    if (zero.c_str_length() != 0) return 13;
     Ptr<T> cursor = text->clone();
     T first = cursor.read();
     if (first != (T)'a') return 14;
     cursor.advance(1);
-    size_t remaining = cursor.c_str_len();
+    size_t remaining = cursor.c_str_length();
     if (remaining != 1) return 15;
     return 0;
 }
@@ -49,9 +49,9 @@ _Safe int check_ordinary(void) {
     status = check_text<signed char>(&_Const heap_vec); heap_vec.delete(); if (status) return status;
     Value<unsigned char> zero = Value<unsigned char>::new(RefCell<unsigned char>::new(0));
     Ptr<unsigned char> single = Ptr<unsigned char>::from_stack_single(&_Const zero);
-    if (single.c_str_len() != 0) return 16;
+    if (single.c_str_length() != 0) return 16;
     Ptr<signed char> heap_single = Ptr<signed char>::alloc(0);
-    status = heap_single.c_str_len() == 0 ? 0 : 17; heap_single.delete(); return status;
+    status = heap_single.c_str_length() == 0 ? 0 : 17; heap_single.delete(); return status;
 }
 _Safe int check_reinterpreted(void) {
     // 与上游相同，用多字节标量承载字符，避免把同类型指针当成重解释覆盖。
@@ -68,11 +68,11 @@ _Safe int check_write_and_strdup(void) {
     Vec<unsigned char> change = Vec<unsigned char>::new(); change.push(255);
     _Unsafe Slice<unsigned char> replacement = Slice<unsigned char>::new(change.get(0), 1);
     text.write_c_bytes(replacement);
-    if (text.read() != -1 || text.read_at(1) != 'y' || text.read_at(3) != 0 || text.c_str_len() != 3) return 20;
+    if (text.read() != -1 || text.read_at(1) != 'y' || text.read_at(3) != 0 || text.c_str_length() != 3) return 20;
     Ptr<char> input_text = c2tc_reinterpret_cast<signed char, char>(&_Const text);
     Ptr<char> copy = refcount_strdup(input_text);
     text.write('q');
-    if ((unsigned char)copy.read() != 255 || copy.read_at(1) != 'y' || copy.c_str_len() != 3) return 21;
+    if ((unsigned char)copy.read() != 255 || copy.read_at(1) != 'y' || copy.c_str_length() != 3) return 21;
     _Unsafe if (copy.storage().tag != PtrHeapArray) return 22;
     text.delete();
     AnyPtr erased = copy.to_any(); refcount_free(erased);

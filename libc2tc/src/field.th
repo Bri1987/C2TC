@@ -280,7 +280,6 @@ _Unsafe ProjectionBorrow<T, Write> c2tc_field_locate_in_borrow_impl<T, _Bool Wri
     return c2tc_project_matched_field<T, Write>(match, shape, offset);
 }
 
-
 _Unsafe const T *_Borrow c2tc_field_locate_in_borrow<T>(const C2TCFieldRoot *_Borrow root,
     const void *_Borrow value, size_t offset, size_t field, enum FieldShape shape) {
     return c2tc_field_locate_in_borrow_impl<T, false>(root, value, offset, field, shape);
@@ -601,11 +600,11 @@ _Safe T *_Borrow c2tc_get_field_mut<B, S, T>(S *_Borrow source,
 }
 _Safe BorrowRef<T> FieldPlace<B, S, T>::borrow(const This *_Borrow this, const C2TCPlaceRoot<B> *_Borrow root) {
     BorrowRef<S> guard = this->base.borrow(root);
-    return c2tc_map_read<S, T, const FieldPlace<B, S, T> *_Borrow>(guard, c2tc_get_field<B, S, T>, this);
+    return c2tc_map_guard<S, T, const FieldPlace<B, S, T> *_Borrow, false>(guard, c2tc_get_field<B, S, T>, this);
 }
 _Safe BorrowMut<T> FieldPlace<B, S, T>::borrow_mut(const This *_Borrow this, const C2TCPlaceRoot<B> *_Borrow root) {
     BorrowMut<S> guard = this->base.borrow_mut(root);
-    return c2tc_map_write<S, T, const FieldPlace<B, S, T> *_Borrow>(guard, c2tc_get_field_mut<B, S, T>, this);
+    return c2tc_map_guard<S, T, const FieldPlace<B, S, T> *_Borrow, true>(guard, c2tc_get_field_mut<B, S, T>, this);
 }
 _Safe T FieldPlace<B, S, T>::read(const This *_Borrow this) { T value = c2tc_place_read<FieldPlace<B, S, T>, T>(this); return value; }
 // 对应 FieldPlace::write 的闭包捕获；拥有型旧值仍在根借用结束后正常析构。

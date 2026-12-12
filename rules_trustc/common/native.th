@@ -6,22 +6,8 @@
 #include <errno.h>
 #include <string.h>
 
-// Rule modules use the Vec provided by their runtime headers.
-_Safe static Vec<T> c2tc_rule_vec_with_capacity<T>(size_t capacity) {
-#ifdef C2TC_RUNTIME_V1
-    Vec<T> result = c2tc_vec_with_capacity<T>(capacity);
-#else
-    Vec<T> result = Vec<T>::with_capacity(capacity);
-#endif
-    return result;
-}
-
 _Unsafe static T *c2tc_rule_vec_data<T>(const Vec<T> *_Borrow values) {
-#ifdef C2TC_RUNTIME_V1
     return values->buf.ptr;
-#else
-    return values->raw_data();
-#endif
 }
 
 // TrustC 适配：复用 Ptr 的受检 C 字节串复制，保留原始字节并补尾 NUL。

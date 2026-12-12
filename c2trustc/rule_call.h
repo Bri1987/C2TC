@@ -74,7 +74,7 @@ inline std::string WrapRuleBindings(const std::string &result,
           type + "); ";
   for (auto it = bindings.rbegin(); it != bindings.rend(); ++it)
     if (!it->name.empty())
-      text += "c2tc_discard<__typeof__(" + it->name + ")>(" + it->name + "); ";
+      text += "c2tc_discard(" + it->name + "); ";
   return text + "C2TC_RULE_FINISH(" + value + ", " + type + ", " + storage +
          "); })";
 }

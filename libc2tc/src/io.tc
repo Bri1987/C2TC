@@ -34,11 +34,7 @@ _Safe int c2tc_native_printf(const char *_Borrow fmt, ...) {
 __attribute__((format(printf, 3, 4)))
 _Safe int c2tc_native_snprintf(Ptr<char> out, size_t size,
                                const char *_Borrow fmt, ...) {
-    StrongPtr<char> root = StrongPtr<char>::empty();
-    if (size != 0) {
-        StrongPtr<char> upgraded = out.upgrade();
-        safe_swap<StrongPtr<char>>(&_Mut root, &_Mut upgraded);
-    }
+    StrongPtr<char> root = size == 0 ? StrongPtr<char>::empty() : out.upgrade();
     ByteSliceBorrow<char> guard = size == 0 ? ByteSliceBorrow<char>::empty_slice(&_Const root) :
         ByteSliceBorrow<char>::new(&_Const root, size, 1, 0);
     char *_Borrow _Nullable target = size == 0 ? nullptr : guard.write_data();

@@ -274,13 +274,10 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
     auto initial = ConvertFieldInit(storage_type, nullptr, {});
     if (!initial)
       return initial.takeError();
-    auto copy = source_type->isIncompleteArrayType()
-                    ? *initial
-                    : OwnsValue(source_type)
-                          ? llvm::formatv("c2tc_clone<{0}>(&_Const this->{1})",
-                                          type, member)
-                                .str()
-                          : "this->" + member;
+    auto copy =
+        source_type->isIncompleteArrayType()
+            ? *initial
+            : "this->" + member + (OwnsValue(source_type) ? ".clone()" : "");
     auto width =
         names_.context().getTypeSizeInChars(storage_type).getQuantity();
     auto kind = bit_field                     ? "BitField"

@@ -25,7 +25,7 @@ _Safe int main(int argc, char **argv) {
         view.write(c2tc_reinterpret_cast_owned<unsigned char, char>(next));
         Ptr<unsigned char> actual = source.read();
         if (actual.read() != 66) return 3;
-        if (c2tc_pointer_slot_address(&_Const source) != c2tc_pointer_slot_address(&_Const view)) return 4;
+        if (c2tc_ptr_storage_address(&_Const source) != c2tc_ptr_storage_address(&_Const view)) return 4;
         StrongPtr<Ptr<char>> root = view.upgrade();
         if (argc == 2) {
             BorrowRef<Ptr<char>> guard = root.borrow();

@@ -102,10 +102,15 @@ _Safe void c2tc_value_view_delete_at<S, T>(const C2TCMetadataHeader *_Borrow met
     Ptr<S> source = c2tc_value_view_source<S, T>(metadata)->base.offset_by((ptrdiff_t)offset);
     source.delete();
 }
-_Safe C2TCSliceStrong c2tc_value_view_upgrade<S, T>(
+static _Safe const C2TCValueViewSource<S, T> *_Borrow c2tc_value_view_source_at<S, T>(
     const C2TCMetadataHeader *_Borrow metadata, size_t offset) {
     const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source<S, T>(metadata);
-    if (view->base.is_field_single() && offset != 0) c2tc_fail("The offset is out of bounds for this single field.");
+    if (offset != 0 && view->base.is_field_single()) c2tc_fail("The offset is out of bounds for this single field.");
+    return view;
+}
+_Safe C2TCSliceStrong c2tc_value_view_upgrade<S, T>(
+    const C2TCMetadataHeader *_Borrow metadata, size_t offset) {
+    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source_at<S, T>(metadata, offset);
     C2TCValueViewStrong<S, T> state = {
         .source = view->base.upgrade_at((ptrdiff_t)offset),
         .cache = C2TCBorrowCache<T>::empty(),
@@ -201,8 +206,7 @@ _Unsafe void c2tc_apply_value_read<S, T>(const void *_Borrow original, void *_Bo
 _Unsafe void c2tc_value_view_read_borrowed<S, T>(
     const C2TCMetadataHeader *_Borrow metadata, const void *_Borrow original,
     size_t offset, C2TCErasedRead callback, void *_Borrow context) {
-    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source<S, T>(metadata);
-    if (offset != 0 && view->base.is_field_single()) c2tc_fail("The offset is out of bounds for this single field.");
+    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source_at<S, T>(metadata, offset);
     Ptr<S> pointer = view->base.offset_by((ptrdiff_t)offset);
     struct C2TCValueRead<S, T> access = { view->read_value, callback, context };
     c2tc_ptr_read_borrowed<S>(&_Const pointer, original, c2tc_apply_value_read<S, T>, (void *_Borrow)&_Mut access);
@@ -211,8 +215,7 @@ _Unsafe void c2tc_value_view_read_borrowed<S, T>(
 _Unsafe void c2tc_value_view_write_borrowed<S, T>(
     const C2TCMetadataHeader *_Borrow metadata, void *_Borrow original,
     size_t offset, const void *_Borrow value) {
-    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source<S, T>(metadata);
-    if (offset != 0 && view->base.is_field_single()) c2tc_fail("The offset is out of bounds for this single field.");
+    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source_at<S, T>(metadata, offset);
     Ptr<S> pointer = view->base.offset_by((ptrdiff_t)offset);
     S next = view->write_value(c2tc_clone<T>((const T *_Borrow)value));
     c2tc_ptr_write_borrowed<S>(&_Const pointer, original, next);
@@ -222,8 +225,7 @@ _Unsafe void c2tc_value_view_write_borrowed<S, T>(
 _Unsafe void c2tc_value_view_read<S, T>(
     const C2TCMetadataHeader *_Borrow metadata, size_t offset,
     C2TCErasedRead callback, void *_Borrow context) {
-    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source<S, T>(metadata);
-    if (offset != 0 && view->base.is_field_single()) c2tc_fail("The offset is out of bounds for this single field.");
+    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source_at<S, T>(metadata, offset);
     struct C2TCValueRead<S, T> access = { view->read_value, callback, context };
     c2tc_ptr_with_at<S, void, struct C2TCValueRead<S, T>>(
         &_Const view->base, (ptrdiff_t)offset, c2tc_visit_value_read<S, T>, &_Mut access);
@@ -244,8 +246,7 @@ _Safe static void c2tc_visit_value_edit<S, T>(S *_Borrow source, struct C2TCValu
 _Unsafe void c2tc_value_view_edit<S, T>(
     const C2TCMetadataHeader *_Borrow metadata, size_t offset,
     C2TCErasedWrite callback, void *_Borrow context) {
-    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source<S, T>(metadata);
-    if (offset != 0 && view->base.is_field_single()) c2tc_fail("The offset is out of bounds for this single field.");
+    const C2TCValueViewSource<S, T> *_Borrow view = c2tc_value_view_source_at<S, T>(metadata, offset);
     struct C2TCValueEdit<S, T> access = { view->read_value, view->write_value, callback, context };
     c2tc_ptr_with_mut_at<S, void, struct C2TCValueEdit<S, T>>(
         &_Const view->base, (ptrdiff_t)offset, c2tc_visit_value_edit<S, T>, &_Mut access);
@@ -258,9 +259,8 @@ _Public:
     C2TCSliceStrong root;
     C2TCNativeBorrow native;
     Vec<T> values;
-    _Bool mutable_access;
     ~C2TCConvertedSlice(C2TCConvertedSlice<T> this) {
-        _Unsafe if (this.mutable_access) {
+        _Unsafe if (this.native.can_access(true)) {
             for (size_t i = 0; i < this.values.length(); ++i) {
                 Ptr<T> item = this.source.offset_by((ptrdiff_t)i);
                 c2tc_ptr_write_borrowed<T>(&_Const item, this.native.write(), c2tc_clone<T>(this.values.get(i)));
@@ -279,7 +279,7 @@ _Unsafe C2TCNativeBorrow c2tc_converted_slice<T>(const Ptr<T> *_Borrow pointer,
     if (offset > total) tc_out_of_bound_handler(total, offset);
     if (length > total - offset) tc_out_of_bound_handler(total - offset, length);
     if (sizeof(T) && length > SIZE_MAX / sizeof(T)) c2tc_fail("ub: element slice size overflow");
-    Vec<T> values = length == 0 ? Vec<T>::new() : c2tc_vec_with_capacity<T>(length);
+    Vec<T> values = c2tc_vec_with_capacity<T>(length);
     {
         struct FieldAccess<T, void, Vec<T>, false> access = {
             .field_root = nullptr, .coordinate = 0, .shape = FieldSingle, .offset = offset,
@@ -291,7 +291,7 @@ _Unsafe C2TCNativeBorrow c2tc_converted_slice<T>(const Ptr<T> *_Borrow pointer,
         }
     }
     C2TCConvertedSlice<T> state = { .source = pointer->clone(), .root = root, .native = native,
-        .values = values, .mutable_access = mut };
+        .values = values };
     void *target = (void *)state.values.buf.ptr;
     void *context = c2tc_hold_native_guard<C2TCConvertedSlice<T>>(state);
     return C2TCNativeBorrow::from_context(target, mut, context, c2tc_drop_native_guard<C2TCConvertedSlice<T>>);

@@ -26,6 +26,7 @@
 #include <llvm/Support/Error.h>
 
 #include "c2trustc_lib.h"
+#include "converter2/support.h"
 #include "logging.h"
 
 namespace fs = std::filesystem;
@@ -259,8 +260,11 @@ static std::string SetSourceLines(const std::string &code,
     const auto name = token.is(clang::tok::raw_identifier)
                           ? token.getRawIdentifier()
                           : llvm::StringRef();
+    // Inferred runtime calls have no <T> before '('. Their arguments
+    // can still carry independent source locations, unlike macro arguments.
     argument_list_name = !name.empty() && name != "return" && name != "if" &&
-                         name != "while" && name != "for" && name != "switch";
+                         name != "while" && name != "for" && name != "switch" &&
+                         !cpp2rust::converter2::IsRuntimeFunction(name);
   }
 
   const auto output_name = clang::Lexer::Stringify(output.string());

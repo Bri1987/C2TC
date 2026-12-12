@@ -271,16 +271,6 @@ _Unsafe AnyPtr c2tc_any_pack<T, _Bool Slots>(const Ptr<T> *_Borrow pointer,
     return AnyPtr::from_state(state);
 }
 
-_Safe AnyPtr c2tc_ptr_to_any<T>(const Ptr<T> *_Borrow pointer,
-    const C2TCByteRepr<T> *_Borrow _Nullable repr) {
-    if (pointer->is_null()) return c2tc_any_null();
-    _Unsafe {
-        if (repr == nullptr) return c2tc_any_pack<T, false>(pointer, nullptr);
-        C2TCAnyExtras extras = { .repr = c2tc_erase_byte_repr<T>(repr), .conversions = {0}, .function_type = nullptr };
-        return c2tc_any_pack<T, false>(pointer, &_Const extras);
-    }
-}
-
 // POSIX permits a function pointer to round-trip through void *. The stored
 // address grants no byte access. Only the saved function type grants recovery.
 _Safe AnyPtr c2tc_function_to_any<F>(const F *_Borrow function) {
@@ -319,14 +309,19 @@ _Safe void c2tc_function_from_any_into<F>(AnyPtr pointer, F *_Borrow target) {
 })
 
 _Safe AnyPtr Ptr<T>::to_any(const This * _Borrow this) {
-    AnyPtr result = c2tc_ptr_to_any<T>(this, nullptr);
+    AnyPtr result = this->to_any_with_repr(nullptr);
     return result;
 }
 
 // 擦除结构体指针时同时保存源 C 字节布局。
 _Safe AnyPtr Ptr<T>::to_any_with_repr(
-    const This *_Borrow this, const C2TCByteRepr<T> *_Borrow repr) {
-    AnyPtr result = c2tc_ptr_to_any<T>(this, repr); return result;
+    const This *_Borrow this, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    if (this->is_null()) return c2tc_any_null();
+    _Unsafe {
+        if (repr == nullptr) return c2tc_any_pack<T, false>(this, nullptr);
+        C2TCAnyExtras extras = { .repr = c2tc_erase_byte_repr<T>(repr), .conversions = {0}, .function_type = nullptr };
+        return c2tc_any_pack<T, false>(this, &_Const extras);
+    }
 }
 
 static inline _Safe AnyPtr c2tc_any_identity(AnyPtr pointer) {
@@ -373,7 +368,7 @@ _Safe AnyPtr c2tc_ptr_to_any_default_owned<P>(P pointer) {
 // Owned arguments retain the handle through the borrowed conversion.
 _Safe AnyPtr c2tc_ptr_to_any_owned<T>(
     Ptr<T> pointer, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
-    AnyPtr result = c2tc_ptr_to_any<T>(&_Const pointer, repr);
+    AnyPtr result = pointer.to_any_with_repr(repr);
     return result;
 }
 _Safe Ptr<T> c2tc_ptr_from_any_owned<T>(
@@ -436,7 +431,7 @@ _Safe Ptr<T> c2tc_ptr_from_any_slot<T>(const Value<AnyPtr> *_Borrow slot) {
 // 对象指针的 C 表示携带原句柄来源，不复制 Ptr/AnyPtr 的目标控制块。
 _Safe void c2tc_pointer_to_object<T, Repr>(const Ptr<T> *_Borrow value, C2TCObjectSliceMut out) {
     C2TCByteRepr<T> pointee = c2tc_byte_repr_ops<Repr>();
-    out.pointer(c2tc_ptr_to_any<T>(value, &_Const pointee));
+    out.pointer(value->to_any_with_repr(&_Const pointee));
 }
 _Safe Ptr<T> c2tc_pointer_from_object<T, Repr>(C2TCObjectSlice bytes) {
     AnyPtr pointer = bytes.pointer();
@@ -519,8 +514,8 @@ _Safe AnyPtr c2tc_any_at<T, _Bool Slots>(const AnyPtrState *_Borrow state, size_
                 repr != nullptr ? &_Const typed : nullptr);
             return result;
         }
-        if (repr == nullptr) { AnyPtr result = next.to_any(); return result; }
-        AnyPtr result = next.to_any_with_repr(&_Const typed); return result;
+        AnyPtr result = next.to_any_with_repr(repr != nullptr ? &_Const typed : nullptr);
+        return result;
     }
     Ptr<T> base = source;
     if (base.is_field_single() && base.get_offset() != 0) {

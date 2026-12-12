@@ -113,7 +113,7 @@ _Safe int check_realpath(void) {
         Value<FixedArray<char>> owner = Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(array));
         Ptr<char> buffer = Ptr<char>::from_stack_array(&_Const owner);
         Ptr<char> provided = refcount_realpath(path.clone(), buffer.clone());
-        if (!provided.eq(&_Const buffer) || provided.c_str_len() != resolved.c_str_len()) return 31;
+        if (!provided.eq(&_Const buffer) || provided.c_str_length() != resolved.c_str_length()) return 31;
         Vec<char> expected = resolved.to_c_bytes();
         Vec<char> actual = provided.to_c_bytes();
         for (size_t i = 0; i < expected.length(); ++i) if (*expected.get(i) != *actual.get(i)) return 32;

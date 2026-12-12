@@ -13,7 +13,7 @@ _Safe int check_native_c_str_copy(void) {
         free(text);
     }
     int status = 0;
-    if (copy.c_str_len() != 5 || copy.read_at(0) != 'h' || copy.read_at(5) != '\0')
+    if (copy.c_str_length() != 5 || copy.read_at(0) != 'h' || copy.read_at(5) != '\0')
         status = 12;
     copy.delete();
     return status;

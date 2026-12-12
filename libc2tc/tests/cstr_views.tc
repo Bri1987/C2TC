@@ -26,16 +26,16 @@ _Safe int check_projected(void) {
     Ptr<signed char> field = c2tc_array_decay<signed char>(&_Const array);
     field.write('a'); field.write_at(1, 0);
     Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
-    if (field.c_str_len() != 1 || nested.c_str_len() != 1) return 1;
+    if (field.c_str_length() != 1 || nested.c_str_length() != 1) return 1;
     int context = 0;
     if (c2tc_ptr_with_c_str<signed char, int, int>(&_Const nested, first_byte, &_Mut context) != 'a') return 2;
     Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
     tail.write(0);
-    if (tail.c_str_len() != 0) return 3;
+    if (tail.c_str_length() != 0) return 3;
     Ptr<Vec<signed char>> container = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const base, record(), 8);
     Ptr<signed char> vec = c2tc_vec_decay<signed char>(&_Const container);
     vec.write('v'); vec.write_at(1, 0);
-    if (vec.c_str_len() != 1) return 4;
+    if (vec.c_str_length() != 1) return 4;
     Ptr<unsigned char> view = c2tc_reinterpret_cast<signed char, unsigned char>(&_Const field);
     Vec<unsigned char> bytes = view.to_c_bytes();
     if (bytes.length() != 1 || *bytes.get(0) != 'a' || owner.strong_ref_count() != 1) return 5;
@@ -59,23 +59,23 @@ _Safe int main(int argc, char **argv) {
         int result = c2tc_ptr_with_c_str<signed char, int, WriteContext>(&_Const text, reenter, &_Mut write);
         return result;
     }
-    if (argc == 2) { Ptr<signed char> null = Ptr<signed char>::null(); size_t length = null.c_str_len(); return (int)length; }
+    if (argc == 2) { Ptr<signed char> null = Ptr<signed char>::null(); size_t length = null.c_str_length(); return (int)length; }
     if (argc == 3) {
-        Ptr<signed char> dead = Ptr<signed char>::alloc(0); dead.delete(); size_t length = dead.c_str_len(); return (int)length;
+        Ptr<signed char> dead = Ptr<signed char>::alloc(0); dead.delete(); size_t length = dead.c_str_length(); return (int)length;
     }
     if (argc == 4) {
         // 无 NUL：整段受检缓冲（单字节）作为字符串视图。
         Value<signed char> owner = Value<signed char>::new(RefCell<signed char>::new('a'));
-        Ptr<signed char> text = Ptr<signed char>::from_stack_single(&_Const owner); size_t length = text.c_str_len(); return length == 1 ? 0 : 1;
+        Ptr<signed char> text = Ptr<signed char>::from_stack_single(&_Const owner); size_t length = text.c_str_length(); return length == 1 ? 0 : 1;
     }
     if (argc == 5) {
         Vec<signed char> empty = Vec<signed char>::new();
         Ptr<signed char> text = Ptr<signed char>::alloc_array(FixedArray<signed char>::from_vec(empty));
-        size_t length = text.c_str_len(); text.delete(); return length == 0 ? 0 : 1;
+        size_t length = text.c_str_length(); text.delete(); return length == 0 ? 0 : 1;
     }
     if (argc == 6) {
         Ptr<unsigned int> scalar = Ptr<unsigned int>::alloc(0x41414141);
-        Ptr<signed char> text = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const scalar); size_t length = text.c_str_len(); return (int)length;
+        Ptr<signed char> text = c2tc_reinterpret_cast<unsigned int, signed char>(&_Const scalar); size_t length = text.c_str_length(); return (int)length;
     }
     if (argc <= 9) {
         Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
@@ -88,10 +88,10 @@ _Safe int main(int argc, char **argv) {
             return status;
         }
         if (argc == 8) {
-            RefMut<SliceRecord> guard = owner.deref()->borrow_mut(); size_t length = text.c_str_len(); return (int)length;
+            RefMut<SliceRecord> guard = owner.deref()->borrow_mut(); size_t length = text.c_str_length(); return (int)length;
         }
         Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
-        RefMut<SliceRecord> guard = owner.deref()->borrow_mut(); size_t length = nested.c_str_len(); return (int)length;
+        RefMut<SliceRecord> guard = owner.deref()->borrow_mut(); size_t length = nested.c_str_length(); return (int)length;
     }
     Value<signed char> zero = Value<signed char>::new(RefCell<signed char>::new(0));
     Ptr<signed char> source = Ptr<signed char>::from_stack_single(&_Const zero);

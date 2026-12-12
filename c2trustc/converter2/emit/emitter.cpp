@@ -489,15 +489,8 @@ llvm::Expected<std::string> Emitter::Render(RoutedGoto jump,
                                             clang::CharSourceRange,
                                             llvm::ArrayRef<SourceEdit>) {
   std::string result = "{ ";
-  for (const auto *object : jump.drops) {
-    const auto *decl = object->decl;
-    auto type = GetUnboxedTypeAsString(decl->getType());
-    if (object->storage == ObjectStorage::Managed)
-      type = "Value<" + type + ">";
-    result +=
-        llvm::formatv("c2tc_discard<{0}>({1}); ", type, names_.GetName(decl))
-            .str();
-  }
+  for (const auto *object : jump.drops)
+    result += "c2tc_discard(" + names_.GetName(object->decl) + "); ";
   if (jump.entry)
     result += llvm::formatv("{0} = {1}; goto {2};", CaseResumeName(jump.resume),
                             jump.branch + 1, CaseScopeLabel(*jump.entry))
@@ -542,19 +535,9 @@ llvm::Expected<std::string> Emitter::Render(JumpPropagation change,
   return "{ " + *original + "\nif (" + condition + ") { break; } }";
 }
 
-std::string Emitter::StaticFunction(std::string_view operation,
-                                    clang::QualType type) {
-  return llvm::formatv("c2tc_static_{0}<{1}>", operation,
-                       GetUnboxedTypeAsString(type))
-      .str();
-}
-
-std::string Emitter::StaticAddress(clang::QualType type,
-                                   std::string_view owner) {
+std::string Emitter::StaticAddress(std::string_view owner) {
   support_.RequireHeader("static_storage.th");
-  return llvm::formatv("c2tc_ptr_from_value_owned<{0}>({1})",
-                       GetUnboxedTypeAsString(type), owner)
-      .str();
+  return llvm::formatv("c2tc_ptr_from_value_owned({0})", owner).str();
 }
 
 std::string Emitter::StaticOwner(const clang::Expr *place) {
@@ -564,14 +547,13 @@ std::string Emitter::StaticOwner(const clang::Expr *place) {
   auto name = names_.GetName(decl->getCanonicalDecl());
   if (decl->isStaticLocal()) {
     support_.RequireHeader("static_storage.th");
-    return llvm::formatv("{0}(&_Const {1})",
-                         StaticFunction("get", decl->getType()),
+    return llvm::formatv("c2tc_static_get<{0}>(&_Const {1})",
+                         GetUnboxedTypeAsString(decl->getType()),
                          StaticKey(decl))
         .str();
   }
   if (cached_global_uses_.contains(ref))
-    return llvm::formatv("c2tc_cached_global<{0}>(&_Mut {1}, {2})",
-                         GetUnboxedTypeAsString(decl->getType()),
+    return llvm::formatv("c2tc_cached_global(&_Mut {0}, {1})",
                          GlobalCache(decl), GlobalGetter(name))
         .str();
   return GlobalGetter(name) + "()";
@@ -660,8 +642,8 @@ Emitter::EmitFixedArrayInitializer(clang::QualType type,
     values =
         source->starts_with('{') ? std::move(*source) : "{" + *source + "}";
   }
-  return llvm::formatv("c2tc_fixed_array<{0}, {1}>(&_Const ({2}[{3}]){4})",
-                       element, size, element, size, values)
+  return llvm::formatv("c2tc_fixed_array(&_Const ({0}[{1}]){2})", element, size,
+                       values)
       .str();
 }
 
@@ -735,18 +717,14 @@ std::string Emitter::DefineStaticOwner(std::string_view name,
                                        std::string_view finish, bool internal) {
   support_.RequireHeader("static_storage.th");
   auto type = GetUnboxedTypeAsString(source);
-  auto complete = llvm::formatv("{0}(&_Const __c2tc_key, {1});",
-                                StaticFunction("initialize", source), finish)
-                      .str();
-  return llvm::formatv("{0}_Safe Value<{1}> {2}(void) {{\n"
-                       "static const struct C2TCStaticKey __c2tc_key = {{0};\n"
-                       "if (c2tc_static_begin(&_Const __c2tc_key)) {{\n"
-                       "{3}(&_Const __c2tc_key, {4});\n"
-                       "{5}\n"
-                       "}\nreturn {6}(&_Const __c2tc_key);\n}\n",
-                       internal ? "static " : "", type, GlobalGetter(name),
-                       StaticFunction("store", source), first, complete,
-                       StaticFunction("get", source))
+  return llvm::formatv(
+             "{0}_Safe Value<{1}> {2}(void) {{\n"
+             "static const struct C2TCStaticKey __c2tc_key = {{0};\n"
+             "if (c2tc_static_begin(&_Const __c2tc_key)) {{\n"
+             "c2tc_static_store(&_Const __c2tc_key, {3});\n"
+             "c2tc_static_initialize(&_Const __c2tc_key, {4});\n"
+             "}\nreturn c2tc_static_get<{1}>(&_Const __c2tc_key);\n}\n",
+             internal ? "static " : "", type, GlobalGetter(name), first, finish)
       .str();
 }
 
@@ -769,8 +747,7 @@ void Emitter::AlignArrayInitializer(const clang::VarDecl &decl,
   if (!alignment || alignment->isZero())
     return;
   support_.RequireHeader("rc.th");
-  initial = llvm::formatv("c2tc_align_array<{0}>({1}, {2})",
-                          ArrayElementType(decl.getType()), initial,
+  initial = llvm::formatv("c2tc_align_array({0}, {1})", initial,
                           alignment->getQuantity())
                 .str();
 }
@@ -883,11 +860,11 @@ llvm::Expected<std::string> Emitter::Render(const ObjectDeclarations &group,
                   ", &_Const __c2tc_array_init); } ";
         } else if (decl->getType()->isArrayType()) {
           support_.RequireHeader("rc.th");
-          text += llvm::formatv(
-                      "{{ {0} __c2tc_array_init = {1}; "
-                      "safe_swap<{2}>(&_Mut {3}, &_Mut __c2tc_array_init); } ",
-                      type, *value, type, name)
-                      .str();
+          text +=
+              llvm::formatv("{{ {0} __c2tc_array_init = {1}; "
+                            "safe_swap(&_Mut {2}, &_Mut __c2tc_array_init); } ",
+                            type, *value, name)
+                  .str();
         } else
           text += llvm::formatv("{0} = {1}; ", name, *value).str();
       }
@@ -903,11 +880,10 @@ llvm::Expected<std::string> Emitter::Render(const ObjectDeclarations &group,
       if (initial->empty())
         *initial = GetDefaultAsString(decl->getType(), type);
       text += llvm::formatv("static const struct C2TCStaticKey {0} = {{0}; "
-                            "if (c2tc_static_begin(&_Const {1})) {{ "
-                            "{2}(&_Const {3}, {4}); "
-                            "c2tc_static_complete(&_Const {5}); }\n",
-                            key, key, StaticFunction("store", decl->getType()),
-                            key, BoxValue(decl->getType(), type, *initial), key)
+                            "if (c2tc_static_begin(&_Const {0})) {{ "
+                            "c2tc_static_store(&_Const {0}, {1}); "
+                            "c2tc_static_complete(&_Const {0}); }\n",
+                            key, BoxValue(decl->getType(), type, *initial))
                   .str();
       continue;
     }

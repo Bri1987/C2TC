@@ -92,7 +92,6 @@ _Safe VaArg c2tc_va_from_ptr<T>(Ptr<T> value) {
 _Safe T c2tc_va_get_integer<T>(const VaArg *_Borrow value) {
     _Static_assert(is_integral<T>() && !is_same<T, _Bool>() && sizeof(T) <= 8, "VaArgGet integer requires at most 64 bits");
     switch (value->tag()) {
-        case VaInt: case VaLong: return (T)value->signed_number();
         case VaUInt: case VaULong: return (T)value->unsigned_number();
         // 种类不符是源 C 的 va_arg UB；按有符号负载给出定义读法，不额外诊断。
         default: return (T)value->signed_number();
@@ -101,7 +100,6 @@ _Safe T c2tc_va_get_integer<T>(const VaArg *_Borrow value) {
 _Safe T c2tc_va_get_float<T>(const VaArg *_Borrow value) {
     _Static_assert(is_floating_point<T>(), "VaArgGet float requires a floating type");
     switch (value->tag()) {
-        case VaFloat: return (T)value->floating_number();
         case VaInt: case VaLong: return (T)value->signed_number();
         // 种类不符是源 C 的 va_arg UB；按浮点负载给出定义读法。
         default: return (T)value->floating_number();
@@ -126,7 +124,7 @@ _Safe T c2tc_va_get_raw<T>(const VaArg *_Borrow value) {
 }
 _Safe AnyPtr c2tc_va_get_any(const VaArg *_Borrow value);
 _Safe Ptr<T> c2tc_va_get_ptr<T>(const VaArg *_Borrow value) {
-    AnyPtr pointer = c2tc_va_get_any(value);
+    AnyPtr pointer = value->pointer_value();
     Ptr<T> result = c2tc_ptr_from_any<T>(&_Const pointer, nullptr); return result;
 }
 // clone VaArg 共享 Rc，取具体记录时才 Clone 记录值。

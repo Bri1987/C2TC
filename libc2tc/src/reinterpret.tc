@@ -15,6 +15,3 @@ _Safe Vec<unsigned char> c2tc_zeroed_bytes(size_t length) {
     }
     return bytes;
 }
-
-// Generated v1 code references this symbol to check the linked runtime archive.
-_Safe void c2tc_link_runtime_v1(void) {}

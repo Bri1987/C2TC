@@ -60,7 +60,7 @@ _Safe int refcount_glob(Ptr<char> pattern, int flags,
                 _Unsafe globfree(&native);
                 return GLOB_NOSPACE;
             }
-            Vec<Ptr<char>> entries = c2tc_rule_vec_with_capacity<Ptr<char>>(total);
+            Vec<Ptr<char>> entries = c2tc_vec_with_capacity<Ptr<char>>(total);
             for (size_t i = 0; i < prefix; ++i) {
                 if (old.is_null()) entries.push(Ptr<char>::null());
                 else {

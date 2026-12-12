@@ -47,6 +47,7 @@ private:
   std::unordered_map<const clang::NamedDecl *, std::string> names_;
 };
 
+bool IsRuntimeFunction(std::string_view name);
 void EscapeTargetIdentifier(std::string &name, bool member_or_type = false);
 std::string TargetIdentifier(std::string name);
 std::string IdentifierStem(llvm::StringRef text);

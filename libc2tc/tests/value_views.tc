@@ -39,7 +39,7 @@ _Safe int check_views(void) {
         source.write(Ptr<unsigned char>::from_stack_single(&_Const b));
         Ptr<char> latest = view.read();
         if (latest.read() != 66) return 2;
-        if (c2tc_pointer_slot_address(&_Const source) != c2tc_pointer_slot_address(&_Const view)) return 3;
+        if (c2tc_ptr_storage_address(&_Const source) != c2tc_ptr_storage_address(&_Const view)) return 3;
         StrongPtr<Ptr<char>> root = view.upgrade();
         {
             BorrowRef<Ptr<char>> first_guard = root.borrow();

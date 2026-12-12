@@ -167,9 +167,28 @@ static constexpr std::string_view target_runtime_types[] = {
     "safe_swap",
     "c2tc_store",
     "c2tc_field_write",
+    "c2tc_field_write_at",
+    "c2tc_discard",
+    "c2tc_clone",
+    "c2tc_elem_place",
+    "c2tc_place_read_pointer",
+    "c2tc_pointer_copy_into",
+    "c2tc_value_from_pointer",
+    "c2tc_value_read",
+    "c2tc_ptr_indirect_read",
+    "c2tc_free_typed",
+    "c2tc_fixed_array",
+    "c2tc_align_array",
+    "c2tc_option_insert",
+    "c2tc_static_store",
+    "c2tc_static_initialize",
+    "c2tc_postfix_inc",
+    "c2tc_postfix_dec",
+    "c2tc_prefix_inc",
+    "c2tc_prefix_dec",
     "c2tc_ptr_read_owned",
     "c2tc_ptr_read_at_owned",
-    "c2tc_ptr_to_any",
+    "c2tc_ptr_storage_address",
     "c2tc_ptr_to_any_owned",
     "c2tc_ptr_to_any_default_owned",
     "c2tc_ptr_from_any",
@@ -436,6 +455,14 @@ std::string Names::FunctionPointerName(clang::QualType type) {
   if (!stem.ends_with("_fn"))
     stem += "_fn";
   return Helper(stem, "function-type:" + type.getAsString());
+}
+
+bool IsRuntimeFunction(std::string_view name) {
+  if (name == "option_unwrap" || name == "safe_swap")
+    return true;
+  return name.starts_with("c2tc_") &&
+         std::ranges::find(target_runtime_types, name) !=
+             std::end(target_runtime_types);
 }
 
 void EscapeTargetIdentifier(std::string &name, bool member_or_type) {

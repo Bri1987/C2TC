@@ -95,9 +95,7 @@ _Safe Ptr<char> refcount_strchr(Ptr<char> text, int value) {
 }
 
 // 为头文件中的 inline 定义提供唯一的外部符号，供跨翻译单元取址。
-#ifdef C2TC_RUNTIME_V1
 extern _Safe size_t refcount_strlen_borrowed(const Ptr<char> *_Borrow text);
-#endif
 extern _Safe size_t refcount_strlen(Ptr<char> text);
 
 // TrustC 适配：先完成比较再退出，保留参数拥有的投影元数据到读取结束。

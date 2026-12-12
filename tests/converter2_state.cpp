@@ -539,7 +539,7 @@ void CheckScalarConversion(RuleCatalog &catalog) {
                   sema.Context.getSourceManager().getMainFileID(), names);
               if (!output)
                 return output.takeError();
-              Check(*output == "#include \"c2tc_runtime.th\"\n_Safe " +
+              Check(*output == "#include \"rc.th\"\n_Safe " +
                                    std::string(code),
                     "scalar conversion preserves the original function body");
               return llvm::Error::success();
@@ -1034,8 +1034,9 @@ int main() {
   Check(printer.ToString(unit_a.ast->getASTContext().IntTy) == "int",
         "scalar printer");
   Check(TargetIdentifier("operator") == "operator_", "target keyword escaping");
-  Check(TargetIdentifier("c2tc_ptr_to_any") == "c2tc_ptr_to_any_",
-        "new helper names are reserved");
+  Check(TargetIdentifier("c2tc_ptr_storage_address") ==
+            "c2tc_ptr_storage_address_",
+        "runtime helper names are reserved");
   {
     UnitComposition composition({"example.c", "support.c"});
     UnitInterface interface;

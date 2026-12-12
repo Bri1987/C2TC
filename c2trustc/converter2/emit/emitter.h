@@ -132,8 +132,7 @@ private:
   llvm::Expected<std::string> Render(JumpPropagation change,
                                      clang::CharSourceRange range,
                                      llvm::ArrayRef<SourceEdit> edits);
-  std::string StaticFunction(std::string_view operation, clang::QualType type);
-  std::string StaticAddress(clang::QualType type, std::string_view owner);
+  std::string StaticAddress(std::string_view owner);
   std::string StaticOwner(const clang::Expr *place);
   llvm::Expected<std::string>
   ConvertVarDeclInitializer(const clang::VarDecl *decl, const std::string &type,
@@ -261,7 +260,7 @@ private:
                                      llvm::ArrayRef<SourceEdit>);
 
   // Expressions, calls and pointer access.
-  std::string ReadValue(const std::string &type, const std::string &value);
+  std::string ReadValue(const std::string &value);
   std::string WriteValue(const std::string &type, const std::string &target,
                          const std::string &value);
   std::string BoxValue(clang::QualType source_type, const std::string &type,
@@ -279,10 +278,7 @@ private:
                                      llvm::ArrayRef<SourceEdit> edits);
   llvm::Expected<std::string> Render(PointerTest test, clang::CharSourceRange,
                                      llvm::ArrayRef<SourceEdit> edits);
-  std::string CopyPointer(std::string value, const std::string &type,
-                          AccessReceiver receiver);
-  std::string CopyPointer(std::string value, clang::QualType type,
-                          AccessReceiver receiver);
+  std::string CopyPointer(std::string value, AccessReceiver receiver);
   llvm::Expected<std::string> Render(PointerMath math, clang::CharSourceRange,
                                      llvm::ArrayRef<SourceEdit> edits);
   llvm::Expected<std::string> Render(ConversionInfo conversion,
@@ -376,8 +372,7 @@ private:
   std::string ConvertFieldPointer(const AccessInfo &access,
                                   clang::QualType type, bool elements,
                                   std::string place, const std::string &index);
-  std::string IndexedRecordPointer(AccessReceiver receiver,
-                                   const std::string &record, std::string place,
+  std::string IndexedRecordPointer(AccessReceiver receiver, std::string place,
                                    const std::string &index);
   std::string ReadVolatileField(clang::QualType type, const std::string &name,
                                 const std::string &position);
@@ -385,7 +380,7 @@ private:
                         const std::string &index, FieldSelection field);
   std::string PointerOffset(const clang::Expr &expr, std::string value,
                             bool negate, bool check);
-  std::string OffsetPointer(const std::string &pointer, const std::string &type,
+  std::string OffsetPointer(const std::string &pointer,
                             const std::string &index);
   std::string WithPointerSlot(AccessReceiver receiver, const std::string &type,
                               const std::string &place, std::string body);
@@ -405,8 +400,7 @@ private:
   llvm::Expected<std::string> Render(const TemporaryStorage &storage,
                                      clang::CharSourceRange,
                                      llvm::ArrayRef<SourceEdit> edits);
-  std::string CaptureResult(clang::QualType source_type,
-                            const std::string &type, bool used,
+  std::string CaptureResult(clang::QualType source_type, bool used,
                             std::string expression) const;
   llvm::Expected<std::string> Render(const clang::BinaryOperator *comma,
                                      clang::CharSourceRange,
@@ -449,7 +443,7 @@ private:
                                 const std::string &type,
                                 const std::string &slot,
                                 const std::string &body, bool stored);
-  std::string WriteResult(AccessInfo access, const std::string &type) const;
+  std::string WriteResult(AccessInfo access) const;
   std::string UpdateValue(AccessInfo access, const std::string &lhs,
                           const std::string &rhs, const std::string &type);
   llvm::Expected<std::string>
@@ -457,8 +451,7 @@ private:
          const std::string &index, const FieldSelection &field,
          llvm::ArrayRef<SourceEdit> edits);
   std::string PointerMutation(AccessInfo access, const std::string &place,
-                              const std::string &delta,
-                              const std::string &type);
+                              const std::string &delta);
   std::string WithBorrowedPointer(AccessReceiver receiver,
                                   const std::string &type,
                                   const std::string &place, const auto &use);

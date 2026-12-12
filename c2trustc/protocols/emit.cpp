@@ -80,7 +80,7 @@ std::optional<ParamOps> BuildCStringOps(const Role &role,
     ops.declaration = "Ptr<" + elem + "> " + arg;
     ops.setup = {"Vec<" + elem + "> __c2tc_str" + idx + " = " + arg +
                      ".to_c_bytes();",
-                 "c2tc_discard<" + elem + ">(" + arg +
+                 "c2tc_discard(" + arg +
                      ".read_at((ptrdiff_t)__c2tc_str" + idx + ".length()));",
                  "__c2tc_str" + idx + ".push((" + elem + ")0);"};
     ops.raw = "(" + std::string(pointee.isConstQualified() ? "const " : "") +
@@ -358,7 +358,7 @@ std::vector<unsigned> PrepareOutputSlots(const clang::FunctionProtoType &proto,
     plan.setup.push_back("_Bool __c2tc_commit" + idx + "= !" + arg +
                          ".is_null();");
     plan.setup.push_back("size_t __c2tc_location" + idx +
-                         "= c2tc_pointer_slot_address(&_Const " + arg + ");");
+                         "= c2tc_ptr_storage_address(&_Const " + arg + ");");
     plan.setup.push_back(proto.getParamType(i).getAsString() + " " + slot +
                          "= nullptr;");
     plan.setup.push_back("_Unsafe { if(__c2tc_commit" + idx + ") " + slot +

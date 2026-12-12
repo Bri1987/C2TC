@@ -1,23 +1,16 @@
 #include "void.th"
 #include <pthread.h>
 
-_Unsafe static Rc<AnyPtrState> c2tc_any_owner(void *control) {
-    Rc<AnyPtrState> owner = { .ptr = (RcData<AnyPtrState> *)control };
-    return owner;
-}
-
 _Safe void AnyPtr::drop_control(AnyPtr this) {
     void *control = this.control;
     forget<AnyPtr>(this);
-    _Unsafe Rc<AnyPtrState> owner = c2tc_any_owner(control);
-    c2tc_discard<Rc<AnyPtrState>>(owner);
+    _Unsafe c2tc_rc_release_strong<AnyPtrState>(control);
 }
 
 _Safe AnyPtr AnyPtr::clone(const This *_Borrow this) {
     if (this->control == nullptr) return AnyPtr::default_ptr();
     _Unsafe {
-        Rc<AnyPtrState> original = c2tc_any_owner(this->control);
-        c2tc_check_count(original.strong_ref_count());
+        Rc<AnyPtrState> original = { .ptr = (RcData<AnyPtrState> *)this->control };
         Rc<AnyPtrState> owner = original.clone();
         forget<Rc<AnyPtrState>>(original);
         AnyPtr result = { .control = c2tc_handle_into_raw<Rc<AnyPtrState>>(owner) };

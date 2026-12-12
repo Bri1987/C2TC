@@ -1,5 +1,4 @@
 #pragma once
-#include "c2tc_runtime.th"
 #include "rc.th"
 
 /*

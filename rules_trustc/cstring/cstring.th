@@ -1,11 +1,6 @@
 #ifndef C2TC_CSTRING_H
 #define C2TC_CSTRING_H
 
-#ifdef C2TC4_RUNTIME_TH
-#include "cstr.th"
-#include <wchar.h>
-#else
-
 #include "alloc.th"
 
 // 对应 rules/cstring/src.c 的 18 个 C 入口；refcount 保留受检访问，unsafe 直接使用 C API。
@@ -45,17 +40,11 @@ _Safe int refcount_memcmp_array<T, size_t N, U, size_t M>(
 }
 
 // 调用方可内联受检长度查询。
-#ifndef C2TC_RUNTIME_V1
-__attribute__((always_inline))
-#endif
 inline _Safe size_t
 refcount_strlen_borrowed(const Ptr<char> *_Borrow text) {
     size_t length = text->c_str_length();
     return length;
 }
-#ifndef C2TC_RUNTIME_V1
-__attribute__((always_inline))
-#endif
 inline _Safe size_t refcount_strlen(Ptr<char> text) {
     size_t length = refcount_strlen_borrowed(&_Const text);
     return length;
@@ -86,8 +75,6 @@ _Safe Ptr<char> refcount_strcpy(Ptr<char> dst, Ptr<char> src);
 _Safe Ptr<char> refcount_strncpy(Ptr<char> dst, Ptr<char> src, size_t count);
 _Safe Ptr<char> refcount_strcat(Ptr<char> dst, Ptr<char> src);
 _Safe Ptr<char> refcount_strncat(Ptr<char> dst, Ptr<char> src, size_t count);
-
-#endif
 
 _Safe size_t refcount_wcslen(Ptr<wchar_t> text);
 _Safe int refcount_wcscmp(Ptr<wchar_t> left, Ptr<wchar_t> right);

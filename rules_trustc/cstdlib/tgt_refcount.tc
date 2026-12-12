@@ -42,7 +42,7 @@ _Safe Ptr<char> refcount_realpath(Ptr<char> a0, Ptr<char> a1) {
     _Unsafe char *_Owned native_owner = __take_from_raw(resolved);
     size_t length = _Unsafe(strlen(resolved)) + 1;
     if (a1.is_null()) {
-        Vec<char> chars = c2tc_rule_vec_with_capacity<char>(length);
+        Vec<char> chars = c2tc_vec_with_capacity<char>(length);
         for (size_t i = 0; i < length; ++i) chars.push(_Unsafe(resolved[i]));
         safe_free((void *_Owned)native_owner);
         FixedArray<char> array = FixedArray<char>::from_vec(chars);
@@ -60,7 +60,7 @@ _Safe Ptr<char> refcount_realpath(Ptr<char> a0, Ptr<char> a1) {
 static _Safe T c2tc_parse_number<T>(Ptr<char> text, Ptr<Ptr<char>> end, int base) {
     _Bool write_end = !end.is_null();
     if (write_end)
-        c2tc_discard<size_t>(c2tc_pointer_slot_address(&_Const end));
+        c2tc_discard<size_t>(c2tc_ptr_storage_address(&_Const end));
     Vec<unsigned char> bytes = c2tc_rule_c_string(text.clone());
     size_t extent = bytes.length();
     const unsigned char *_Borrow native = bytes.get(0);

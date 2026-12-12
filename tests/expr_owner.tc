@@ -12,13 +12,5 @@ _Safe int main(void) {
         _Unsafe if (owner.strong_ref_count() != 2) return 3;
     }
     _Unsafe if (owner.strong_ref_count() != 1) return 4;
-#ifndef C2TC_RUNTIME_V1
-    {
-        Value<int> target = owner.clone();
-        _Unsafe c2tc_raw_write<Value<int>>(&target, owner.clone());
-        _Unsafe if (owner.strong_ref_count() != 2) return 5;
-    }
-    _Unsafe if (owner.strong_ref_count() != 1) return 6;
-#endif
     return 0;
 }

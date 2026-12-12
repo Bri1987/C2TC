@@ -49,11 +49,6 @@ _Safe struct C2TCPointerPosition c2tc_boundary_input<T>(const Ptr<T> *_Borrow po
     return value;
 }
 
-// ABI 按原槽位合并输出参数；值视图沿原来源查询，不使用缓存地址。
-_Safe size_t c2tc_pointer_slot_address<T>(const Ptr<Ptr<T>> *_Borrow pointer) {
-    return c2tc_ptr_storage_address<Ptr<T>>(pointer);
-}
-
 // One native call may receive several aliases into the same allocation.
 // Register all access modes before acquiring a single lease for each root.
 _Owned struct C2TCBoundaryLease {

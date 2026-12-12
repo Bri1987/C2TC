@@ -13,11 +13,6 @@
        __builtin_choose_expr(__is_void(type), \
            c2tc_discard<storage>(__c2tc_rule_finished_value), __c2tc_rule_finished_value); })
 
-_Safe void c2tc_option_insert<T>(Option<T> *_Borrow slot, T value) {
-    Option<T> next = Option<T>::Some(value);
-    safe_swap<Option<T>>(slot, &_Mut next);
-}
-
 // 同一块内再次求值复合字面量时，更新原对象，保留已有指针的身份。
 _Safe Ptr<T> c2tc_compound_literal<T>(T initial, Option<Value<T>> *_Borrow slot) {
     if (!slot->is_none()) {
