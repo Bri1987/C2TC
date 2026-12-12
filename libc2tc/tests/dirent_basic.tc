@@ -38,8 +38,8 @@ _Safe int check_projection_and_bytes(void) {
         if (decoded.d_ino != 42 || decoded.d_name[0] != 'a') return 6;
         Value<Dirent> owner = Value<Dirent>::new(RefCell<Dirent>::new(decoded));
         Ptr<Dirent> root = Ptr<Dirent>::from_stack_single(&_Const owner);
-        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const root, Dirent::record(), offsetof(struct dirent, d_name));
-        Ptr<uint64_t> ino = c2tc_field_ptr<Dirent, uint64_t>(&_Const root, Dirent::record(), offsetof(struct dirent, d_ino));
+        Ptr<char> name = c2tc_project_record_field<char, FieldArray>(&_Const root, Dirent::record(), offsetof(struct dirent, d_name), nullptr);
+        Ptr<uint64_t> ino = c2tc_project_record_field<uint64_t, FieldSingle>(&_Const root, Dirent::record(), offsetof(struct dirent, d_ino), nullptr);
         if (name.read() != 'a' || name.length() != sizeof(expected.d_name) || ino.read() != 42) return 7;
         name.write_at(1, 'b');
         Ptr<unsigned char> view = c2tc_reinterpret_cast_with_repr<Dirent, unsigned char>(&_Const root, &_Const repr, nullptr);

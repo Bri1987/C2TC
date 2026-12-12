@@ -23,7 +23,7 @@ _Safe _Bool inline_field_distance(void) {
     Value<PositionRecord> owner =
         Rc<RefCell<PositionRecord>>::new(RefCell<PositionRecord>::new((PositionRecord){1, 2}));
     Ptr<PositionRecord> record = Ptr<PositionRecord>::from_stack_single(&_Const owner);
-    Ptr<int> member = c2tc_value_field_ptr<PositionRecord, int>(&_Const owner,
+    Ptr<int> member = c2tc_value_field<int, FieldSingle>(&_Const owner,
         PositionRecord::record(), offsetof(PositionRecord, second));
     C2TCByteRepr<PositionRecord> repr = c2tc_byte_repr_ops<PositionRecordRepr>();
     Ptr<unsigned char> start = c2tc_reinterpret_cast_with_repr<PositionRecord, unsigned char>(

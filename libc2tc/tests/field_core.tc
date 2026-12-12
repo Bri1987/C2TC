@@ -75,12 +75,12 @@ _Safe Frame frame_new(int seed) {
 _Safe Ptr<int> escaped_field(void) {
     Value<Frame> owner = Value<Frame>::new(RefCell<Frame>::new(frame_new(10)));
     // 和转换器的 return 适配一致：先求值，再结束 owner 的生命周期。
-    Ptr<int> field = c2tc_value_field_ptr<Frame, int>(&_Const owner, frame_record(), 0);
+    Ptr<int> field = c2tc_value_field<int, FieldSingle>(&_Const owner, frame_record(), 0);
     return field;
 }
 _Safe StrongPtr<int> escaped_root(void) {
     Value<Frame> owner = Value<Frame>::new(RefCell<Frame>::new(frame_new(30)));
-    Ptr<int> field = c2tc_value_field_ptr<Frame, int>(&_Const owner, frame_record(), 0);
+    Ptr<int> field = c2tc_value_field<int, FieldSingle>(&_Const owner, frame_record(), 0);
     StrongPtr<int> root = field.upgrade();
     return root;
 }
@@ -89,7 +89,7 @@ _Safe void store_field(int *_Borrow value, int *_Borrow next) { *value = *next; 
 _Safe int check_fields(void) {
     Value<Frame> owner = Value<Frame>::new(RefCell<Frame>::new(frame_new(10)));
     Ptr<Frame> base = Ptr<Frame>::from_stack_single(&_Const owner);
-    Ptr<int> lead = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 0);
+    Ptr<int> lead = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 0, nullptr);
     Ptr<int> alias = lead.clone();
     alias.write(50);
     if (lead.read() != 50) return 1;
@@ -117,22 +117,22 @@ _Safe int check_fields(void) {
     c2tc_ptr_with_mut<int, void, int>(&_Const lead, store_field, &_Mut replacement_lead);
     if (lead.read() != 52) return 23;
     _Unsafe if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 24;
-    Ptr<struct Pair> inner = c2tc_field_ptr<Frame, struct Pair>(&_Const base, frame_record(), 4);
-    Ptr<int> nested = c2tc_field_ptr<struct Pair, int>(&_Const inner, pair_record(), 4);
-    Ptr<int> direct = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 8);
+    Ptr<struct Pair> inner = c2tc_project_record_field<struct Pair, FieldSingle>(&_Const base, frame_record(), 4, nullptr);
+    Ptr<int> nested = c2tc_project_record_field<int, FieldSingle>(&_Const inner, pair_record(), 4, nullptr);
+    Ptr<int> direct = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 8, nullptr);
     nested.write(61);
     if (direct.read() != 61 || !nested.eq(&_Const direct)) return 9;
     Ptr<int> next = lead.offset_by(1);
     if (next.read() != 11) return 11;
 
-    Ptr<FixedArray<int>> array = c2tc_field_ptr<Frame, FixedArray<int>>(&_Const base, frame_record(), 12);
+    Ptr<FixedArray<int>> array = c2tc_project_record_field<FixedArray<int>, FieldSingle>(&_Const base, frame_record(), 12, nullptr);
     Ptr<int> elements = c2tc_array_decay<int>(&_Const array);
     if (elements.length() != 2 || elements.read_at(1) != 14) return 12;
     elements.write_at(1, 70);
-    Ptr<int> again = c2tc_array_field_ptr<Frame, int>(&_Const base, frame_record(), 12);
+    Ptr<int> again = c2tc_project_record_field<int, FieldArray>(&_Const base, frame_record(), 12, nullptr);
     if (again.read_at(1) != 70 || !again.eq(&_Const elements)) return 13;
     Ptr<int> end = elements.offset_by((ptrdiff_t)elements.length());
-    Ptr<int> tail = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 20);
+    Ptr<int> tail = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 20, nullptr);
     if (!end.eq(&_Const tail) || end.partial_cmp(&_Const tail) != PtrEqual) return 14;
 
     Ptr<int> tail_end = tail.offset_by(1);
@@ -148,7 +148,7 @@ _Safe int check_fields(void) {
     array.write(FixedArray<int>::from_vec(replacement));
     if (elements.length() != 1 || elements.read() != 81) return 15;
 
-    Ptr<Vec<int>> vector = c2tc_field_ptr<Frame, Vec<int>>(&_Const base, frame_record(), 24);
+    Ptr<Vec<int>> vector = c2tc_project_record_field<Vec<int>, FieldSingle>(&_Const base, frame_record(), 24, nullptr);
     Ptr<int> values = c2tc_vec_decay<int>(&_Const vector);
     values.write_at(1, 90);
     if (values.read_at(1) != 90 || values.length() != 2) return 16;
@@ -158,15 +158,15 @@ _Safe int check_fields(void) {
         RefCell<FixedArray<Frame>>::new(FixedArray<Frame>::from_vec(rows)));
     Ptr<Frame> row = Ptr<Frame>::from_stack_array(&_Const frames);
     Ptr<Frame> second = row.offset_by(1);
-    Ptr<int> second_tail = c2tc_field_ptr<Frame, int>(&_Const second, frame_record(), 20);
+    Ptr<int> second_tail = c2tc_project_record_field<int, FieldSingle>(&_Const second, frame_record(), 20, nullptr);
     if (second_tail.read() != 205) return 17;
-    Ptr<Vec<int>> first_vector = c2tc_field_ptr<Frame, Vec<int>>(&_Const row, frame_record(), 24);
+    Ptr<Vec<int>> first_vector = c2tc_project_record_field<Vec<int>, FieldSingle>(&_Const row, frame_record(), 24, nullptr);
     Vec<int> longer = Vec<int>::new();
     for (int i = 0; i < 7; ++i) longer.push(700 + i);
     first_vector.write(longer);
     Ptr<int> external = c2tc_vec_decay<int>(&_Const first_vector);
     Ptr<int> external_tail = external.offset_by(6);
-    Ptr<int> next_record = c2tc_field_ptr<Frame, int>(&_Const second, frame_record(), 0);
+    Ptr<int> next_record = c2tc_project_record_field<int, FieldSingle>(&_Const second, frame_record(), 0, nullptr);
     if (first_vector.access_storage()->identity() != next_record.access_storage()->identity()) return 42;
     if (external_tail.read() != 706 || next_record.read() != 200 || external_tail.eq(&_Const next_record)) return 25;
     AnyPtr external_any = external_tail.to_any(), next_any = next_record.to_any();
@@ -174,7 +174,7 @@ _Safe int check_fields(void) {
     Vec<Frame> vector_rows = Vec<Frame>::new(); vector_rows.push(frame_new(300));
     Value<Vec<Frame>> vec_frames = Value<Vec<Frame>>::new(RefCell<Vec<Frame>>::new(vector_rows));
     Ptr<Vec<Frame>> vec_row_container = Ptr<Vec<Frame>>::from_stack_single(&_Const vec_frames); Ptr<Frame> vec_row = c2tc_vec_decay<Frame>(&_Const vec_row_container);
-    Ptr<int> vec_tail = c2tc_field_ptr<Frame, int>(&_Const vec_row, frame_record(), 20);
+    Ptr<int> vec_tail = c2tc_project_record_field<int, FieldSingle>(&_Const vec_row, frame_record(), 20, nullptr);
     if (vec_tail.read() != 305) return 18;
     int before = 0; _Unsafe before = frame_drops;
     {
@@ -185,7 +185,7 @@ _Safe int check_fields(void) {
     }
     _Unsafe if (frame_drops != before + 1) return 21;
     Ptr<Frame> heap = Ptr<Frame>::alloc(frame_new(400));
-    { Ptr<int> field = c2tc_field_ptr<Frame, int>(&_Const heap, frame_record(), 20); if (field.read() != 405) return 22; }
+    { Ptr<int> field = c2tc_project_record_field<int, FieldSingle>(&_Const heap, frame_record(), 20, nullptr); if (field.read() != 405) return 22; }
     heap.delete();
     return 0;
 }
@@ -200,23 +200,23 @@ _Safe static int check_field_root_sharing(void) {
         other_layout.record_at = no_subrecord;
         Ptr<int> retained = Ptr<int>::null();
         {
-            Ptr<int> lead = c2tc_value_field_ptr<Frame, int>(&_Const owner, frame_record(), 0);
-            Ptr<int> tail = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 20);
+            Ptr<int> lead = c2tc_value_field<int, FieldSingle>(&_Const owner, frame_record(), 0);
+            Ptr<int> tail = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 20, nullptr);
             void *metadata = lead.access_storage()->identity();
             if (metadata != tail.access_storage()->identity() || owner.weak_ref_count() != 2) return 36;
             if (lead.eq(&_Const tail) || lead.read() != 10 || tail.read() != 15) return 37;
             tail.write(33);
             if (lead.read() != 10 || tail.read() != 33 || owner.strong_ref_count() != 1) return 38;
 
-            Ptr<int> other = c2tc_field_ptr<Frame, int>(&_Const base, other_layout, 0);
+            Ptr<int> other = c2tc_project_record_field<int, FieldSingle>(&_Const base, other_layout, 0, nullptr);
             if (other.access_storage()->identity() == metadata || owner.weak_ref_count() != 3) return 39;
             safe_swap<Ptr<int>>(&_Mut retained, &_Mut other);
         }
         // The older node is gone while the newer layout stays in the same bucket.
-        Ptr<int> other = c2tc_field_ptr<Frame, int>(&_Const base, other_layout, 20);
+        Ptr<int> other = c2tc_project_record_field<int, FieldSingle>(&_Const base, other_layout, 20, nullptr);
         if (other.access_storage()->identity() != retained.access_storage()->identity() ||
             owner.weak_ref_count() != 2) return 40;
-        Ptr<int> reopened = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 20);
+        Ptr<int> reopened = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 20, nullptr);
         if (reopened.access_storage()->identity() == other.access_storage()->identity() ||
             reopened.read() != 33 || owner.weak_ref_count() != 3) return 41;
     }
@@ -237,8 +237,8 @@ _Safe static int check_vec_field_root(int argc) {
         }
         Ptr<struct Pair> second = base.offset_by(1);
         unsigned weak_before = owner.weak_ref_count();
-        Ptr<int> first_field = c2tc_field_ptr<struct Pair, int>(&_Const base, pair_record(), 0);
-        Ptr<int> second_field = c2tc_field_ptr<struct Pair, int>(&_Const second, pair_record(), 4);
+        Ptr<int> first_field = c2tc_project_record_field<int, FieldSingle>(&_Const base, pair_record(), 0, nullptr);
+        Ptr<int> second_field = c2tc_project_record_field<int, FieldSingle>(&_Const second, pair_record(), 4, nullptr);
         void *metadata = first_field.access_storage()->identity();
         if (second_field.access_storage()->identity() != metadata ||
             owner.weak_ref_count() != weak_before + 1 || owner.strong_ref_count() != 1) return 46;
@@ -269,7 +269,7 @@ _Safe static int check_vec_field_root(int argc) {
         Ptr<Vec<struct Pair>> container = Ptr<Vec<struct Pair>>::from_stack_single(&_Const owner);
         Ptr<struct Pair> fresh_base = c2tc_vec_decay<struct Pair>(&_Const container);
         Ptr<struct Pair> fresh_second = fresh_base.offset_by(1);
-        Ptr<int> fresh = c2tc_field_ptr<struct Pair, int>(&_Const fresh_second, pair_record(), 4);
+        Ptr<int> fresh = c2tc_project_record_field<int, FieldSingle>(&_Const fresh_second, pair_record(), 4, nullptr);
         if (fresh.access_storage()->identity() != metadata || !fresh.eq(&_Const second_field) ||
             fresh.read() != 22 || first_field.read() != 10) return 51;
 
@@ -300,7 +300,7 @@ _Safe static int check_field_index_release(void) {
     {
         Ptr<int> survivor = Ptr<int>::null();
         {
-            Ptr<int> first = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 0);
+            Ptr<int> first = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 0, nullptr);
             const C2TCFieldRoot *_Borrow metadata =
                 c2tc_borrow_field_root<struct PtrSlotTag>(first.access_storage()->handle_ref());
             key = metadata->index.key;
@@ -318,7 +318,7 @@ _Safe static int check_field_index_release(void) {
             // A distinct layout for the same source goes in the same bucket.
             struct C2TCRecordLayout alternate = frame_record();
             alternate.byte_size += 4;
-            Ptr<int> other = c2tc_field_ptr<Frame, int>(&_Const base, alternate, 0);
+            Ptr<int> other = c2tc_project_record_field<int, FieldSingle>(&_Const base, alternate, 0, nullptr);
             other_key = c2tc_borrow_field_root<struct PtrSlotTag>(other.access_storage()->handle_ref())->index.key;
             if (other.access_storage()->identity() == first.access_storage()->identity()) return 56;
             safe_swap<Ptr<int>>(&_Mut survivor, &_Mut other);
@@ -337,7 +337,7 @@ _Safe static int check_projection_lifetime(void) {
     {
         Ptr<unsigned int> view = Ptr<unsigned int>::null();
         {
-            Ptr<int> field = c2tc_value_field_ptr<Frame, int>(&_Const owner, frame_record(), 0);
+            Ptr<int> field = c2tc_value_field<int, FieldSingle>(&_Const owner, frame_record(), 0);
             Ptr<int> alias = field.clone();
             if (owner.weak_ref_count() != 1 || alias.read() != 10) return 25;
             Ptr<unsigned int> bytes = c2tc_reinterpret_cast<unsigned int>(&_Const alias);
@@ -370,7 +370,7 @@ _Safe int check_native_array_field(int argc) {
     Ptr<NativeArrayRow> base = Ptr<NativeArrayRow>::from_stack_array(&_Const owner);
     Ptr<NativeArrayRow> second = base.offset_by(1);
     Ptr<int> field = c2tc_inline_record_field<NativeArrayRow, int>(&_Const second, NativeArrayRow::record(), 0, FieldArray);
-    Ptr<int> nested = c2tc_array_field_ptr<NativeArrayRow, int>(&_Const second, NativeArrayRow::record(), 0);
+    Ptr<int> nested = c2tc_project_record_field<int, FieldArray>(&_Const second, NativeArrayRow::record(), 0, nullptr);
     if (argc == 11) { int result = field.read_at(2); return result; }
     if (argc == 12) field.write_at(2, 30);
     if (argc == 13) {
@@ -384,7 +384,7 @@ _Safe int check_native_array_field(int argc) {
     nested.write_at(0, 21);
     field.write_at(1, 22);
     if (field.read_at(0) != 21 || nested.read_at(1) != 22) return 31;
-    Ptr<int> first = c2tc_array_field_ptr<NativeArrayRow, int>(&_Const base, NativeArrayRow::record(), 0);
+    Ptr<int> first = c2tc_project_record_field<int, FieldArray>(&_Const base, NativeArrayRow::record(), 0, nullptr);
     int first_value = first.read_at(0);
     return first_value == 3 ? 0 : 32;
 }
@@ -428,12 +428,12 @@ _Safe int check_adjacent_arrays(int argc) {
     struct C2TCRecordLayout layout = AdjacentArrays::record();
     unsigned int weak_before = owner.weak_ref_count();
 
-    Ptr<int> left = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const base, layout, LeftArrayOffset);
-    Ptr<int> right = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const base, layout, RightArrayOffset);
-    Ptr<FixedArray<int>> left_array = c2tc_field_ptr<AdjacentArrays, FixedArray<int>>(
-        &_Const base, layout, LeftArrayOffset);
-    Ptr<FixedArray<int>> right_array = c2tc_field_ptr<AdjacentArrays, FixedArray<int>>(
-        &_Const base, layout, RightArrayOffset);
+    Ptr<int> left = c2tc_project_record_field<int, FieldArray>(&_Const base, layout, LeftArrayOffset, nullptr);
+    Ptr<int> right = c2tc_project_record_field<int, FieldArray>(&_Const base, layout, RightArrayOffset, nullptr);
+    Ptr<FixedArray<int>> left_array = c2tc_project_record_field<FixedArray<int>, FieldSingle>(
+        &_Const base, layout, LeftArrayOffset, nullptr);
+    Ptr<FixedArray<int>> right_array = c2tc_project_record_field<FixedArray<int>, FieldSingle>(
+        &_Const base, layout, RightArrayOffset, nullptr);
     Ptr<int> left_decay = c2tc_array_decay<int>(&_Const left_array);
     Ptr<int> right_decay = c2tc_array_decay<int>(&_Const right_array);
     struct PtrStorage first = left.storage();
@@ -487,8 +487,8 @@ _Safe int check_adjacent_arrays(int argc) {
     if (!left_parent.eq(&_Const base) || !right_parent.eq(&_Const base) ||
         left_parent.storage().tag != PtrStackSingle || right_parent.storage().tag != PtrStackSingle ||
         left_parent.element_size() != AdjacentArraysSize || right_parent.element_size() != AdjacentArraysSize) return 67;
-    Ptr<int> recovered_left = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const right_parent, layout, LeftArrayOffset);
-    Ptr<int> recovered_right = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const left_parent, layout, RightArrayOffset);
+    Ptr<int> recovered_left = c2tc_project_record_field<int, FieldArray>(&_Const right_parent, layout, LeftArrayOffset, nullptr);
+    Ptr<int> recovered_right = c2tc_project_record_field<int, FieldArray>(&_Const left_parent, layout, RightArrayOffset, nullptr);
     if (recovered_left.read_at(1) != 31 || recovered_right.read_at(1) != 41) return 68;
     return 0;
 }
@@ -505,8 +505,8 @@ _Safe int check_nested_array_coordinates(int argc) {
     Ptr<AdjacentArrays> record = records.offset_by(1);
     struct C2TCRecordLayout layout = AdjacentArrays::record();
 
-    Ptr<int> left = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const record, layout, LeftArrayOffset);
-    Ptr<int> right = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const record, layout, RightArrayOffset);
+    Ptr<int> left = c2tc_project_record_field<int, FieldArray>(&_Const record, layout, LeftArrayOffset, nullptr);
+    Ptr<int> right = c2tc_project_record_field<int, FieldArray>(&_Const record, layout, RightArrayOffset, nullptr);
     struct PtrStorage left_storage = left.storage();
     struct PtrStorage right_storage = right.storage();
     const C2TCNestedRecord<AdjacentArrays> *_Borrow projection = c2tc_metadata_value<C2TCNestedRecord<AdjacentArrays>>(
@@ -554,8 +554,8 @@ _Safe int check_nested_array_coordinates(int argc) {
     if (!left_parent.eq(&_Const record) || !right_parent.eq(&_Const record) ||
         left_parent.storage().tag != PtrStackArray || right_parent.storage().tag != PtrStackArray ||
         left_parent.get_offset() != 1 || right_parent.get_offset() != 1) return 75;
-    Ptr<int> recovered_left = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const right_parent, layout, LeftArrayOffset);
-    Ptr<int> recovered_right = c2tc_array_field_ptr<AdjacentArrays, int>(&_Const left_parent, layout, RightArrayOffset);
+    Ptr<int> recovered_left = c2tc_project_record_field<int, FieldArray>(&_Const right_parent, layout, LeftArrayOffset, nullptr);
+    Ptr<int> recovered_right = c2tc_project_record_field<int, FieldArray>(&_Const left_parent, layout, RightArrayOffset, nullptr);
     if (recovered_left.read_at(1) != 311 || recovered_right.read_at(1) != 321) return 76;
     return 0;
 }
@@ -604,15 +604,15 @@ _Safe int check_nested_field_and_vec_coordinates(void) {
     CoordinateRows object = { .rows = FixedArray<CoordinateRow>::from_vec(values) };
     Value<CoordinateRows> owner = Rc<RefCell<CoordinateRows>>::new(RefCell<CoordinateRows>::new(object));
     Ptr<CoordinateRows> base = Ptr<CoordinateRows>::from_stack_single(&_Const owner);
-    Ptr<CoordinateRow> rows = c2tc_array_field_ptr<CoordinateRows, CoordinateRow>(
-        &_Const base, CoordinateRows::record(), 0);
+    Ptr<CoordinateRow> rows = c2tc_project_record_field<CoordinateRow, FieldArray>(
+        &_Const base, CoordinateRows::record(), 0, nullptr);
     rows.set_source_size(CoordinateRowSize);
     Ptr<CoordinateRow> row = rows.offset_by(1);
     struct C2TCRecordLayout layout = CoordinateRow::record();
-    Ptr<struct Pair> inner = c2tc_field_ptr<CoordinateRow, struct Pair>(&_Const row, layout, CoordinateInner);
-    Ptr<int> member = c2tc_field_ptr<struct Pair, int>(&_Const inner, pair_record(), 4);
+    Ptr<struct Pair> inner = c2tc_project_record_field<struct Pair, FieldSingle>(&_Const row, layout, CoordinateInner, nullptr);
+    Ptr<int> member = c2tc_project_record_field<int, FieldSingle>(&_Const inner, pair_record(), 4, nullptr);
     struct PtrStorage member_storage = member.storage();
-    Ptr<int> alias = c2tc_field_ptr<struct Pair, int>(&_Const inner, pair_record(), 4);
+    Ptr<int> alias = c2tc_project_record_field<int, FieldSingle>(&_Const inner, pair_record(), 4, nullptr);
     const C2TCNestedRecord<struct Pair> *_Borrow projection = c2tc_metadata_value<C2TCNestedRecord<struct Pair>>(
         member.access_storage()->handle_ref()->metadata_ref());
     if (member_storage.tag != PtrNested || member_storage.shape != FieldSingle || member_storage.field != 4 ||
@@ -622,7 +622,7 @@ _Safe int check_nested_field_and_vec_coordinates(void) {
     Ptr<unsigned char> member_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const member);
     Ptr<unsigned char> inner_start = member_bytes.offset_by(-4);
     Ptr<struct Pair> restored = c2tc_reinterpret_cast<struct Pair>(&_Const inner_start);
-    Ptr<int> restored_member = c2tc_field_ptr<struct Pair, int>(&_Const restored, pair_record(), 4);
+    Ptr<int> restored_member = c2tc_project_record_field<int, FieldSingle>(&_Const restored, pair_record(), 4, nullptr);
     if (!restored.eq(&_Const inner) || restored.storage().control != inner.storage().control ||
         restored_member.read() != 102) return 78;
 
@@ -688,7 +688,7 @@ _Safe int check_flexible_tail_coordinate(void) {
     Value<CoordinateTail> owner = Rc<RefCell<CoordinateTail>>::new(RefCell<CoordinateTail>::new(object));
     Ptr<CoordinateTail> base = Ptr<CoordinateTail>::from_stack_single(&_Const owner);
     struct C2TCRecordLayout layout = CoordinateTail::record();
-    Ptr<int> tail = c2tc_array_field_ptr<CoordinateTail, int>(&_Const base, layout, layout.byte_size);
+    Ptr<int> tail = c2tc_project_record_field<int, FieldArray>(&_Const base, layout, layout.byte_size, nullptr);
     struct PtrStorage storage = tail.storage();
     if (storage.tag != PtrNested || storage.shape != FieldArray || storage.field != sizeof(int) ||
         tail.position().offset != sizeof(int) || tail.length() != 2 || tail.read_at(1) != 12) return 82;
@@ -696,7 +696,7 @@ _Safe int check_flexible_tail_coordinate(void) {
     if (!c2tc_position_equal(bytes.position(), tail.position()) || bytes.length() != 2 * sizeof(int)) return 83;
     Ptr<unsigned char> start = bytes.offset_by(-(ptrdiff_t)sizeof(int));
     Ptr<CoordinateTail> restored = c2tc_reinterpret_cast<CoordinateTail>(&_Const start);
-    Ptr<int> header = c2tc_field_ptr<CoordinateTail, int>(&_Const restored, layout, 0);
+    Ptr<int> header = c2tc_project_record_field<int, FieldSingle>(&_Const restored, layout, 0, nullptr);
     if (!restored.eq(&_Const base) || restored.element_size() != sizeof(int) || header.read() != 7) return 84;
     return 0;
 }
@@ -728,10 +728,10 @@ _Safe int main(int argc, char **argv) {
     if (argc >= 11 && argc <= 13) return check_native_array_field(argc);
     if (argc == 2) { Ptr<int> field = escaped_field(); int result = field.read(); return result; }
     Ptr<Frame> base = Ptr<Frame>::alloc(frame_new(10));
-    Ptr<int> field = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 0);
+    Ptr<int> field = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 0, nullptr);
     if (argc == 3) { base.delete(); int result = field.read(); return result; }
     if (argc == 14 || argc == 15) {
-        Ptr<int> tail = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 20);
+        Ptr<int> tail = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 20, nullptr);
         if (field.access_storage()->identity() != tail.access_storage()->identity()) return 43;
         base.delete();
         if (field.is_alive() || tail.is_alive()) return 44;
@@ -740,9 +740,9 @@ _Safe int main(int argc, char **argv) {
     }
     if (argc == 4) { StrongPtr<int> guard_root = field.upgrade(); BorrowRef<int> guard = guard_root.borrow(); base.write(frame_new(99)); }
     if (argc == 5) { StrongPtr<int> guard_root = field.upgrade(); BorrowMut<int> guard = guard_root.borrow_mut(); int result = field.read(); return result; }
-    if (argc == 6) { Ptr<unsigned int> wrong = c2tc_field_ptr<Frame, unsigned int>(&_Const base, frame_record(), 0); int result = (int)wrong.read(); return result; }
-    if (argc == 7) { Ptr<int> wrong = c2tc_field_ptr<Frame, int>(&_Const base, frame_record(), 1); int result = wrong.read(); return result; }
-    if (argc == 8) { Ptr<int> array = c2tc_array_field_ptr<Frame, int>(&_Const base, frame_record(), 12); int result = array.read_at(2); return result; }
+    if (argc == 6) { Ptr<unsigned int> wrong = c2tc_project_record_field<unsigned int, FieldSingle>(&_Const base, frame_record(), 0, nullptr); int result = (int)wrong.read(); return result; }
+    if (argc == 7) { Ptr<int> wrong = c2tc_project_record_field<int, FieldSingle>(&_Const base, frame_record(), 1, nullptr); int result = wrong.read(); return result; }
+    if (argc == 8) { Ptr<int> array = c2tc_project_record_field<int, FieldArray>(&_Const base, frame_record(), 12, nullptr); int result = array.read_at(2); return result; }
     if (argc == 9) { field.delete(); }
     if (argc == 10) {
         Vec<Frame> rows = Vec<Frame>::new();

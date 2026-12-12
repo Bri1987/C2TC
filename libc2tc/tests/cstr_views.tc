@@ -22,17 +22,17 @@ _Safe int release_snapshot(Slice<signed char> bytes, FreeContext *_Borrow contex
 _Safe int check_projected(void) {
     Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const base, record(), 1);
+    Ptr<FixedArray<signed char>> array = c2tc_project_record_field<FixedArray<signed char>, FieldSingle>(&_Const base, record(), 1, nullptr);
     Ptr<signed char> field = c2tc_array_decay<signed char>(&_Const array);
     field.write('a'); field.write_at(1, 0);
-    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
+    Ptr<signed char> nested = c2tc_project_record_field<signed char, FieldArray>(&_Const base, record(), 1, nullptr);
     if (field.c_str_length() != 1 || nested.c_str_length() != 1) return 1;
     int context = 0;
     if (c2tc_ptr_with_c_str<signed char, int, int>(&_Const nested, first_byte, &_Mut context) != 'a') return 2;
-    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    Ptr<signed char> tail = c2tc_project_record_field<signed char, FieldSingle>(&_Const base, record(), 4, nullptr);
     tail.write(0);
     if (tail.c_str_length() != 0) return 3;
-    Ptr<Vec<signed char>> container = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const base, record(), 8);
+    Ptr<Vec<signed char>> container = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const base, record(), 8, nullptr);
     Ptr<signed char> vec = c2tc_vec_decay<signed char>(&_Const container);
     vec.write('v'); vec.write_at(1, 0);
     if (vec.c_str_length() != 1) return 4;
@@ -80,7 +80,7 @@ _Safe int main(int argc, char **argv) {
     if (argc <= 9) {
         Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
         Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-        Ptr<signed char> text = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+        Ptr<signed char> text = c2tc_project_record_field<signed char, FieldSingle>(&_Const base, record(), 4, nullptr);
         text.write(0);
         if (argc == 7) {
             WriteContext ctx = { .alias = text.clone() };
@@ -90,7 +90,7 @@ _Safe int main(int argc, char **argv) {
         if (argc == 8) {
             RefMut<SliceRecord> guard = owner.deref()->borrow_mut(); size_t length = text.c_str_length(); return (int)length;
         }
-        Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
+        Ptr<signed char> nested = c2tc_project_record_field<signed char, FieldArray>(&_Const base, record(), 1, nullptr);
         RefMut<SliceRecord> guard = owner.deref()->borrow_mut(); size_t length = nested.c_str_length(); return (int)length;
     }
     Value<signed char> zero = Value<signed char>::new(RefCell<signed char>::new(0));

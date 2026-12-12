@@ -433,15 +433,15 @@ _Safe static void cjson_utils_decode_pointer_inplace(Ptr<unsigned char> string) 
 /* non-broken cJSON_DetachItemFromArray */
 C2TC_DEFINE_FIELD_PLACE(__c2tc_cJSON_prev, (cJSON), (Ptr<cJSON>), prev)
 static _Safe void __c2tc_cJSON_next_write(const Ptr<cJSON> *_Borrow base, Ptr<cJSON> value) {
-  c2tc_field_write_at<cJSON, Ptr<cJSON>>(base, 0, __c2tc_cJSON_next_get_mut<cJSON>, value,
+  c2tc_field_write_at(base, 0, __c2tc_cJSON_next_get_mut<cJSON>, value,
       C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()));
 }
 static _Safe void __c2tc_cJSON_prev_write(const Ptr<cJSON> *_Borrow base, Ptr<cJSON> value) {
-  c2tc_field_write_at<cJSON, Ptr<cJSON>>(base, 8, __c2tc_cJSON_prev_get_mut<cJSON>, value,
+  c2tc_field_write_at(base, 8, __c2tc_cJSON_prev_get_mut<cJSON>, value,
       C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()));
 }
 static _Safe void __c2tc_cJSON_child_write(const Ptr<cJSON> *_Borrow base, Ptr<cJSON> value) {
-  c2tc_field_write_at<cJSON, Ptr<cJSON>>(base, 16, __c2tc_cJSON_child_get_mut<cJSON>, value,
+  c2tc_field_write_at(base, 16, __c2tc_cJSON_child_get_mut<cJSON>, value,
       C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()));
 }
 _Safe static Ptr<cJSON> cjson_utils_detach_item_from_array(Ptr<cJSON> array, unsigned long which) {
@@ -1029,7 +1029,7 @@ _Safe static void cjson_utils_overwrite_item(const Ptr<cJSON> root, cJSON __c2tc
 }
 
 static _Safe void __c2tc_cJSON_string_write(const Ptr<cJSON> *_Borrow base, Ptr<char> value) {
-  c2tc_field_write_at<cJSON, Ptr<char>>(base, 56, __c2tc_cJSON_string_get_mut<cJSON>, value,
+  c2tc_field_write_at(base, 56, __c2tc_cJSON_string_get_mut<cJSON>, value,
       C2TC_BORROW_BYTE_REPR(c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()));
 }
 _Safe static int cjson_utils_apply_patch(Ptr<cJSON> object, Ptr<cJSON> patch, const int case_sensitive) {

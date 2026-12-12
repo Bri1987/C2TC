@@ -57,11 +57,11 @@ _Unsafe static int check_directory(const char *root) {
     unsigned alpha_seen = 0, binary_seen = 0, dots = 0;
     for (size_t i = 0; i < count; ++i) {
         Ptr<Dirent> item = refcount_readdir(alias.clone()); if (item.is_null()) return 11;
-        Ptr<uint64_t> ino = c2tc_field_ptr<Dirent, uint64_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_ino));
-        Ptr<int64_t> off = c2tc_field_ptr<Dirent, int64_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_off));
-        Ptr<uint16_t> reclen = c2tc_field_ptr<Dirent, uint16_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_reclen));
-        Ptr<unsigned char> type = c2tc_field_ptr<Dirent, unsigned char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_type));
-        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name));
+        Ptr<uint64_t> ino = c2tc_project_record_field<uint64_t, FieldSingle>(&_Const item, Dirent::record(), offsetof(struct dirent, d_ino), nullptr);
+        Ptr<int64_t> off = c2tc_project_record_field<int64_t, FieldSingle>(&_Const item, Dirent::record(), offsetof(struct dirent, d_off), nullptr);
+        Ptr<uint16_t> reclen = c2tc_project_record_field<uint16_t, FieldSingle>(&_Const item, Dirent::record(), offsetof(struct dirent, d_reclen), nullptr);
+        Ptr<unsigned char> type = c2tc_project_record_field<unsigned char, FieldSingle>(&_Const item, Dirent::record(), offsetof(struct dirent, d_type), nullptr);
+        Ptr<char> name = c2tc_project_record_field<char, FieldArray>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name), nullptr);
         if (ino.read() != native_ino[i] || off.read() != native_off[i] || reclen.read() != native_reclen[i] || type.read() != native_type[i]) return 16;
         if (name.read() == '.') ++dots;
         else if (name.read() == 'a') {
@@ -74,7 +74,7 @@ _Unsafe static int check_directory(const char *root) {
         if (name.read() != '.' && type.read() != DT_REG && type.read() != DT_UNKNOWN) return 20;
         // 同一原生记录的别名共享写入；不 free 属于目录流的返回缓冲区。
         Ptr<Dirent> same = item.clone();
-        Ptr<char> same_name = c2tc_array_field_ptr<Dirent, char>(&_Const same, Dirent::record(), offsetof(struct dirent, d_name));
+        Ptr<char> same_name = c2tc_project_record_field<char, FieldArray>(&_Const same, Dirent::record(), offsetof(struct dirent, d_name), nullptr);
         char saved = name.read(); name.write('Z'); if (same_name.read() != 'Z') return 22; name.write(saved);
     }
     if (alpha_seen != 1 || binary_seen != 1 || dots != 2) return 21;
@@ -103,10 +103,10 @@ _Safe int main(int argc, char **argv) {
         Ptr<char> path = Ptr<char>::null(); _Unsafe path = text(".");
         Ptr<CDir> dir = refcount_opendir(path.clone()); path.delete();
         Ptr<Dirent> item = refcount_readdir(dir.clone());
-        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name));
+        Ptr<char> name = c2tc_project_record_field<char, FieldArray>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name), nullptr);
         if (argc == 8) refcount_closedir(dir.clone());
         if (argc == 10) {
-            Ptr<uint16_t> reclen = c2tc_field_ptr<Dirent, uint16_t>(&_Const item, Dirent::record(), offsetof(struct dirent, d_reclen));
+            Ptr<uint16_t> reclen = c2tc_project_record_field<uint16_t, FieldSingle>(&_Const item, Dirent::record(), offsetof(struct dirent, d_reclen), nullptr);
             reclen.write(UINT16_MAX);
         }
         int result = argc == 8 ? name.read() : name.read_at(100); return result;
@@ -115,7 +115,7 @@ _Safe int main(int argc, char **argv) {
         Ptr<char> path = Ptr<char>::null(); _Unsafe path = text(".");
         Ptr<CDir> first = refcount_opendir(path.clone()), second = refcount_opendir(path.clone()); path.delete();
         Ptr<Dirent> item = refcount_readdir(first.clone());
-        Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name));
+        Ptr<char> name = c2tc_project_record_field<char, FieldArray>(&_Const item, Dirent::record(), offsetof(struct dirent, d_name), nullptr);
         char saved = name.read();
         {
             StrongPtr<CDir> a = first.upgrade(), b = second.upgrade();

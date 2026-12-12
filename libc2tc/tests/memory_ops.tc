@@ -70,10 +70,10 @@ _Safe int check(void) {
 
     Value<CharRecord> owner = Value<CharRecord>::new(RefCell<CharRecord>::new(make_record()));
     Ptr<CharRecord> root = Ptr<CharRecord>::from_stack_single(&_Const owner);
-    Ptr<signed char> first = c2tc_field_ptr<CharRecord, signed char>(&_Const root, record(), 0);
-    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<CharRecord, FixedArray<signed char>>(&_Const root, record(), 1);
+    Ptr<signed char> first = c2tc_project_record_field<signed char, FieldSingle>(&_Const root, record(), 0, nullptr);
+    Ptr<FixedArray<signed char>> array = c2tc_project_record_field<FixedArray<signed char>, FieldSingle>(&_Const root, record(), 1, nullptr);
     Ptr<signed char> field = c2tc_array_decay<signed char>(&_Const array);
-    Ptr<signed char> nested = c2tc_array_field_ptr<CharRecord, signed char>(&_Const root, record(), 1);
+    Ptr<signed char> nested = c2tc_project_record_field<signed char, FieldArray>(&_Const root, record(), 1, nullptr);
     AnyPtr field_any = field.to_any(); AnyPtr nested_any = nested.to_any(); AnyPtr first_any = first.to_any();
     field_any.memset(0x81u, 3);
     if (nested.read_at(2) != (signed char)-127 || field_any.memcmp(&_Const nested_any, 3) != 0) return 8;

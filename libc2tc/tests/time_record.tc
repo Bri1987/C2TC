@@ -23,7 +23,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 4) {
         Ptr<Timespec> root = Ptr<Timespec>::alloc((Timespec){0});
         size_t offset = offsetof(struct timespec, tv_nsec);
-        Ptr<NativeNanos> nanos = c2tc_field_ptr<Timespec, NativeNanos>(&_Const root, Timespec::record(), offset);
+        Ptr<NativeNanos> nanos = c2tc_project_record_field<NativeNanos, FieldSingle>(&_Const root, Timespec::record(), offset, nullptr);
         root.delete(); NativeNanos value = nanos.read(); return (int)value;
     }
     int result = time_basic(); if (result) return result;
@@ -45,7 +45,7 @@ _Safe int main(int argc, char **argv) {
         if (ts_repr.byte_size != sizeof(native_ts) || ts.tv_sec != -19 || ts.tv_nsec != 999999999) return 16;
         Value<Timespec> owner = Value<Timespec>::new(RefCell<Timespec>::new(ts));
         Ptr<Timespec> root = Ptr<Timespec>::from_stack_single(&_Const owner);
-        Ptr<NativeNanos> nanos = c2tc_field_ptr<Timespec, NativeNanos>(&_Const root, Timespec::record(), offsetof(struct timespec, tv_nsec));
+        Ptr<NativeNanos> nanos = c2tc_project_record_field<NativeNanos, FieldSingle>(&_Const root, Timespec::record(), offsetof(struct timespec, tv_nsec), nullptr);
         nanos.write(321); Timespec updated = root.read();
         c2tc_byte_repr_to<Timespec>(&_Const ts_repr, &_Const updated, SliceMut<unsigned char>::new((unsigned char *_Borrow)&ts_bytes[0], sizeof(ts_bytes)));
         struct timespec encoded_ts; memcpy(&encoded_ts, ts_bytes, sizeof(encoded_ts));
@@ -53,7 +53,7 @@ _Safe int main(int argc, char **argv) {
 
         Value<Tm> tm_owner = Value<Tm>::new(RefCell<Tm>::new((Tm){.tm_zone = Ptr<char>::null()}));
         Ptr<Tm> tm_root = Ptr<Tm>::from_stack_single(&_Const tm_owner);
-        Ptr<int32_t> year = c2tc_field_ptr<Tm, int32_t>(&_Const tm_root, Tm::record(), offsetof(struct tm, tm_year));
+        Ptr<int32_t> year = c2tc_project_record_field<int32_t, FieldSingle>(&_Const tm_root, Tm::record(), offsetof(struct tm, tm_year), nullptr);
         year.write(124); Tm tm_copy = tm_root.read();
         __typeof(c2tc_tm_byte_repr()) tm_repr = c2tc_tm_byte_repr();
         if (tm_copy.tm_year != 124 || tm_repr.byte_size != sizeof(struct tm)) return 18;

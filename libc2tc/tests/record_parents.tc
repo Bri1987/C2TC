@@ -16,10 +16,10 @@ _Safe int check_nonparents(void) {
     Vec<SliceRecord> rows = Vec<SliceRecord>::new(); rows.push(make_record()); rows.push(make_record());
     Holder value = { .rows = FixedArray<SliceRecord>::from_vec(rows) };
     Value<Holder> owner = Rc<RefCell<Holder>>::new(RefCell<Holder>::new(value));
-    Ptr<SliceRecord> elements = c2tc_value_array_field_ptr<Holder, SliceRecord>(&_Const owner, Holder::record(), 0);
+    Ptr<SliceRecord> elements = c2tc_value_field<SliceRecord, FieldArray>(&_Const owner, Holder::record(), 0);
     elements.set_source_size(32);
     Ptr<SliceRecord> second = elements.offset_by(1);
-    Ptr<Vec<signed char>> vector = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const second, record(), 8);
+    Ptr<Vec<signed char>> vector = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const second, record(), 8, nullptr);
     Ptr<signed char> data = c2tc_vec_decay<signed char>(&_Const vector);
     if (data.read() != 4 || data.source_range().length != 2 ||
         data.position().region == second.position().region) return 6;
@@ -38,12 +38,12 @@ _Safe int check_nonparents(void) {
 
 _Safe int main(int argc, char **argv) {
     Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
-    Ptr<signed char> field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const owner, record(), 4);
+    Ptr<signed char> field = c2tc_value_field<signed char, FieldSingle>(&_Const owner, record(), 4);
     Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const field);
     Ptr<unsigned char> begin = bytes.offset_by(-4);
     Ptr<SliceRecord> parent = c2tc_reinterpret_cast<SliceRecord>(&_Const begin);
     if (parent.element_size() != 32) return 1;
-    Ptr<signed char> first = c2tc_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 0);
+    Ptr<signed char> first = c2tc_project_record_field<signed char, FieldSingle>(&_Const parent, record(), 0, nullptr);
     if (first.read() != 7) return 2;
 
     // Pointer conversion only inspects metadata, including through a value view.
@@ -62,7 +62,7 @@ _Safe int main(int argc, char **argv) {
     Ptr<SliceRecord> stale = Ptr<SliceRecord>::null();
     {
         Value<SliceRecord> local = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
-        Ptr<signed char> local_field = c2tc_value_field_ptr<SliceRecord, signed char>(&_Const local, record(), 0);
+        Ptr<signed char> local_field = c2tc_value_field<signed char, FieldSingle>(&_Const local, record(), 0);
         Ptr<SliceRecord> next = c2tc_reinterpret_cast<SliceRecord>(&_Const local_field);
         safe_swap<Ptr<SliceRecord>>(&_Mut stale, &_Mut next);
     }
@@ -76,7 +76,7 @@ _Safe int main(int argc, char **argv) {
         signed char invalid = first.read();
     }
     if (argc == 4) {
-        Ptr<signed char> invalid = c2tc_field_ptr<SliceRecord, signed char>(&_Const stale, record(), 0);
+        Ptr<signed char> invalid = c2tc_project_record_field<signed char, FieldSingle>(&_Const stale, record(), 0, nullptr);
         signed char value = invalid.read();
     }
     if (argc == 5) parent.delete();

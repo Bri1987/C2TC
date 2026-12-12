@@ -143,8 +143,8 @@ _Safe int kc_dirent_init(Ptr<kc_dirent> entry, kc_ino_t ino, Ptr<char> name, uns
     });
   }
   c2tc_discard<AnyPtr>(
-      refcount_memcpy(c2tc_ptr_to_any_default_owned<Ptr<char>>(c2tc_array_field_ptr<kc_dirent, char>(
-                                  &_Const(entry), kc_dirent::record(), 12)),
+      refcount_memcpy(c2tc_ptr_to_any_default_owned<Ptr<char>>(c2tc_project_record_field<char, FieldArray>(
+                                  &_Const(entry), kc_dirent::record(), 12, nullptr)),
                               (name).to_any(), n + 1));
   int __c2tc_return_3 = 0;
   return __c2tc_return_3;
@@ -303,7 +303,7 @@ _Safe static int normal_cases_2(void) {
   }
   if (C2TC_READ_VALUE_FIELD(entry, ino) != 55 || C2TC_READ_VALUE_FIELD(entry, flags) != 1u ||
       refcount_strcmp(
-          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          c2tc_value_field<char, FieldArray>(&_Const(entry), kc_dirent::record(), 12),
           c2tc_from_literal(&_Const "shadow")) != 0) {
     int __c2tc_return_14 = 2;
     return __c2tc_return_14;
@@ -340,7 +340,7 @@ _Safe static int normal_cases_2(void) {
       .ino = C2TC_READ_VALUE_FIELD(entry, ino),
       .flags = C2TC_READ_VALUE_FIELD(entry, flags),
       .name =
-          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          c2tc_value_field<char, FieldArray>(&_Const(entry), kc_dirent::record(), 12),
   })));
   size_t need = kc_dirent_wire_size(c2tc_ptr_with_source_size<kc_dirent_view>(
       Ptr<kc_dirent_view>::from_stack_single(&_Const(view)), 24));
@@ -413,7 +413,7 @@ _Safe static int normal_cases_2(void) {
       c2tc_fixed_array<char, 64>(&_Const(char[64]){((char)0)})));
   if (kc_dirent_make_journal_key(
           55,
-          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          c2tc_value_field<char, FieldArray>(&_Const(entry), kc_dirent::record(), 12),
           Ptr<char>::from_stack_array(&_Const(key)), ((unsigned long)64)) != 0 ||
       refcount_strcmp(Ptr<char>::from_stack_array(&_Const(key)),
                           c2tc_from_literal(&_Const "55:shadow")) != 0) {
@@ -424,7 +424,7 @@ _Safe static int normal_cases_2(void) {
       Rc<RefCell<FixedArray<char>>>::new(RefCell<FixedArray<char>>::new(c2tc_fixed_array<char, 4>(&_Const(char[4]){((char)0)})));
   if (kc_dirent_make_journal_key(
           55,
-          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          c2tc_value_field<char, FieldArray>(&_Const(entry), kc_dirent::record(), 12),
           Ptr<char>::from_stack_array(&_Const(short_key)), ((unsigned long)4)) != -28 ||
       refcount_strcmp(Ptr<char>::from_stack_array(&_Const(short_key)),
                           c2tc_from_literal(&_Const "55:")) != 0) {
@@ -433,7 +433,7 @@ _Safe static int normal_cases_2(void) {
   }
   if (kc_dirent_make_journal_key(
           55,
-          c2tc_value_array_field_ptr<kc_dirent, char>(&_Const(entry), kc_dirent::record(), 12),
+          c2tc_value_field<char, FieldArray>(&_Const(entry), kc_dirent::record(), 12),
           Ptr<char>::from_stack_array(&_Const(key)), 0) != -22) {
     int __c2tc_return_26 = 14;
     return __c2tc_return_26;

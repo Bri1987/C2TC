@@ -869,7 +869,8 @@ def main():
                 for field in ('number', 'small', 'flag', 'fraction', 'phase', 'state', 'plain', 'hooks'):
                     writer = '__c2tc_Fields_' + field + '_write'
                     assert text.count(writer + '(') >= 2, (target, writer)
-                assert 'c2tc_field_write_at<Fields, AnyPtr>' in text, target
+                assert 'c2tc_field_write_at<int>' in text, target
+                assert re.search(r'c2tc_field_write_at\(base, \d+, __c2tc_Fields_state_get_mut<Fields>', text), target
             if name == 'field_null' and model == 'refcount':
                 assert re.search(r'\b__c2tc_\w+_is_null(?:_value)?\(', text), target
                 assert not re.search(r'c2tc_ptr_is_null_owned(?:<Ptr<[^>]+>>)?\(\s*__c2tc_\w+_read', text), target

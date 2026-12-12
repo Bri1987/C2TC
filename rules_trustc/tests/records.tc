@@ -33,7 +33,7 @@ _Safe static void delete_user(const Ptr<Passwd> *_Borrow user) {
     user->delete();
 }
 _Unsafe static int check_stat(const char *name) {
-    Ptr<char> path = text(name); Ptr<Stat> value = stat_record(); Ptr<int64_t> modified = c2tc_field_ptr<Stat, int64_t>(&_Const value, Stat::record(), offsetof(Stat, st_mtime));
+    Ptr<char> path = text(name); Ptr<Stat> value = stat_record(); Ptr<int64_t> modified = c2tc_project_record_field<int64_t, FieldSingle>(&_Const value, Stat::record(), offsetof(Stat, st_mtime), nullptr);
     struct stat native; if (stat(name, &native) != 0 || refcount_stat(path.clone(), value.clone()) != 0) return 1;
     { StrongPtr<Stat> guard_root = value.upgrade(); BorrowRef<Stat> guard = guard_root.borrow(); if (guard.deref()->st_atim.tv_nsec != native.st_atim.tv_nsec || guard.deref()->st_mtim.tv_nsec != native.st_mtim.tv_nsec || guard.deref()->st_ctim.tv_nsec != native.st_ctim.tv_nsec || guard.deref()->st_size != 3 || guard.deref()->st_ino != (uint64_t)native.st_ino || guard.deref()->st_mode != (uint32_t)native.st_mode) return 2; }
     if (modified.read() != (int64_t)native.st_mtime) return 3;
@@ -117,7 +117,7 @@ _Unsafe static int check_pwd(void) {
 }
 _Safe int main(int argc, char **argv) {
     _Unsafe {
-        if (argc == 2) { Ptr<Stat> value = stat_record(); Ptr<int64_t> field = c2tc_field_ptr<Stat, int64_t>(&_Const value, Stat::record(), offsetof(Stat, st_mtime)); value.delete(); int64_t n = field.read(); return (int)n; }
+        if (argc == 2) { Ptr<Stat> value = stat_record(); Ptr<int64_t> field = c2tc_project_record_field<int64_t, FieldSingle>(&_Const value, Stat::record(), offsetof(Stat, st_mtime), nullptr); value.delete(); int64_t n = field.read(); return (int)n; }
         if (argc == 3) { Ptr<Stat> value = stat_record(); StrongPtr<Stat> held_root = value.upgrade(); BorrowRef<Stat> held = held_root.borrow(); Ptr<char> path = text("/dev/null"); int code = refcount_stat(path, value); int64_t size = held.deref()->st_size; return code + (int)size; }
         if (argc == 4) { int result = refcount_fstat(1000000, Ptr<Stat>::null()); Ptr<int> error = cpp2rust_errno(); int saved_error = error.read(); return result == -1 && saved_error == EBADF ? 0 : 90; }
         if (argc == 5) { Ptr<Passwd> target = record(); Ptr<char> data = buffer(16); int code = refcount_getpwuid_r(PWD_TEST_USER, target, data, 16, Ptr<Ptr<Passwd>>::null()); return code; }

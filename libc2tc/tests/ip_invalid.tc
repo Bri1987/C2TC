@@ -28,7 +28,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 6) { StrongPtr<In6Addr> held_root = pointer.upgrade(); BorrowMut<In6Addr> held = held_root.borrow_mut(); int result = bytes.read(); return result; }
     if (argc == 7) { int result = bytes.read_at(16); return result; }
     if (argc == 8) {
-        Ptr<unsigned char> field = c2tc_array_field_ptr<In6Addr, unsigned char>(&_Const pointer, In6Addr::record(), 0);
+        Ptr<unsigned char> field = c2tc_project_record_field<unsigned char, FieldArray>(&_Const pointer, In6Addr::record(), 0, nullptr);
         field.delete();
     }
     return 2;

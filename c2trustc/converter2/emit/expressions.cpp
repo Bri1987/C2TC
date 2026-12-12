@@ -1648,39 +1648,31 @@ std::string Emitter::ConvertFieldPointer(const AccessInfo &access,
   auto projected =
       elements ? names_.context().getAsArrayType(type)->getElementType() : type;
   auto element = GetUnboxedTypeAsString(projected);
-  auto root = GetUnboxedTypeAsString(access.record);
   auto layout = LayoutType(*access.record->getAsRecordDecl()) + "::record()";
   const auto offset = FieldOffset(access);
-  const auto suffix = elements ? "array_field_ptr" : "field_ptr";
+  const auto shape = elements ? "FieldArray" : "FieldSingle";
   if (access.path == AccessPath::ManagedObject)
-    return llvm::formatv("c2tc_value_{0}<{1}, {2}>(&_Const ({3}), {4}, {5})",
-                         suffix, root, element, place, layout, offset)
+    return llvm::formatv("c2tc_value_field<{0}, {1}>(&_Const ({2}), {3}, {4})",
+                         element, shape, place, layout, offset)
         .str();
-  auto repr = HasAggregateByteRepr(projected)
-                  ? BorrowByteRepr(ByteRepr(projected))
-                  : "nullptr";
-  if (access.path == AccessPath::CheckedPointer &&
-      access.receiver == AccessReceiver::Local && index.empty()) {
-    if (repr == "nullptr")
-      return llvm::formatv("c2tc_{0}<{1}, {2}>(&_Const ({3}), {4}, {5})",
-                           suffix, root, element, place, layout, offset)
-          .str();
-    return llvm::formatv("c2tc_project_record_field<{0}, {1}, {2}>(&_Const "
-                         "({3}), {4}, {5}, {6})",
-                         root, element, elements ? "true" : "false", place,
-                         layout, offset, repr)
-        .str();
-  }
-  if (access.path == AccessPath::StaticObject) {
+
+  const bool borrowed = access.path == AccessPath::CheckedPointer &&
+                        access.receiver == AccessReceiver::Local && index.empty();
+  if (borrowed) {
+    place = "&_Const (" + place + ")";
+  } else if (access.path == AccessPath::StaticObject) {
     support_.RequireHeader("static_storage.th");
     place = StaticAddress(place);
   } else {
     place = IndexedRecordPointer(access.receiver, std::move(place), index);
   }
-  return llvm::formatv("c2tc_project_owned_record_field<{0}, {1}, {2}>({3}, "
-                       "{4}, {5}, {6})",
-                       root, element, elements ? "true" : "false", place,
-                       layout, offset, repr)
+  auto repr = HasAggregateByteRepr(projected)
+                  ? BorrowByteRepr(ByteRepr(projected))
+                  : "nullptr";
+  return llvm::formatv("{0}<{1}, {2}>({3}, {4}, {5}, {6})",
+                       borrowed ? "c2tc_project_record_field"
+                                : "c2tc_project_owned_record_field",
+                       element, shape, place, layout, offset, repr)
       .str();
 }
 
@@ -1747,11 +1739,10 @@ std::string Emitter::ReadField(const AccessInfo &access, std::string place,
       access.record->isConstantArrayType() && access.projection.size() == 1 &&
       !borrowed_copy) {
     support_.RequireHeader("field.th");
-    return evaluate(
-        llvm::formatv("c2tc_ptr_index_read<{0}, {1}>(&_Const ({2}), {3}, {4})",
-                      GetUnboxedTypeAsString(access.record), name, place,
-                      index.empty() ? "0" : index, field.last_index)
-            .str());
+    return evaluate(llvm::formatv("c2tc_ptr_index_read(&_Const ({0}), {1}, {2})",
+                                  place, index.empty() ? "0" : index,
+                                  field.last_index)
+                        .str());
   }
   auto read = [&](const std::string &base) {
     if (live)

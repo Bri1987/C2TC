@@ -15,7 +15,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 3) {
         Ptr<Stat> root = Ptr<Stat>::alloc((Stat){0});
         size_t offset = offsetof(struct stat, st_mtime);
-        Ptr<int64_t> field = c2tc_field_ptr<Stat, int64_t>(&_Const root, Stat::record(), offset);
+        Ptr<int64_t> field = c2tc_project_record_field<int64_t, FieldSingle>(&_Const root, Stat::record(), offset, nullptr);
         root.delete(); int64_t value = field.read(); return (int)value;
     }
     if (argc == 4) {
@@ -47,12 +47,12 @@ _Safe int main(int argc, char **argv) {
         if (stat_check_other(&_Const decoded, &_Const expected) != 0) return 24;
         Value<Stat> owner = Value<Stat>::new(RefCell<Stat>::new(value));
         Ptr<Stat> root = Ptr<Stat>::from_stack_single(&_Const owner);
-        Ptr<int64_t> modified = c2tc_field_ptr<Stat, int64_t>(&_Const root, Stat::record(), offsetof(struct stat, st_mtime));
+        Ptr<int64_t> modified = c2tc_project_record_field<int64_t, FieldSingle>(&_Const root, Stat::record(), offsetof(struct stat, st_mtime), nullptr);
         modified.write(-42);
         typedef __typeof__(((Stat){0}).st_mtim.tv_nsec) NativeNanos;
-        Ptr<NativeNanos> nanos = c2tc_field_ptr<Stat, NativeNanos>(&_Const root, Stat::record(), offsetof(Stat, st_mtim.tv_nsec));
+        Ptr<NativeNanos> nanos = c2tc_project_record_field<NativeNanos, FieldSingle>(&_Const root, Stat::record(), offsetof(Stat, st_mtim.tv_nsec), nullptr);
         nanos.write(7654321);
-        Ptr<Timespec> timestamp = c2tc_field_ptr<Stat, Timespec>(&_Const root, Stat::record(), offsetof(Stat, st_mtim));
+        Ptr<Timespec> timestamp = c2tc_project_record_field<Timespec, FieldSingle>(&_Const root, Stat::record(), offsetof(Stat, st_mtim), nullptr);
         Timespec read_timestamp = timestamp.read();
         if (read_timestamp.tv_sec != -42 || read_timestamp.tv_nsec != 7654321) return 27;
         Stat clone = root.read();

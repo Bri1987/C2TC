@@ -457,16 +457,18 @@ _Safe Ptr<T> c2tc_record_elements<S, T>(const Ptr<S> *_Borrow base,
 
 // 字段和数组元素共用原字节投影。
 // offset 使用源记录布局，普通存储通过 Record 的定位方法访问。
-_Safe Ptr<T> c2tc_project_record_field<S, T, _Bool Elements>(
+// TrustC 15 无法解析 enum 非类型模板参数，使用 unsigned 并限制到两种合法投影。
+_Safe Ptr<T> c2tc_project_record_field<T, unsigned Shape, S>(
     const Ptr<S> *_Borrow base, struct C2TCRecordLayout record, size_t offset,
     const C2TCByteRepr<T> *_Borrow _Nullable repr) {
+    _Static_assert(Shape == FieldSingle || Shape == FieldArray, "invalid field projection");
     if (base->is_reinterpreted()) {
         if (repr == nullptr) return c2tc_reinterpret_bytes_at<S, T>(base, offset, nullptr, nullptr);
         C2TCByteReprOps erased = c2tc_erase_byte_repr<T>(repr);
         Ptr<T> result = c2tc_reinterpret_bytes_at<S, T>(base, offset, nullptr, &_Const erased);
         return result;
     }
-    if constexpr (!Elements && (is_same<T, FixedArray<char>>() ||
+    if constexpr (Shape == FieldSingle && (is_same<T, FixedArray<char>>() ||
         is_same<T, FixedArray<signed char>>() || is_same<T, FixedArray<unsigned char>>())) {
         // 整体取址的字节数组保留真实分配容量，固定表示只描述源布局。
         if (repr != nullptr && repr->layout_token != nullptr) {
@@ -474,53 +476,32 @@ _Safe Ptr<T> c2tc_project_record_field<S, T, _Bool Elements>(
             return c2tc_reinterpret_cast_with_repr<unsigned char, T>(&_Const bytes, nullptr, repr);
         }
     }
-    if (Elements || base->needs_nested_field())
-        return c2tc_record_elements<S, T>(base, record, offset, Elements ? FieldArray : FieldSingle);
+    if (Shape == FieldArray || base->needs_nested_field())
+        return c2tc_record_elements<S, T>(base, record, offset, (enum FieldShape)Shape);
     return c2tc_inline_record_field<S, T>(base, record, offset, FieldSingle);
 }
 
-_Safe Ptr<T> c2tc_field_ptr<S, T>(const Ptr<S> *_Borrow base,
-    struct C2TCRecordLayout record, size_t offset) {
-    return c2tc_project_record_field<S, T, false>(base, record, offset, nullptr);
-}
 // 先取得字段结果，再析构父指针。
-_Safe Ptr<T> c2tc_project_owned_record_field<S, T, _Bool Elements>(
+_Safe Ptr<T> c2tc_project_owned_record_field<T, unsigned Shape, S>(
     Ptr<S> base, struct C2TCRecordLayout record, size_t offset,
     const C2TCByteRepr<T> *_Borrow _Nullable repr) {
-    Ptr<T> result = c2tc_project_record_field<S, T, Elements>(&_Const base, record, offset, repr);
+    Ptr<T> result = c2tc_project_record_field<T, Shape>(&_Const base, record, offset, repr);
     return result;
 }
 
 // The Value already supplies the concrete record root and its weak lifetime.
-_Safe Ptr<T> c2tc_value_field<S, T, _Bool Elements>(const Value<S> *_Borrow base,
+_Safe Ptr<T> c2tc_value_field<T, unsigned Shape, S>(const Value<S> *_Borrow base,
     struct C2TCRecordLayout record, size_t offset) {
-    if constexpr (Elements) {
-        // Flexible tails lie outside the inline record's byte range.
-        if (offset >= record.byte_size) {
-            Ptr<S> pointer = Ptr<S>::from_stack_single(base);
-            return c2tc_record_elements<S, T>(&_Const pointer, record, offset, FieldArray);
-        }
+    _Static_assert(Shape == FieldSingle || Shape == FieldArray, "invalid field projection");
+    // Flexible tails lie outside the inline record's byte range.
+    if (Shape == FieldArray && offset >= record.byte_size) {
+        Ptr<S> pointer = Ptr<S>::from_stack_single(base);
+        return c2tc_record_elements<S, T>(&_Const pointer, record, offset, FieldArray);
     }
     struct C2TCSliceRoot source = { __builtin_bit_cast(void *, base->ptr), c2tc_typed_cell_ops<S>() };
     _Unsafe ErasedRc root = c2tc_root_new<S, S>(source, record, 0, PtrStackSingle);
-    Ptr<T> result = Ptr<T>::from_kind(PtrKind<T>::field_kind(root, offset, Elements ? FieldArray : FieldSingle));
+    Ptr<T> result = Ptr<T>::from_kind(PtrKind<T>::field_kind(root, offset, (enum FieldShape)Shape));
     return result;
-}
-
-_Safe Ptr<T> c2tc_value_field_ptr<S, T>(const Value<S> *_Borrow base,
-    struct C2TCRecordLayout record, size_t offset) {
-    return c2tc_value_field<S, T, false>(base, record, offset);
-}
-
-_Safe Ptr<T> c2tc_array_field_ptr<S, T>(const Ptr<S> *_Borrow base,
-    struct C2TCRecordLayout record, size_t offset) {
-    return c2tc_project_record_field<S, T, true>(base, record, offset, nullptr);
-}
-
-// 对应 FieldPtr for Value<S>::array_field_ptr；栈上 Value 提供普通字段投影的根。
-_Safe Ptr<T> c2tc_value_array_field_ptr<S, T>(const Value<S> *_Borrow base,
-    struct C2TCRecordLayout record, size_t offset) {
-    return c2tc_value_field<S, T, true>(base, record, offset);
 }
 
 // Ptr/各 Place 共用 borrow/borrow_mut；具体泛型实例不伪称原生 _Impl。
@@ -558,18 +539,17 @@ _Safe R c2tc_place_with<P, T, R, C>(const P *_Borrow place, PtrAccessCallback<T,
     else { R result = callback(guard.deref(), context); return result; }
 }
 
-// 字段读取和判空共用父对象的访问边界；回调结果不借用父对象。
-_Safe R c2tc_field_with<S, B, R, C>(
-    const B *_Borrow base, PtrAccessCallback<S, R, C, false> callback, C *_Borrow context) {
+// 字段读取、判空和变参取值共用只读借用，结果不能借用 guard。
+typedef C2TCReader<R, T> = _Safe R (*)(const T *_Borrow);
+_Safe R c2tc_read_with<S, B, R>(const B *_Borrow base, C2TCReader<R, S> read) {
     if constexpr (is_same<B, Value<S>>()) {
         RefImmut<S> guard = base->deref()->borrow_immut();
-        R result = callback(guard.deref(), context);
-        return result;
-    } else if constexpr (is_same<B, Ptr<S>>()) {
-        R result = c2tc_ptr_with<S, R, C>(base, callback, context);
+        R result = read(guard.deref());
         return result;
     } else {
-        R result = c2tc_place_with<B, S, R, C>(base, callback, context);
+        C2TCPlaceRoot<B> root = base->place_root();
+        BorrowRef<S> guard = base->borrow(&_Const root);
+        R result = read(guard.deref());
         return result;
     }
 }
@@ -607,24 +587,18 @@ _Safe BorrowMut<T> FieldPlace<B, S, T>::borrow_mut(const This *_Borrow this, con
     return c2tc_map_guard<S, T, const FieldPlace<B, S, T> *_Borrow, true>(guard, c2tc_get_field_mut<B, S, T>, this);
 }
 _Safe T FieldPlace<B, S, T>::read(const This *_Borrow this) { T value = c2tc_place_read<FieldPlace<B, S, T>, T>(this); return value; }
-// 对应 FieldPlace::write 的闭包捕获；拥有型旧值仍在根借用结束后正常析构。
-_Owned struct C2TCFieldWriteContext<S, T> {
-_Public:
-    C2TCFieldGetMut<S, T> get;
-    T value;
-    ~C2TCFieldWriteContext(C2TCFieldWriteContext<S, T> this) {}
-};
-_Safe void c2tc_field_store<S, T>(S *_Borrow root, C2TCFieldWriteContext<S, T> *_Borrow context) {
-    c2tc_store<T>(context->get(root), &_Mut context->value);
-}
-// 对应借用已有 base 的 FieldPlace::write；两种入口共用同一 getter/替换规则。
+
+// c2tc_store 将旧的拥有型字段换入 value，先结束借用，再由参数析构旧值。
 _Safe void c2tc_field_write<S, T>(const Ptr<S> *_Borrow base, C2TCFieldGetMut<S, T> get, T value) {
-    C2TCFieldWriteContext<S, T> context = { .get = get, .value = value };
-    c2tc_ptr_with_mut<S, void, C2TCFieldWriteContext<S, T>>(base, c2tc_field_store<S, T>, &_Mut context);
+    {
+        StrongPtr<S> root = base->upgrade();
+        BorrowMut<S> guard = root.borrow_mut();
+        c2tc_store<T>(get(guard.deref()), &_Mut value);
+    }
 }
 // Encode just the overwritten field. Reused storage may still contain
 // fragments of unrelated pointers, which must not be decoded as a record.
-_Safe void c2tc_field_write_at<S, T>(const Ptr<S> *_Borrow base, size_t field,
+_Safe void c2tc_field_write_at<T, S>(const Ptr<S> *_Borrow base, size_t field,
     C2TCFieldGetMut<S, T> get, T value, const C2TCByteRepr<T> *_Borrow _Nullable repr) {
     if (base->is_reinterpreted()) {
         size_t offset = 0;
@@ -641,12 +615,12 @@ _Safe void c2tc_field_write_at<S, T>(const Ptr<S> *_Borrow base, size_t field,
             return;
         }
     }
-    c2tc_field_write<S, T>(base, get, value);
+    c2tc_field_write(base, get, value);
 }
 
 _Safe void FieldPlace<B, S, T>::write(const This *_Borrow this, T value) {
     if constexpr (is_same<B, Ptr<S>>()) {
-        c2tc_field_write<S, T>(&_Const this->base, this->get_mut, value);
+        c2tc_field_write(&_Const this->base, this->get_mut, value);
     } else c2tc_place_write<FieldPlace<B, S, T>, T>(this, value);
 }
 
@@ -674,12 +648,11 @@ _Safe ElemPlace<T> c2tc_elem_place<T>(Ptr<T> base, ptrdiff_t index) {
 }
 
 // 在父容器的原生借用内复制下标处的值。
-_Safe T c2tc_index_read<C, T>(const C *_Borrow container, size_t *_Borrow index) {
-    T value = c2tc_clone<T>(container->get(*index)); return value;
-}
-_Safe T c2tc_ptr_index_read<C, T>(const Ptr<C> *_Borrow pointer,
+_Safe T c2tc_ptr_index_read<T>(const Ptr<FixedArray<T>> *_Borrow pointer,
     ptrdiff_t row, size_t index) {
-    T value = c2tc_ptr_with_at<C, T, size_t>(pointer, row, c2tc_index_read<C, T>, &_Mut index);
+    StrongPtr<FixedArray<T>> root = pointer->upgrade_at(row);
+    BorrowRef<FixedArray<T>> guard = root.borrow();
+    T value = c2tc_clone<T>(guard.deref()->get(index));
     return value;
 }
 // 与原 place.read 的同一借用和边界；原生指针通过结果位置交接，函数内结束 guard。

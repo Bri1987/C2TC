@@ -9,7 +9,7 @@ _Safe int main(int argc, char **argv) {
     if (argc > 1) {
         Ptr<Pollfd> root = Ptr<Pollfd>::alloc((Pollfd){0});
         size_t offset = offsetof(struct pollfd, fd);
-        Ptr<int32_t> fd = c2tc_field_ptr<Pollfd, int32_t>(&_Const root, Pollfd::record(), offset);
+        Ptr<int32_t> fd = c2tc_project_record_field<int32_t, FieldSingle>(&_Const root, Pollfd::record(), offset, nullptr);
         if (argc == 2) { root.delete(); int32_t value = fd.read(); return value; }
         if (argc == 3) { StrongPtr<Pollfd> guard_root = root.upgrade(); BorrowMut<Pollfd> guard = guard_root.borrow_mut(); int32_t value = fd.read(); return value; }
         return 9;
@@ -30,7 +30,7 @@ _Safe int main(int argc, char **argv) {
 
         Value<Pollfd> owner = Value<Pollfd>::new(RefCell<Pollfd>::new(value));
         Ptr<Pollfd> root = Ptr<Pollfd>::from_stack_single(&_Const owner);
-        Ptr<int16_t> events = c2tc_field_ptr<Pollfd, int16_t>(&_Const root, Pollfd::record(), offsetof(struct pollfd, events));
+        Ptr<int16_t> events = c2tc_project_record_field<int16_t, FieldSingle>(&_Const root, Pollfd::record(), offsetof(struct pollfd, events), nullptr);
         events.write(POLLPRI);
         Pollfd copy = root.read(); if (copy.events != POLLPRI || copy.fd != -17) return 12;
         Ptr<unsigned char> view = c2tc_reinterpret_cast_with_repr<Pollfd, unsigned char>(&_Const root, &_Const repr, nullptr);

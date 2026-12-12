@@ -60,7 +60,7 @@ _Safe int check_ipv6(void) {
     }
     if (memcmp(bytes, encoded, 16) != 0) return 7;
     // 字段投影与整记录重解释视图共享同一根，写回能由另一分支观察。
-    Ptr<unsigned char> field = c2tc_array_field_ptr<In6Addr, unsigned char>(&_Const whole, In6Addr::record(), 0);
+    Ptr<unsigned char> field = c2tc_project_record_field<unsigned char, FieldArray>(&_Const whole, In6Addr::record(), 0, nullptr);
     if (field.read_at(15) != 99) return 8;
     field.write_at(0, 77); if (original.read() != 77) return 9;
     Vec<unsigned char> prefix = Vec<unsigned char>::new(); prefix.push(7);

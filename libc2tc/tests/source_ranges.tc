@@ -15,8 +15,8 @@ _Safe int main(int argc, char **argv) {
     Ptr<SliceRecord> parent = c2tc_ptr_with_source_size<SliceRecord>(Ptr<SliceRecord>::from_stack_single(&_Const owner), 32);
     struct C2TCPointerRange whole = parent.source_range();
     if (whole.length != 32 || !c2tc_position_equal(whole.begin, parent.position())) return 1;
-    Ptr<signed char> field = c2tc_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 4);
-    Ptr<signed char> array = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const parent, record(), 1);
+    Ptr<signed char> field = c2tc_project_record_field<signed char, FieldSingle>(&_Const parent, record(), 4, nullptr);
+    Ptr<signed char> array = c2tc_project_record_field<signed char, FieldArray>(&_Const parent, record(), 1, nullptr);
     Ptr<signed char> item = array.offset_by(2);
     if (!same_range(field.source_range(), whole) || !same_range(item.source_range(), whole)) return 2;
     Ptr<unsigned char> bytes = c2tc_reinterpret_cast<unsigned char>(&_Const item);
@@ -26,7 +26,7 @@ _Safe int main(int argc, char **argv) {
     if (!same_range(erased.source_range(), whole)) return 4;
     Ptr<unsigned char> layered = c2tc_ptr_from_any<unsigned char>(&_Const erased, nullptr);
     if (!same_range(layered.source_range(), whole)) return 5;
-    Ptr<Vec<signed char>> vector_field = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const parent, record(), 8);
+    Ptr<Vec<signed char>> vector_field = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const parent, record(), 8, nullptr);
     Ptr<signed char> vector = c2tc_vec_decay<signed char>(&_Const vector_field);
     struct C2TCPointerRange separate = vector.source_range();
     Ptr<unsigned char> vector_bytes = c2tc_reinterpret_cast<unsigned char>(&_Const vector);
@@ -40,7 +40,7 @@ _Safe int main(int argc, char **argv) {
             RefCell<FixedArray<SliceRecord>>::new(FixedArray<SliceRecord>::from_vec(records)));
     Ptr<SliceRecord> row = c2tc_ptr_with_source_size<SliceRecord>(Ptr<SliceRecord>::from_stack_array(&_Const rows), 32);
     Ptr<SliceRecord> second = row.offset_by(1);
-    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const second, record(), 1);
+    Ptr<signed char> nested = c2tc_project_record_field<signed char, FieldArray>(&_Const second, record(), 1, nullptr);
     struct C2TCPointerRange pair = row.source_range();
     if (pair.length != 64 || !same_range(nested.source_range(), pair)) return 6;
     Vec<FixedArray<Ptr<int>>> matrix_values = Vec<FixedArray<Ptr<int>>>::new();

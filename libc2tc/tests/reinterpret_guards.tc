@@ -12,8 +12,8 @@ _Safe StrongPtr<unsigned char> retained_root(void) {
 _Safe int projected_guards(int mode) {
     Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
-    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const base, record(), 1);
+    Ptr<signed char> tail = c2tc_project_record_field<signed char, FieldSingle>(&_Const base, record(), 4, nullptr);
+    Ptr<FixedArray<signed char>> array = c2tc_project_record_field<FixedArray<signed char>, FieldSingle>(&_Const base, record(), 1, nullptr);
     Ptr<signed char> nested = c2tc_array_decay<signed char>(&_Const array);
     Ptr<signed char> source = mode == 1 ? tail.clone() : nested.clone();
     Ptr<unsigned char> view = c2tc_reinterpret_cast<unsigned char>(&_Const source);

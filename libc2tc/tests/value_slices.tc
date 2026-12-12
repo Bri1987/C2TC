@@ -104,7 +104,7 @@ _Safe int pointer_slices(void) {
 _Safe int projected_slices(void) {
     Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> record_ptr = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-    Ptr<signed char> chars = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const record_ptr, record(), 1);
+    Ptr<signed char> chars = c2tc_project_record_field<signed char, FieldArray>(&_Const record_ptr, record(), 1, nullptr);
     Ptr<int> view = c2tc_value_view_cast<signed char, int>(&_Const chars, widen_char, narrow_char);
     {
         PtrSliceBorrow<int> guard = PtrSliceBorrow<int>::new(&_Const view, 3, 1);
@@ -113,7 +113,7 @@ _Safe int projected_slices(void) {
         *slice.get_mut(2) = 16;
     }
     if (chars.read_at(2) != 6) return 21;
-    Ptr<signed char> first = c2tc_field_ptr<SliceRecord, signed char>(&_Const record_ptr, record(), 0);
+    Ptr<signed char> first = c2tc_project_record_field<signed char, FieldSingle>(&_Const record_ptr, record(), 0, nullptr);
     Ptr<signed char> end = first.offset_by(1);
     {
         PtrSliceBorrow<signed char> empty = PtrSliceBorrow<signed char>::new(&_Const end, 0, 0);
@@ -125,8 +125,8 @@ _Safe int projected_slices(void) {
         PtrSliceBorrow<int> empty = PtrSliceBorrow<int>::new(&_Const view_end, 0, 0);
         if (!empty.slice().is_empty()) return 23;
     }
-    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(
-        &_Const record_ptr, record(), 1);
+    Ptr<FixedArray<signed char>> array = c2tc_project_record_field<FixedArray<signed char>, FieldSingle>(
+        &_Const record_ptr, record(), 1, nullptr);
     Ptr<signed char> nested = c2tc_array_decay<signed char>(&_Const array);
     Ptr<int> nested_view = c2tc_value_view_cast<signed char, int>(&_Const nested, widen_char, narrow_char);
     {
@@ -134,7 +134,7 @@ _Safe int projected_slices(void) {
         if (add_values(guard.slice_mut(), 1) != 42) return 24;
     }
     if (chars.read() != 2 || chars.read_at(2) != 7) return 25;
-    Ptr<Vec<signed char>> vec = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const record_ptr, record(), 8);
+    Ptr<Vec<signed char>> vec = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const record_ptr, record(), 8, nullptr);
     Ptr<signed char> vec_elements = c2tc_vec_decay<signed char>(&_Const vec);
     Ptr<int> vec_view = c2tc_value_view_cast<signed char, int>(&_Const vec_elements, widen_char, narrow_char);
     {

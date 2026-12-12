@@ -134,10 +134,11 @@ std::string Emitter::FieldWriter(const AccessInfo &access,
       field->isPointerType() && HasAggregateByteRepr(access.record);
   std::string store;
   if (access.WritesIntegerField() || pointer) {
+    // nullptr 无法匹配 C2TCByteRepr<T>，只有这种情况要显式给出 T。
+    auto type_arg = pointer ? "" : "<" + type + ">";
     auto repr = pointer ? BorrowByteRepr(ByteRepr(field)) : "nullptr";
-    store = llvm::formatv(
-                "c2tc_field_write_at<{0}, {1}>(base, {2}, {3}, value, {4})",
-                record, type, FieldOffset(access), getter, repr)
+    store = llvm::formatv("c2tc_field_write_at{0}(base, {1}, {2}, value, {3})",
+                          type_arg, FieldOffset(access), getter, repr)
                 .str();
   } else {
     store = "c2tc_field_write(base, " + getter + ", value)";

@@ -14,7 +14,7 @@ _Safe VaArg cannot_erase(int *_Borrow pointer) {
 #elif defined(CURSOR_ESCAPE)
 _Safe const VaArg *_Borrow return_arg(const VaArg *_Borrow value) { return value; }
 _Safe const VaArg *_Borrow escape(const Ptr<VaArg> *_Borrow cursor) {
-    const VaArg *_Borrow result = c2tc_va_peek<const VaArg *_Borrow>(cursor, return_arg); return result;
+    const VaArg *_Borrow result = c2tc_read_with(cursor, return_arg); return result;
 }
 #else
 typedef struct BorrowRecord {

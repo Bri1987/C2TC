@@ -105,14 +105,14 @@ _Safe void increment_first(const Ptr<signed char> *_Borrow pointer, size_t lengt
 _Safe int projected_sources(void) {
     Value<SliceRecord> owner = Rc<RefCell<SliceRecord>>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> record_ptr = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const record_ptr, record(), 4);
+    Ptr<signed char> tail = c2tc_project_record_field<signed char, FieldSingle>(&_Const record_ptr, record(), 4, nullptr);
     increment_first(&_Const tail, 1);
     if (tail.read() != 10) return 20;
-    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const record_ptr, record(), 1);
+    Ptr<FixedArray<signed char>> array = c2tc_project_record_field<FixedArray<signed char>, FieldSingle>(&_Const record_ptr, record(), 1, nullptr);
     Ptr<signed char> nested = c2tc_array_decay<signed char>(&_Const array);
     increment_first(&_Const nested, 3);
     if (nested.read() != 2) return 21;
-    Ptr<Vec<signed char>> field = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const record_ptr, record(), 8);
+    Ptr<Vec<signed char>> field = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const record_ptr, record(), 8, nullptr);
     Ptr<signed char> field_vec = c2tc_vec_decay<signed char>(&_Const field);
     increment_first(&_Const field_vec, 2);
     if (field_vec.read() != 5 || owner.strong_ref_count() != 1) return 22;

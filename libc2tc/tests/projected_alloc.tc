@@ -119,8 +119,8 @@ _Safe int check_record_storage(void) {
     Ptr<ByteBatch> base = Ptr<ByteBatch>::from_stack_single(&_Const owner);
     _Unsafe {
         struct C2TCRecordLayout layout = c2tc_record<ByteBatch>(24);
-        Ptr<ByteSample> leaf = c2tc_field_ptr<ByteBatch, ByteSample>(&_Const base, layout, 0);
-        Ptr<FixedArray<ByteSample>> container = c2tc_field_ptr<ByteBatch, FixedArray<ByteSample>>(&_Const base, layout, 8);
+        Ptr<ByteSample> leaf = c2tc_project_record_field<ByteSample, FieldSingle>(&_Const base, layout, 0, nullptr);
+        Ptr<FixedArray<ByteSample>> container = c2tc_project_record_field<FixedArray<ByteSample>, FieldSingle>(&_Const base, layout, 8, nullptr);
         Ptr<ByteSample> elements = c2tc_array_decay<ByteSample>(&_Const container);
         C2TCByteReprOps erased = c2tc_erase_byte_repr<ByteSample>(&_Const sample_ops);
         OriginalAlloc single = c2tc_original_alloc_from_storage<ByteSample>(leaf.storage(), &_Const erased);
@@ -140,9 +140,9 @@ _Safe int check_record_storage(void) {
 }
 
 _Safe Ptr<int> nested_number(const Ptr<Grid> *_Borrow base) {
-    Ptr<SampleItem> rows = c2tc_array_field_ptr<Grid, SampleItem>(base, grid_record(), 0);
+    Ptr<SampleItem> rows = c2tc_project_record_field<SampleItem, FieldArray>(base, grid_record(), 0, nullptr);
     Ptr<SampleItem> second = rows.offset_by(1);
-    Ptr<int> numbers = c2tc_array_field_ptr<SampleItem, int>(&_Const second, cell_record(), 4); return numbers;
+    Ptr<int> numbers = c2tc_project_record_field<int, FieldArray>(&_Const second, cell_record(), 4, nullptr); return numbers;
 }
 _Safe OriginalAlloc expired(void) {
     Value<Grid> owner = Value<Grid>::new(RefCell<Grid>::new(grid()));
@@ -153,10 +153,10 @@ _Safe OriginalAlloc expired(void) {
 _Safe int check(void) {
     Value<Grid> owner = Value<Grid>::new(RefCell<Grid>::new(grid()));
     Ptr<Grid> base = Ptr<Grid>::from_stack_single(&_Const owner);
-    Ptr<FixedArray<SampleItem>> array = c2tc_field_ptr<Grid, FixedArray<SampleItem>>(&_Const base, grid_record(), 0);
+    Ptr<FixedArray<SampleItem>> array = c2tc_project_record_field<FixedArray<SampleItem>, FieldSingle>(&_Const base, grid_record(), 0, nullptr);
     Ptr<SampleItem> rows = c2tc_array_decay<SampleItem>(&_Const array);
     Ptr<SampleItem> second = rows.offset_by(1);
-    Ptr<int> single = c2tc_field_ptr<SampleItem, int>(&_Const second, cell_record(), 0);
+    Ptr<int> single = c2tc_project_record_field<int, FieldSingle>(&_Const second, cell_record(), 0, nullptr);
     Ptr<int> numbers = nested_number(&_Const base);
     _Unsafe {
         OriginalAlloc source = c2tc_original_alloc_from_storage<int>(numbers.storage(), nullptr);
@@ -172,7 +172,7 @@ _Safe int check(void) {
         if (single.read() != 91) return 5;
         if (owner.strong_ref_count() != 1 || owner.deref()->borrow_count.get() != 0) return 6;
     }
-    Ptr<FixedArray<FixedArray<int>>> matrix = c2tc_field_ptr<Grid, FixedArray<FixedArray<int>>>(&_Const base, grid_record(), 152);
+    Ptr<FixedArray<FixedArray<int>>> matrix = c2tc_project_record_field<FixedArray<FixedArray<int>>, FieldSingle>(&_Const base, grid_record(), 152, nullptr);
     Ptr<FixedArray<int>> lines = c2tc_array_decay<FixedArray<int>>(&_Const matrix);
     Ptr<FixedArray<int>> second_line = lines.offset_by(1);
     Ptr<int> elements = c2tc_array_decay<int>(&_Const second_line);
@@ -181,16 +181,16 @@ _Safe int check(void) {
         int update[2] = {101, 111}; nested.write_bytes(0, Slice<unsigned char>::new((const unsigned char *_Borrow)(const void *)&update[0], sizeof(update)));
         if (elements.read() != 101 || elements.read_at(1) != 111) return 7;
     }
-    Ptr<Vec<SampleItem>> vector = c2tc_field_ptr<Grid, Vec<SampleItem>>(&_Const base, grid_record(), 128);
+    Ptr<Vec<SampleItem>> vector = c2tc_project_record_field<Vec<SampleItem>, FieldSingle>(&_Const base, grid_record(), 128, nullptr);
     Ptr<SampleItem> vector_elems = c2tc_vec_decay<SampleItem>(&_Const vector);
-    Ptr<int> value = c2tc_field_ptr<SampleItem, int>(&_Const vector_elems, cell_record(), 0);
+    Ptr<int> value = c2tc_project_record_field<int, FieldSingle>(&_Const vector_elems, cell_record(), 0, nullptr);
     _Unsafe {
         OriginalAlloc field_nested = c2tc_original_alloc_from_storage<int>(value.storage(), nullptr);
         int result = 0; field_nested.read_bytes(0, SliceMut<unsigned char>::new((unsigned char *_Borrow)(void *)&result, sizeof(result)));
         if (result != 30) return 8;
     }
     // Whole FixedArray field access uses typed elements rather than a source-layout memcpy.
-    Ptr<FixedArray<SampleItem>> row_container = c2tc_field_ptr<Grid, FixedArray<SampleItem>>(&_Const base, grid_record(), 0);
+    Ptr<FixedArray<SampleItem>> row_container = c2tc_project_record_field<FixedArray<SampleItem>, FieldSingle>(&_Const base, grid_record(), 0, nullptr);
     Vec<SampleItem> new_rows = Vec<SampleItem>::new(); new_rows.push(cell(200)); new_rows.push(cell(210));
     row_container.write(FixedArray<SampleItem>::from_vec(new_rows));
     if (numbers.read() != 211) return 9;
@@ -203,10 +203,10 @@ _Safe int check(void) {
     // FieldSingle、FieldArray、FieldVec 三种存储；长度查询不额外借用单字段负载。
     Value<SampleItem> item = Value<SampleItem>::new(RefCell<SampleItem>::new(cell(300)));
     Ptr<SampleItem> item_base = Ptr<SampleItem>::from_stack_single(&_Const item);
-    Ptr<int> item_value = c2tc_field_ptr<SampleItem, int>(&_Const item_base, cell_record(), 0);
-    Ptr<FixedArray<int>> item_array = c2tc_field_ptr<SampleItem, FixedArray<int>>(&_Const item_base, cell_record(), 4);
+    Ptr<int> item_value = c2tc_project_record_field<int, FieldSingle>(&_Const item_base, cell_record(), 0, nullptr);
+    Ptr<FixedArray<int>> item_array = c2tc_project_record_field<FixedArray<int>, FieldSingle>(&_Const item_base, cell_record(), 4, nullptr);
     Ptr<int> item_elements = c2tc_array_decay<int>(&_Const item_array);
-    Ptr<Vec<int>> item_vector = c2tc_field_ptr<SampleItem, Vec<int>>(&_Const item_base, cell_record(), 16);
+    Ptr<Vec<int>> item_vector = c2tc_project_record_field<Vec<int>, FieldSingle>(&_Const item_base, cell_record(), 16, nullptr);
     Ptr<int> item_vec = c2tc_vec_decay<int>(&_Const item_vector);
     _Unsafe {
         OriginalAlloc leaf = c2tc_original_alloc_from_storage<int>(item_value.storage(), nullptr);
@@ -237,7 +237,7 @@ _Safe int main(int argc, char **argv) {
         if (argc == 8) alloc.delete();
         if (argc == 9 || argc == 10) {
             Ptr<SampleItem> root = Ptr<SampleItem>::alloc(cell(1));
-            Ptr<int> field = c2tc_field_ptr<SampleItem, int>(&_Const root, cell_record(), 0);
+            Ptr<int> field = c2tc_project_record_field<int, FieldSingle>(&_Const root, cell_record(), 0, nullptr);
             OriginalAlloc single = c2tc_original_alloc_from_storage<int>(field.storage(), nullptr);
             if (argc == 9) { root.delete(); single.read_bytes(0, SliceMut<unsigned char>::new(&_Mut bytes[0], 1)); }
             else single.delete();

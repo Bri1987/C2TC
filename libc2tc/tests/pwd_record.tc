@@ -22,14 +22,14 @@ _Safe int main(int argc, char **argv) {
     if (argc == 5) {
         Ptr<Passwd> root = Ptr<Passwd>::alloc((Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()});
         size_t offset = offsetof(struct passwd, pw_name);
-        Ptr<Ptr<signed char>> name = c2tc_field_ptr<Passwd, Ptr<signed char>>(&_Const root, Passwd::record(), offset);
+        Ptr<Ptr<signed char>> name = c2tc_project_record_field<Ptr<signed char>, FieldSingle>(&_Const root, Passwd::record(), offset, nullptr);
         root.delete(); Ptr<signed char> value = name.read(); _Bool missing = value.is_null(); return missing;
     }
     int result = pwd_basic(); if (result) return result;
     Value<Passwd> owner = Value<Passwd>::new(RefCell<Passwd>::new((Passwd){.pw_name = Ptr<char>::null(), .pw_passwd = Ptr<char>::null(), .pw_gecos = Ptr<char>::null(), .pw_dir = Ptr<char>::null(), .pw_shell = Ptr<char>::null()}));
     Ptr<Passwd> root = Ptr<Passwd>::from_stack_single(&_Const owner);
     size_t offset = offsetof(struct passwd, pw_uid);
-    Ptr<uint32_t> uid = c2tc_field_ptr<Passwd, uint32_t>(&_Const root, Passwd::record(), offset);
+    Ptr<uint32_t> uid = c2tc_project_record_field<uint32_t, FieldSingle>(&_Const root, Passwd::record(), offset, nullptr);
     uid.write(UINT32_MAX); Passwd clone = root.read();
     if (clone.pw_uid != UINT32_MAX || !clone.pw_name.is_null()) return 10;
     __typeof(c2tc_passwd_byte_repr()) repr = c2tc_passwd_byte_repr();

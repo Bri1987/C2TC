@@ -84,7 +84,7 @@ _Safe Ptr<CallbackPayload> as_pointer<X>(const Value<X> *_Borrow owner) {
     if constexpr (is_same<X, CallbackPayload>()) return Ptr<CallbackPayload>::from_stack_single(owner);
     else if constexpr (is_same<X, FixedArray<CallbackPayload>>()) return Ptr<CallbackPayload>::from_stack_array(owner);
     else if constexpr (is_same<X, CallbackFieldRoot>()) {
-        return c2tc_value_field_ptr<CallbackFieldRoot, CallbackPayload>(
+        return c2tc_value_field<CallbackPayload, FieldSingle>(
             owner, c2tc_record<CallbackFieldRoot>(sizeof(CallbackPayload)), 0);
     } else if constexpr (is_same<X, FixedArray<FixedArray<CallbackPayload>>>()) {
         Ptr<FixedArray<CallbackPayload>> row = Ptr<FixedArray<CallbackPayload>>::from_stack_array(owner);
@@ -94,6 +94,9 @@ _Safe Ptr<CallbackPayload> as_pointer<X>(const Value<X> *_Borrow owner) {
         Ptr<Vec<CallbackPayload>> vector = Ptr<Vec<CallbackPayload>>::from_stack_single(owner);
         return c2tc_vec_decay<CallbackPayload>(&_Const vector);
     }
+}
+_Safe CallbackPayload *_Borrow field_mut(CallbackFieldRoot *_Borrow record) {
+    return &_Mut record->field;
 }
 _Safe int check<X>(Value<X> owner, int initial, _Bool read_last) {
     Ptr<CallbackPayload> pointer = as_pointer<X>(&_Const owner);
@@ -114,6 +117,17 @@ _Safe int check<X>(Value<X> owner, int initial, _Bool read_last) {
     _Unsafe {
         if (payload_drops != before + 1 || borrowed_drops != 0) return 9;
         before = payload_drops;
+    }
+    // 写入父对象的字段也必须先释放父借用，再析构一次旧值。
+    if constexpr (is_same<X, CallbackFieldRoot>()) {
+        Ptr<CallbackFieldRoot> base = Ptr<CallbackFieldRoot>::from_stack_single(&_Const owner);
+        ++initial;
+        CallbackPayload next = { .value = initial, .counter = counter };
+        c2tc_field_write(&_Const base, field_mut, next);
+        _Unsafe {
+            if (payload_drops != before + 1 || borrowed_drops != 0) return 10;
+            before = payload_drops;
+        }
     }
     CallbackContext<X> context = { .external = Option<Value<X>>::Some(owner),
         .control = control, .before = before, .calls = 0, .release = 0 };
@@ -166,6 +180,6 @@ _Safe int main(void) {
                     FixedArray<FixedArray<CallbackPayload>>::from_vec(rows)));
         result = check<FixedArray<FixedArray<CallbackPayload>>>(nested, 5, mode != 0); if (result) return 50 + result;
     }
-    _Unsafe if (payload_drops != 20 || result_drops != 20 || borrowed_drops != 0) return 60;
+    _Unsafe if (payload_drops != 22 || result_drops != 20 || borrowed_drops != 0) return 60;
     return 0;
 }

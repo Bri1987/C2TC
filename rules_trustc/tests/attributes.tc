@@ -28,7 +28,7 @@ _Unsafe static int check_terminal(void) {
     int slave = open(ptsname(master), O_RDWR | O_NOCTTY); if (slave < 0) return 4;
     struct termios original; if (tcgetattr(slave, &original) != 0) return 5;
     int logical = slave; Ptr<Termios> target = terminal();
-    Ptr<unsigned char> minimum = c2tc_array_field_ptr<Termios, unsigned char>(&_Const target, Termios::record(), offsetof(struct termios, c_cc));
+    Ptr<unsigned char> minimum = c2tc_project_record_field<unsigned char, FieldArray>(&_Const target, Termios::record(), offsetof(struct termios, c_cc), nullptr);
     Ptr<unsigned char> at_minimum = minimum.offset_by(VMIN); Ptr<int> error = cpp2rust_errno(); error.write(73);
     c2tc_test_terminal_unknown(1);
     if (refcount_tcgetattr(logical, target.clone()) != 0 || error.read() != 73 || at_minimum.read() != original.c_cc[VMIN]) return 6;

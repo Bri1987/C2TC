@@ -15,7 +15,7 @@ _Safe int add(SliceMut<signed char> data, int delta) {
 _Safe StrongPtr<signed char> retained_field_root(void) {
     Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-    Ptr<signed char> field = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    Ptr<signed char> field = c2tc_project_record_field<signed char, FieldSingle>(&_Const base, record(), 4, nullptr);
     StrongPtr<signed char> result = field.upgrade();
     return result;
 }
@@ -29,7 +29,7 @@ _Safe int check(void) {
     single.delete();
     Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
+    Ptr<signed char> tail = c2tc_project_record_field<signed char, FieldSingle>(&_Const base, record(), 4, nullptr);
     {
         StrongPtr<signed char> root = tail.upgrade();
         ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 1, 0, 0);
@@ -40,7 +40,7 @@ _Safe int check(void) {
         ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 1, 1, 0);
         if (add(guard.slice_mut(), 1) != 10) return 3;
     }
-    Ptr<FixedArray<signed char>> array = c2tc_field_ptr<SliceRecord, FixedArray<signed char>>(&_Const base, record(), 1);
+    Ptr<FixedArray<signed char>> array = c2tc_project_record_field<FixedArray<signed char>, FieldSingle>(&_Const base, record(), 1, nullptr);
     Ptr<signed char> field = c2tc_array_decay<signed char>(&_Const array);
     {
         StrongPtr<signed char> guard_root = field.upgrade();
@@ -48,7 +48,7 @@ _Safe int check(void) {
         if (owner.strong_ref_count() != 2 || guard.length() != 3 || *guard.read_data() != 1) return 4;
     }
     if (owner.strong_ref_count() != 1) return 5;
-    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
+    Ptr<signed char> nested = c2tc_project_record_field<signed char, FieldArray>(&_Const base, record(), 1, nullptr);
     {
         StrongPtr<signed char> root = nested.upgrade();
         ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 3, 1, 0);
@@ -59,7 +59,7 @@ _Safe int check(void) {
         ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 3, 0, 0);
         if (sum(guard.slice()) != 9) return 7;
     }
-    Ptr<Vec<signed char>> vec = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const base, record(), 8);
+    Ptr<Vec<signed char>> vec = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const base, record(), 8, nullptr);
     Ptr<signed char> vec_field = c2tc_vec_decay<signed char>(&_Const vec);
     {
         StrongPtr<signed char> root = vec_field.upgrade();
@@ -132,8 +132,8 @@ _Safe int main(int argc, char **argv) {
 
     Value<SliceRecord> owner = Value<SliceRecord>::new(RefCell<SliceRecord>::new(make_record()));
     Ptr<SliceRecord> base = Ptr<SliceRecord>::from_stack_single(&_Const owner);
-    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const base, record(), 4);
-    Ptr<signed char> nested = c2tc_array_field_ptr<SliceRecord, signed char>(&_Const base, record(), 1);
+    Ptr<signed char> tail = c2tc_project_record_field<signed char, FieldSingle>(&_Const base, record(), 4, nullptr);
+    Ptr<signed char> nested = c2tc_project_record_field<signed char, FieldArray>(&_Const base, record(), 1, nullptr);
     if (argc == 2 || argc == 3 || argc == 5) {
         StrongPtr<signed char> root = nested.upgrade();
         ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(
@@ -144,7 +144,7 @@ _Safe int main(int argc, char **argv) {
             return (int)value;
         }
     } else if (argc == 4) {
-        Ptr<Vec<signed char>> vec = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const base, record(), 8);
+        Ptr<Vec<signed char>> vec = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const base, record(), 8, nullptr);
         Ptr<signed char> field = c2tc_vec_decay<signed char>(&_Const vec);
         StrongPtr<signed char> root = field.upgrade();
         ByteSliceBorrow<signed char> guard = ByteSliceBorrow<signed char>::new(&_Const root, 3, 0, 0);

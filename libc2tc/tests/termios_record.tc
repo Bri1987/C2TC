@@ -23,7 +23,7 @@ _Safe int main(int argc, char **argv) {
     if (argc == 4) {
         Ptr<Termios> root = Ptr<Termios>::alloc(Termios::from_libc(&_Const (struct termios){0}));
         size_t offset = offsetof(struct termios, c_cc);
-        Ptr<unsigned char> cc = c2tc_array_field_ptr<Termios, unsigned char>(&_Const root, Termios::record(), offset);
+        Ptr<unsigned char> cc = c2tc_project_record_field<unsigned char, FieldArray>(&_Const root, Termios::record(), offset, nullptr);
         root.delete(); unsigned char byte = cc.read(); return byte;
     }
     int result = termios_basic(); if (result) return result;
@@ -44,7 +44,7 @@ _Safe int main(int argc, char **argv) {
         for (size_t i = 0; i < NCCS; ++i) if (encoded.c_cc[i] != native.c_cc[i]) return 13;
         Value<Termios> owner = Value<Termios>::new(RefCell<Termios>::new(decoded));
         Ptr<Termios> root = Ptr<Termios>::from_stack_single(&_Const owner);
-        Ptr<unsigned char> cc = c2tc_array_field_ptr<Termios, unsigned char>(&_Const root, Termios::record(), offsetof(struct termios, c_cc));
+        Ptr<unsigned char> cc = c2tc_project_record_field<unsigned char, FieldArray>(&_Const root, Termios::record(), offsetof(struct termios, c_cc), nullptr);
         cc.write_at(31, 77); Termios copy = root.read();
         if (cc.length() != 32 || *copy.c_cc.get(31) != 77 || *value.c_cc.get(31) != 32) return 14;
 

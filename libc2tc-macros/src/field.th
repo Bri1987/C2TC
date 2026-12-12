@@ -54,7 +54,7 @@
     static _Safe __typeof__(((R *)nullptr)->field) *_Borrow id##_get_mut<R>(R *_Borrow base) { \
         return &_Mut base->field; \
     } \
-    static _Safe C2TC_UNPAREN field_type id##_read_callback<R>(const R *_Borrow base, int *_Borrow context) { \
+    static _Safe C2TC_UNPAREN field_type id##_read_callback<R>(const R *_Borrow base) { \
         C2TC_UNPAREN field_type value = c2tc_clone<C2TC_UNPAREN field_type>(id##_get<R>(base)); \
         return value; \
     } \
@@ -65,20 +65,18 @@
         return place; \
     } \
     C2TC_FORCE_INLINE_GENERATED static _Safe C2TC_UNPAREN field_type id##_read<B>(const B *_Borrow base) { \
-        int context = 0; \
-        C2TC_UNPAREN field_type value = c2tc_field_with<C2TC_UNPAREN record, B, C2TC_UNPAREN field_type, int>(base, id##_read_callback<C2TC_UNPAREN record>, &_Mut context); \
+        C2TC_UNPAREN field_type value = c2tc_read_with(base, id##_read_callback<C2TC_UNPAREN record>); \
         return value; \
     } \
     static _Safe C2TC_UNPAREN field_type id##_read_value<B>(B base) { \
         C2TC_UNPAREN field_type value = id##_read<B>(&_Const base); \
         return value; \
     } \
-    static _Safe _Bool id##_is_null_callback<R>(const R *_Borrow base, _TC_UNUSED int *_Borrow context) { \
+    static _Safe _Bool id##_is_null_callback<R>(const R *_Borrow base) { \
         return id##_get<R>(base)->is_null(); \
     } \
     C2TC_FORCE_INLINE_GENERATED static _Safe _Bool id##_is_null<B>(const B *_Borrow base) { \
-        int context = 0; \
-        _Bool value = c2tc_field_with<C2TC_UNPAREN record, B, _Bool, int>(base, id##_is_null_callback<C2TC_UNPAREN record>, &_Mut context); \
+        _Bool value = c2tc_read_with(base, id##_is_null_callback<C2TC_UNPAREN record>); \
         return value; \
     } \
     static _Safe _Bool id##_is_null_value<B>(B base) { \

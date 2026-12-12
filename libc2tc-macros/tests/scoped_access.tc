@@ -156,7 +156,7 @@ _Safe int main(int argc, char **argv) {
     Value<AccessRecord> record = Value<AccessRecord>::new(RefCell<AccessRecord>::new((AccessRecord){.value = 40}));
     Ptr<AccessRecord> record_ptr = Ptr<AccessRecord>::from_stack_single(&_Const record);
     struct C2TCRecordLayout layout = c2tc_record<AccessRecord>(sizeof(int));
-    Ptr<int> field = c2tc_field_ptr<AccessRecord, int>(&_Const record_ptr, layout, 0);
+    Ptr<int> field = c2tc_project_record_field<int, FieldSingle>(&_Const record_ptr, layout, 0, nullptr);
     C2TC_WITH_MUT((int), &_Const field, value, *value += 2);
     if (field.read() != 42) return 9;
     Vec<FixedArray<int>> rows = Vec<FixedArray<int>>::new(); rows.push(numbers());

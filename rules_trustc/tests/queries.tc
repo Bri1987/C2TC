@@ -145,7 +145,7 @@ _Unsafe static int check_queries(void) {
     if (refcount_getaddrinfo(byte_name.clone(), service.clone(), Ptr<Addrinfo>::null(), out.clone()) != 0) return 27;
     { Ptr<Addrinfo> head = out.read(); if (check_hosts(&_Const head, 0, SOCK_DGRAM, IPPROTO_UDP) != 4) return 28; refcount_freeaddrinfo(head); }
     Ptr<Addrinfo> options = hints(AF_INET6, 43, 44);
-    Ptr<Ptr<Addrinfo>> embedded = c2tc_field_ptr<Addrinfo, Ptr<Addrinfo>>(&_Const options, Addrinfo::record(), offsetof(struct addrinfo, ai_next));
+    Ptr<Ptr<Addrinfo>> embedded = c2tc_project_record_field<Ptr<Addrinfo>, FieldSingle>(&_Const options, Addrinfo::record(), offsetof(struct addrinfo, ai_next), nullptr);
     if (refcount_getaddrinfo(node.clone(), service.clone(), options.clone(), embedded.clone()) != 0) return 29;
     { Ptr<Addrinfo> head = embedded.read(); if (check_hosts(&_Const head, AI_CANONNAME, 43, 44) != 4) return 30; refcount_freeaddrinfo(head); }
     refcount_freeaddrinfo(Ptr<Addrinfo>::null()); out.delete(); options.delete(); sentinel.delete();

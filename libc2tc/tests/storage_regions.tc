@@ -81,9 +81,9 @@ _Safe int main(int argc, char **argv) {
         Rc<RefCell<Vec<SliceRecord>>>::new(RefCell<Vec<SliceRecord>>::new(records));
     Ptr<SliceRecord> record_base = c2tc_ptr_with_source_size<SliceRecord>(elements<SliceRecord>(&_Const record_owner), 32);
     Ptr<SliceRecord> record_item = record_base.offset_by(1);
-    Ptr<signed char> tail = c2tc_field_ptr<SliceRecord, signed char>(&_Const record_item, record(), 4);
+    Ptr<signed char> tail = c2tc_project_record_field<signed char, FieldSingle>(&_Const record_item, record(), 4, nullptr);
     if (tail.position().region != record_item.position().region || tail.source_range().length != 64) return 8;
-    Ptr<Vec<signed char>> vector_field = c2tc_field_ptr<SliceRecord, Vec<signed char>>(&_Const record_item, record(), 8);
+    Ptr<Vec<signed char>> vector_field = c2tc_project_record_field<Vec<signed char>, FieldSingle>(&_Const record_item, record(), 8, nullptr);
     Ptr<signed char> through_field = c2tc_vec_decay<signed char>(&_Const vector_field);
     Ptr<signed char> direct = c2tc_record_elements<SliceRecord, signed char>(
         &_Const record_item, record(), 8, FieldVec);

@@ -19,10 +19,10 @@ _Safe int main(int argc, char **argv) {
     Ifaddrs value = Ifaddrs::default_value();
     Ptr<Ifaddrs> root = Ptr<Ifaddrs>::alloc(value);
     size_t offset = offsetof(struct ifaddrs, ifa_name);
-    Ptr<Ptr<char>> field = c2tc_field_ptr<Ifaddrs, Ptr<char>>(&_Const root, Ifaddrs::record(), offset);
+    Ptr<Ptr<char>> field = c2tc_project_record_field<Ptr<char>, FieldSingle>(&_Const root, Ifaddrs::record(), offset, nullptr);
     if (argc == 4) { root.delete(); Ptr<char> name = field.read(); _Bool missing = name.is_null(); return missing; }
     if (argc == 5) { StrongPtr<Ifaddrs> held_root = root.upgrade(); BorrowMut<Ifaddrs> held = held_root.borrow_mut(); Ptr<char> name = field.read(); _Bool missing = name.is_null(); return missing; }
-    if (argc == 6) { Ptr<uint64_t> wrong = c2tc_field_ptr<Ifaddrs, uint64_t>(&_Const root, Ifaddrs::record(), offset); uint64_t result = wrong.read(); return (int)result; }
+    if (argc == 6) { Ptr<uint64_t> wrong = c2tc_project_record_field<uint64_t, FieldSingle>(&_Const root, Ifaddrs::record(), offset, nullptr); uint64_t result = wrong.read(); return (int)result; }
     if (argc == 7) field.delete();
     return 2;
 

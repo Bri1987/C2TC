@@ -2,12 +2,12 @@
 _Safe int main(int argc, char **argv) {
     Dirent item = {0}; size_t capacity = sizeof(item.d_name); Ptr<Dirent> root = Ptr<Dirent>::alloc(item);
     size_t name_offset = offsetof(struct dirent, d_name);
-    Ptr<char> name = c2tc_array_field_ptr<Dirent, char>(&_Const root, Dirent::record(), name_offset);
+    Ptr<char> name = c2tc_project_record_field<char, FieldArray>(&_Const root, Dirent::record(), name_offset, nullptr);
     if (argc == 2) { int missing = name.read_at((ptrdiff_t)capacity); return missing; }
     if (argc == 3) { root.delete(); int value = name.read(); return value; }
     if (argc == 4) { StrongPtr<Dirent> held_root = root.upgrade(); BorrowRef<Dirent> held = held_root.borrow(); name.write(1); }
     if (argc == 5) { StrongPtr<Dirent> held_root = root.upgrade(); BorrowMut<Dirent> held = held_root.borrow_mut(); int value = name.read(); return value; }
-    if (argc == 6) { Ptr<uint32_t> wrong = c2tc_field_ptr<Dirent, uint32_t>(&_Const root, Dirent::record(), 0); uint32_t value = wrong.read(); return (int)value; }
+    if (argc == 6) { Ptr<uint32_t> wrong = c2tc_project_record_field<uint32_t, FieldSingle>(&_Const root, Dirent::record(), 0, nullptr); uint32_t value = wrong.read(); return (int)value; }
     if (argc == 7) {
         unsigned char bytes[offsetof(struct dirent, d_type)] = {0};
         C2TCByteRepr<Dirent> repr = c2tc_dirent_byte_repr();

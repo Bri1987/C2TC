@@ -1,6 +1,7 @@
 #ifndef C2TC_VA_ARGS_H
 #define C2TC_VA_ARGS_H
 
+#include "field.th"
 #include "void.th"
 
 // 标签标识有效负载。
@@ -148,23 +149,16 @@ static inline _Safe Slice<VaArg> c2tc_va_pack_slice(const FixedArray<VaArg> *_Bo
 })
 
 // 读取当前参数后释放借用，再移动游标。
-typedef C2TCVaReader<T, A> = _Safe T (*)(const A *_Borrow);
-// A 由 cursor 推导。TrustC 15 在这里写死 VaArg 会对 _Borrow 再取 &_Const。
-_Safe T c2tc_va_peek<T, A>(const Ptr<A> *_Borrow cursor, C2TCVaReader<T, A> reader) {
-    StrongPtr<A> root = cursor->upgrade();
-    BorrowRef<A> guard = root.borrow();
-    T result = reader(guard.deref());
-    return result;
-}
-_Safe T c2tc_va_arg<T>(Ptr<VaArg> *_Borrow cursor, C2TCVaReader<T, VaArg> reader) {
-    T result = c2tc_va_peek<T>(cursor, reader);
+// 让 c2tc_read_with 推导 VaArg，避免 TrustC 15 对 _Borrow 再取 &_Const。
+_Safe T c2tc_va_arg<T>(Ptr<VaArg> *_Borrow cursor, C2TCReader<T, VaArg> reader) {
+    T result = c2tc_read_with(cursor, reader);
     cursor->advance(1);
     return result;
 }
 
 // 对应 (*ap.borrow_mut()).arg()；取参结束后释放槽的可变借用。
 _Safe T c2tc_va_arg_in_value<T>(
-    const Value<Ptr<VaArg>> *_Borrow list, C2TCVaReader<T, VaArg> reader) {
+    const Value<Ptr<VaArg>> *_Borrow list, C2TCReader<T, VaArg> reader) {
     RefMut<Ptr<VaArg>> guard = list->deref()->borrow_mut();
     T result = c2tc_va_arg<T>(guard.deref(), reader);
     return result;
