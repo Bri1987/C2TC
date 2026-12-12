@@ -69,6 +69,10 @@ _Safe T c2tc_take_reset<T>(T *_Borrow slot, T fallback) {
     return fallback;
 }
 
+// 按值接收结果，使其在函数退出时析构。
+_Safe void c2tc_discard<T>(T value) {
+}
+
 // 原生数组整体赋值：长度来自数组类型，借用来经受检；仅用于无拥有型元素的原生数组。
 _Safe void c2tc_array_assign<T, size_t N>(T (*_Borrow dst)[N],
                                            const T (*_Borrow src)[N]) {
@@ -170,22 +174,33 @@ _Unsafe static void c2tc_drop_native_guard<G>(void *context) {
     }
 }
 
+_Unsafe static void c2tc_drop_ref_guard<G, C>(void *context) {
+    G guard = { .ptr = (RefCell<C> *)context };
+    c2tc_discard<G>(guard);
+}
+
 // The caller keeps the borrowed cell's owner alive until the erased guard drops.
+// Upstream RefImmut/RefMut only wrap the RefCell pointer, so store it inline in
+// C2TCNativeBorrow::context instead of heap-boxing each borrow.
 _Unsafe C2TCNativeBorrow c2tc_native_borrow_cell<C>(const RefCell<C> *_Borrow cell, _Bool mut) {
+    _Static_assert(sizeof(RefImmut<C>) == sizeof(void *) && sizeof(RefMut<C>) == sizeof(void *),
+                   "RefCell borrow guard must fit in a pointer");
     _Safe {
         if (mut) {
             RefMut<C> guard = cell->borrow_mut();
             _Unsafe {
                 void *address = (void *)guard.deref();
-                void *context = c2tc_hold_native_guard<RefMut<C>>(guard);
-                return C2TCNativeBorrow::from_context(address, true, context, c2tc_drop_native_guard<RefMut<C>>);
+                void *context = c2tc_handle_into_raw<RefMut<C>>(guard);
+                return C2TCNativeBorrow::from_context(
+                    address, true, context, c2tc_drop_ref_guard<RefMut<C>, C>);
             }
         }
         RefImmut<C> guard = cell->borrow_immut();
         _Unsafe {
             void *address = (void *)(const void *)guard.deref();
-            void *context = c2tc_hold_native_guard<RefImmut<C>>(guard);
-            return C2TCNativeBorrow::from_context(address, false, context, c2tc_drop_native_guard<RefImmut<C>>);
+            void *context = c2tc_handle_into_raw<RefImmut<C>>(guard);
+            return C2TCNativeBorrow::from_context(
+                address, false, context, c2tc_drop_ref_guard<RefImmut<C>, C>);
         }
     }
 }
@@ -363,9 +378,6 @@ _Safe void c2tc_value_write<T>(const Value<T> *_Borrow owner, T next) {
     c2tc_store<T>(guard.deref(), &_Mut next);
 }
 
-// 按值接收结果，使其在函数退出时析构。
-_Safe void c2tc_discard<T>(T value) {
-}
 
 #include "object_bytes.th"
 
