@@ -424,6 +424,9 @@ elif len(sys.argv) == 3 and sys.argv[2] == 'bulk-copy':
         # 逐元素访问直接由实际容器的原生索引拒绝越界。
         ('copy-source-bounds', 'Error: Index out of bound', 's'),
         ('copy-target-bounds', 'Error: Index out of bound', 'd'),
+        ('copy-offset-source-bounds', 'Error: Index out of bound', 'a'),
+        ('copy-offset-target-bounds', 'Error: Index out of bound', 'b'),
+        ('compare-offset-bounds', 'Error: Index out of bound', 'c'),
         ('copy-source-borrow', 'Failed to immut _Borrow because has been mut borrowed', 'r'),
         ('copy-target-borrow', 'Failed to mut _Borrow because has been borrowed', 'w'),
         ('copy-source-uaf', 'whose lifetime has ended', 'u'),

@@ -78,6 +78,16 @@ _Safe int check_set(void) {
     bytes.memset(0x5a, 2);
     if (word.read() != 0x015a5a04) return 7;
     word.delete();
+
+    // 跨过暂存区的 64 字节分界，首尾两个元素不应被覆盖。
+    Ptr<unsigned int> words = Ptr<unsigned int>::alloc_array(set_bytes<unsigned int>(20));
+    Ptr<unsigned char> raw = c2tc_reinterpret_cast<unsigned int, unsigned char>(&_Const words);
+    Ptr<unsigned char> body = raw.offset_by(sizeof(unsigned int));
+    body.memset(0x5a, 18 * sizeof(unsigned int));
+    if (words.read_at(1) != 0x5a5a5a5a || words.read_at(18) != 0x5a5a5a5a) return 9;
+    body.memset(0, 18 * sizeof(unsigned int));
+    if (words.read() != 1 || words.read_at(18) != 0 || words.read_at(19) != 20) return 10;
+    words.delete();
     return 0;
 }
 _Safe int main(int argc, char **argv) {
