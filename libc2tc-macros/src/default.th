@@ -3,11 +3,13 @@
 #include "fields.th"
 
 // 对应 Rust 内建 Default 派生；定长数组/嵌套记录的实际初始化式仍由 converter 提供。
-#define C2TC_FIELD_DEFAULT(type, name, offset, width, initial, copy, kind, repr) \
+#define C2TC_FIELD_DEFAULT(...) C2TC_APPLY_FIELD(C2TC_APPLY_DEFAULT, __VA_ARGS__)
+#define C2TC_APPLY_DEFAULT(type, name, offset, width, initial, copy, kind, repr) \
     C2TC_UNPAREN type __c2tc_field_##name = C2TC_UNPAREN initial;
 #define C2TC_DEFINE_DEFAULT(type, fields) \
     __attribute__((weak)) _Safe C2TC_UNPAREN type \
     C2TC_UNPAREN type::default_value(void) { \
+        typedef C2TC_UNPAREN type __c2tc_record_type; \
         fields(C2TC_FIELD_DEFAULT) \
         C2TC_UNPAREN type value = { fields(C2TC_FIELD_INITIALIZER) }; \
         return value; \

@@ -49,43 +49,19 @@ _Owned struct cJSON {
 C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(cJSON, __c2tc_cJSON_repr)
 #endif
 
-#define __c2tc_cJSON_next_field(F)                                                                                     \
-  F((Ptr<cJSON>), next, 0, 8, (Ptr<cJSON>::null()), (this->next.clone()), Pointer,                                     \
-      (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
-#define __c2tc_cJSON_prev_field(F)                                                                                     \
-  F((Ptr<cJSON>), prev, 8, 8, (Ptr<cJSON>::null()), (this->prev.clone()), Pointer,                                     \
-      (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
-#define __c2tc_cJSON_child_field(F)                                                                                    \
-  F((Ptr<cJSON>), child, 16, 8, (Ptr<cJSON>::null()), (this->child.clone()), Pointer,                                  \
-      (c2tc_byte_repr_ops<C2TCPointerByteRepr<cJSON, __c2tc_cJSON_repr>>()))
-#define __c2tc_cJSON_type_field(F)                                                                                     \
-  F((int), type, 24, 4, (((int)0)), (this->type), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
-#define __c2tc_cJSON_valuestring_field(F)                                                                              \
-  F((Ptr<char>), valuestring, 32, 8, (Ptr<char>::null()), (this->valuestring.clone()), Pointer,                        \
-      (c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()))
-#define __c2tc_cJSON_valueint_field(F)                                                                                 \
-  F((int), valueint, 40, 4, (((int)0)), (this->valueint), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
-#define __c2tc_cJSON_valuedouble_field(F)                                                                              \
-  F((double), valuedouble, 48, 8, (((double)0)), (this->valuedouble), Leaf,                                            \
-      (c2tc_byte_repr_ops<C2TCScalarByteRepr<double>>()))
-#define __c2tc_cJSON_string_field(F)                                                                                   \
-  F((Ptr<char>), string, 56, 8, (Ptr<char>::null()), (this->string.clone()), Pointer,                                  \
-      (c2tc_byte_repr_ops<C2TCPointerByteRepr<char, C2TCScalarByteRepr<char>>>()))
 #define __c2tc_cJSON_fields(F)                                                                                         \
-  __c2tc_cJSON_next_field(F) __c2tc_cJSON_prev_field(F) __c2tc_cJSON_child_field(F) __c2tc_cJSON_type_field(F)         \
-      __c2tc_cJSON_valuestring_field(F) __c2tc_cJSON_valueint_field(F) __c2tc_cJSON_valuedouble_field(F)               \
-          __c2tc_cJSON_string_field(F)
-#define __c2tc_cJSON_fields_search(F)                                                                                  \
-  if (offset >= 32) {                                                                                                  \
-    __c2tc_cJSON_string_field(F) __c2tc_cJSON_valuedouble_field(F) __c2tc_cJSON_valueint_field(F)                      \
-        __c2tc_cJSON_valuestring_field(F)                                                                              \
-  }                                                                                                                    \
-  __c2tc_cJSON_type_field(F) __c2tc_cJSON_child_field(F) __c2tc_cJSON_prev_field(F) __c2tc_cJSON_next_field(F)
+  F(Pointer, next, 0, 8)                                                                                               \
+  F(Pointer, prev, 8, 8)                                                                                               \
+  F(Pointer, child, 16, 8)                                                                                             \
+  F(Value, type, 24, 4)                                                                                                \
+  F(Pointer, valuestring, 32, 8)                                                                                       \
+  F(Value, valueint, 40, 4)                                                                                            \
+  F(Value, valuedouble, 48, 8)                                                                                         \
+  F(Pointer, string, 56, 8)
 C2TC_DEFINE_DEFAULT((cJSON), __c2tc_cJSON_fields)
 C2TC_DEFINE_CLONE((cJSON), __c2tc_cJSON_fields)
-C2TC_DEFINE_RECORD((cJSON), 64, __c2tc_cJSON_fields_search)
-C2TC_DEFINE_BYTE_REPR((cJSON), 64, __c2tc_cJSON_fields)
-C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(cJSON, __c2tc_cJSON_repr)
+C2TC_DEFINE_RECORD((cJSON), 64, __c2tc_cJSON_fields)
+C2TC_DEFINE_RECORD_BYTE_REPR(cJSON, 64, __c2tc_cJSON_fields, __c2tc_cJSON_repr)
 
     ;
 

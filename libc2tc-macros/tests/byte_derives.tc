@@ -32,7 +32,55 @@ _Public:
 };
 C2TC_DEFINE_BYTE_REPR((EmptyTail), 16, EMPTY_TAIL_FIELDS)
 
+// A self pointer and a scalar pointer share the short syntax but require
+// different codecs. The provider's name is deliberately unrelated to the tag.
+_Owned struct Link {
+_Public:
+    Ptr<Link> next;
+    Ptr<char> name;
+    int value;
+    ~Link(Link this) {}
+};
+C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(Link, ListCodec)
+#define LINK_FIELDS(F) \
+    F(Pointer, next, 0, sizeof(void *)) \
+    F(Pointer, name, sizeof(void *), sizeof(void *)) \
+    F(Value, value, 2 * sizeof(void *), sizeof(int))
+C2TC_DEFINE_DEFAULT((Link), LINK_FIELDS)
+C2TC_DEFINE_CLONE((Link), LINK_FIELDS)
+C2TC_DEFINE_RECORD((Link), 2 * sizeof(void *) + sizeof(int), LINK_FIELDS)
+C2TC_DEFINE_RECORD_BYTE_REPR(Link, 2 * sizeof(void *) + sizeof(int), LINK_FIELDS, ListCodec)
+
+_Safe int check_link(void) {
+    Link empty = Link::default_value();
+    if (!empty.next.is_null() || !empty.name.is_null() || empty.value) return 7;
+    Value<Link> owner = Value<Link>::new(RefCell<Link>::new(empty));
+    Value<char> text = Value<char>::new(RefCell<char>::new('a'));
+    Ptr<Link> next = Ptr<Link>::from_stack_single(&_Const owner);
+    Ptr<char> name = Ptr<char>::from_stack_single(&_Const text);
+    Link link = { .next = next, .name = name, .value = -31 };
+    Link copy = link.clone();
+    unsigned char data[2 * sizeof(void *) + sizeof(int)] = {};
+    C2TCByteProvenance fragments = C2TCByteProvenance::empty();
+    {
+        C2TCObjectSliceMut out = { { &_Mut data[0], sizeof(data) }, &_Mut fragments, 0 };
+        Link::c2tc_encode_object(&_Const copy, out);
+    }
+    C2TCObjectSlice bytes = { { &_Const data[0], sizeof(data) }, &_Const fragments, 0 };
+    Link decoded = Link::c2tc_decode_object(bytes);
+    if (decoded.value != -31 || decoded.next.is_null() || decoded.name.read() != 'a') return 8;
+    decoded.name.write('b');
+    Ptr<int> field = c2tc_project_record_field<int, FieldSingle>(
+        &_Const decoded.next, Link::record(), 2 * sizeof(void *), nullptr);
+    field.write(42);
+    Link target = link.next.read();
+    if (target.value != 42 || link.name.read() != 'b') return 9;
+    return 0;
+}
+
 _Safe int main(int argc, char **argv) {
+    int status = check_link();
+    if (status) return status;
     _Unsafe {
         unsigned char bytes[16];
         memset(bytes, 0x5a, sizeof(bytes));

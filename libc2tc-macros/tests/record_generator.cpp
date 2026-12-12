@@ -8,10 +8,11 @@ int main() {
   const unsigned offsets[] = {16, 0, 12, 4, 8};
   for (unsigned i = 0; i != 5; ++i) {
     auto name = "f" + std::to_string(i);
-    fields.push_back({"int", name, offsets[i], 4, "0", "this->" + name, "Leaf", "nullptr"});
+    fields.push_back({name, offsets[i], 4, "Value"});
   }
   std::cout << "#include \"libc2tc.th\"\n#include \"libc2tc_macros.th\"\n"
-            << cpp2rust::macros::EmitFields("Reordered", fields) << R"(
+            << cpp2rust::macros::EmitFields(
+                   "Reordered", fields, cpp2rust::macros::NeedsFieldSearch(fields)) << R"(
 _Owned struct Reordered { _Public: int f0, f1, f2, f3, f4; ~Reordered(Reordered this) {} };
 C2TC_DEFINE_RECORD((Reordered), 20, __c2tc_Reordered_fields_search)
 _Owned struct EmptyRecord { _Public: ~EmptyRecord(EmptyRecord this) {} };

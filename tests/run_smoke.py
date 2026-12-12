@@ -865,6 +865,9 @@ def main():
                 assert not re.search(r'\b(?:C2TC_score|c2tc_score|rustls_score|c2tc_counter)_\b', text), target
             if name == 'field_pointer_write' and model == 'refcount':
                 assert '__c2tc_Node_child_write(' in text, target
+                assert 'F(Pointer, child, 0,' in text and 'F(Value, id,' in text, target
+                assert '__c2tc_Node_fields_search' not in text, target
+                assert '__c2tc_Node_child_field(' not in text, target
             if name == 'field_value_write' and model == 'refcount':
                 for field in ('number', 'small', 'flag', 'fraction', 'phase', 'state', 'plain', 'hooks'):
                     writer = '__c2tc_Fields_' + field + '_write'

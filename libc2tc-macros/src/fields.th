@@ -1,10 +1,32 @@
 #ifndef C2TC_MACROS_FIELDS_H
 #define C2TC_MACROS_FIELDS_H
 
-// 字段描述是目标宏的输入：类型、名字、源偏移/宽度、默认值、克隆式、类别、字节表示。
-// 类型和表达式加括号，保留泛型实参及初始化表达式中的逗号。
+// 普通字段只写类别、名字、源偏移和宽度。数组、位域等仍显式提供
+// (类型), 名字, 偏移, 宽度, (初值), (复制式), 类别, (字节表示)。
 #define C2TC_NO_FIELDS(F)
 #define C2TC_UNPAREN(...) __VA_ARGS__
+#define C2TC_FIRST(first, ...) first
+#define C2TC_FIELD_FORM(compact, full, k, n, offset, width, ...) \
+    C2TC_FIRST(__VA_OPT__(full,) compact)
+#define C2TC_EXPLICIT_FIELD(op, ...) op(__VA_ARGS__)
+#define C2TC_APPLY_FIELD(op, ...) \
+    C2TC_FIELD_FORM(C2TC_INFER_FIELD, C2TC_EXPLICIT_FIELD, __VA_ARGS__)(op, __VA_ARGS__)
+
+// TrustC 15 的静态方法没有 This。仅在 typeof 内取成员，别名让 ::null 和
+// ::address_only 可用；裸指针的 -> 即使在 typeof 内也不允许出现在 _Safe 中。
+#define C2TC_INFER_FIELD(op, kind, n, offset, width) \
+    typedef __typeof__(((__c2tc_record_type *_Borrow)nullptr)->n) __c2tc_type_##n; \
+    C2TC_INFER_##kind(op, n, offset, width)
+#define C2TC_INFER_Value(op, n, offset, width) \
+    _Static_assert(sizeof(__c2tc_type_##n) == (width), "scalar field width mismatch"); \
+    op((__c2tc_type_##n), n, offset, width, ((__c2tc_type_##n)0), (this->n), Leaf, \
+       (c2tc_byte_repr_ops<C2TCScalarByteRepr<__c2tc_type_##n>>()))
+#define C2TC_INFER_Pointer(op, n, offset, width) \
+    typedef __typeof__(((__c2tc_record_type *_Borrow)nullptr)->n.read()) __c2tc_pointee_##n; \
+    _Static_assert(__is_same(__c2tc_type_##n, Ptr<__c2tc_pointee_##n>), "expected Ptr field"); \
+    _Static_assert(sizeof(void *) == (width), "pointer field width mismatch"); \
+    op((__c2tc_type_##n), n, offset, width, (__c2tc_type_##n::null()), (this->n.clone()), Pointer, \
+       (C2TC_FIELD_POINTER_REPR(__c2tc_pointee_##n)))
 
 // 系统记录字段表：F(上下文, 类别, 元素类型, 字段名, 源偏移, 数组宽度/嵌套宽度)。
 // Ptr/数组的元素类型只写一次；结构体本体仍由调用者显式声明。
@@ -13,7 +35,7 @@
 #define C2TC_NATIVE_TYPE_Array(T) FixedArray<C2TC_UNPAREN T>
 #define C2TC_NATIVE_TYPE_Record(T) C2TC_UNPAREN T
 #define C2TC_NATIVE_TYPE(kind, T) C2TC_NATIVE_TYPE_##kind(T)
-#define C2TC_FIELD_INITIALIZER(type, name, offset, width, initial, copy, kind, repr) \
+#define C2TC_FIELD_INITIALIZER(type, name, ...) \
     .name = __c2tc_field_##name,
 
 #endif

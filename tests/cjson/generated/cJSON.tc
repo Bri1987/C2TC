@@ -77,12 +77,9 @@ _Owned struct cjson_error {
   ~cjson_error(cjson_error this) {}
 };
 
-#define __c2tc_cjson_error_json_field(F)                                                                               \
-  F((Ptr<unsigned char>), json, 0, 8, (Ptr<unsigned char>::null()), (this->json.clone()), Leaf, ())
-#define __c2tc_cjson_error_position_field(F)                                                                           \
-  F((unsigned long), position, 8, 8, (((unsigned long)0)), (this->position), Leaf, ())
-#define __c2tc_cjson_error_fields(F) __c2tc_cjson_error_json_field(F) __c2tc_cjson_error_position_field(F)
-#define __c2tc_cjson_error_fields_search(F) __c2tc_cjson_error_position_field(F) __c2tc_cjson_error_json_field(F)
+#define __c2tc_cjson_error_fields(F)                                                                                   \
+  F(Pointer, json, 0, 8)                                                                                               \
+  F(Value, position, 8, 8)
 C2TC_DEFINE_DEFAULT((cjson_error), __c2tc_cjson_error_fields)
 C2TC_DEFINE_CLONE((cjson_error), __c2tc_cjson_error_fields)
 
@@ -181,24 +178,16 @@ typedef struct cjson_internal_hooks cjson_internal_hooks;
 C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(cjson_internal_hooks, __c2tc_cjson_internal_hooks_repr)
 #endif
 
-#define __c2tc_cjson_internal_hooks_allocate_field(F)                                                                  \
+#define __c2tc_cjson_internal_hooks_fields(F)                                                                          \
   F((__c2tc_cJSON_Hooks_malloc_fn), allocate, 0, 8, (nullptr), (this->allocate), FunctionPointer,                      \
-      (c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<__c2tc_cJSON_Hooks_malloc_fn>>()))
-#define __c2tc_cjson_internal_hooks_deallocate_field(F)                                                                \
+      (c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<__c2tc_cJSON_Hooks_malloc_fn>>()))                               \
   F((__c2tc_cJSON_Hooks_free_fn), deallocate, 8, 8, (nullptr), (this->deallocate), FunctionPointer,                    \
-      (c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<__c2tc_cJSON_Hooks_free_fn>>()))
-#define __c2tc_cjson_internal_hooks_reallocate_field(F)                                                                \
+      (c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<__c2tc_cJSON_Hooks_free_fn>>()))                                 \
   F((__c2tc_cjson_internal_hooks_reallocate_fn), reallocate, 16, 8, (nullptr), (this->reallocate), FunctionPointer,    \
       (c2tc_byte_repr_ops<C2TCFunctionPointerByteRepr<__c2tc_cjson_internal_hooks_reallocate_fn>>()))
-#define __c2tc_cjson_internal_hooks_fields(F)                                                                          \
-  __c2tc_cjson_internal_hooks_allocate_field(F) __c2tc_cjson_internal_hooks_deallocate_field(F)                        \
-      __c2tc_cjson_internal_hooks_reallocate_field(F)
-#define __c2tc_cjson_internal_hooks_fields_search(F)                                                                   \
-  __c2tc_cjson_internal_hooks_reallocate_field(F) __c2tc_cjson_internal_hooks_deallocate_field(F)                      \
-      __c2tc_cjson_internal_hooks_allocate_field(F)
-C2TC_DEFINE_RECORD((cjson_internal_hooks), 24, __c2tc_cjson_internal_hooks_fields_search)
-C2TC_DEFINE_BYTE_REPR((cjson_internal_hooks), 24, __c2tc_cjson_internal_hooks_fields)
-C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(cjson_internal_hooks, __c2tc_cjson_internal_hooks_repr)
+C2TC_DEFINE_RECORD((cjson_internal_hooks), 24, __c2tc_cjson_internal_hooks_fields)
+C2TC_DEFINE_RECORD_BYTE_REPR(
+    cjson_internal_hooks, 24, __c2tc_cjson_internal_hooks_fields, __c2tc_cjson_internal_hooks_repr)
 
 typedef struct cjson_internal_hooks cjson_internal_hooks;
 
@@ -384,29 +373,15 @@ _Owned struct cjson_parse_buffer {
   ~cjson_parse_buffer(cjson_parse_buffer this) {}
 };
 
-#define __c2tc_cjson_parse_buffer_content_field(F)                                                                     \
-  F((Ptr<unsigned char>), content, 0, 8, (Ptr<unsigned char>::null()), (this->content.clone()), Leaf, ())
-#define __c2tc_cjson_parse_buffer_length_field(F)                                                                      \
-  F((unsigned long), length, 8, 8, (((unsigned long)0)), (this->length), Leaf, ())
-#define __c2tc_cjson_parse_buffer_offset_field(F)                                                                      \
-  F((unsigned long), offset, 16, 8, (((unsigned long)0)), (this->offset), Leaf, ())
-#define __c2tc_cjson_parse_buffer_depth_field(F)                                                                       \
-  F((unsigned long), depth, 24, 8, (((unsigned long)0)), (this->depth), Leaf, ())
-#define __c2tc_cjson_parse_buffer_hooks_field(F)                                                                       \
-  F((struct cjson_internal_hooks), hooks, 32, 24, (((struct cjson_internal_hooks){})), (this->hooks), Record, ())
 #define __c2tc_cjson_parse_buffer_fields(F)                                                                            \
-  __c2tc_cjson_parse_buffer_content_field(F) __c2tc_cjson_parse_buffer_length_field(F)                                 \
-      __c2tc_cjson_parse_buffer_offset_field(F) __c2tc_cjson_parse_buffer_depth_field(F)                               \
-          __c2tc_cjson_parse_buffer_hooks_field(F)
-#define __c2tc_cjson_parse_buffer_fields_search(F)                                                                     \
-  if (offset >= 16) {                                                                                                  \
-    __c2tc_cjson_parse_buffer_hooks_field(F) __c2tc_cjson_parse_buffer_depth_field(F)                                  \
-        __c2tc_cjson_parse_buffer_offset_field(F)                                                                      \
-  }                                                                                                                    \
-  __c2tc_cjson_parse_buffer_length_field(F) __c2tc_cjson_parse_buffer_content_field(F)
+  F(Pointer, content, 0, 8)                                                                                            \
+  F(Value, length, 8, 8)                                                                                               \
+  F(Value, offset, 16, 8)                                                                                              \
+  F(Value, depth, 24, 8)                                                                                               \
+  F((struct cjson_internal_hooks), hooks, 32, 24, (((struct cjson_internal_hooks){})), (this->hooks), Record, ())
 C2TC_DEFINE_DEFAULT((cjson_parse_buffer), __c2tc_cjson_parse_buffer_fields)
 C2TC_DEFINE_CLONE((cjson_parse_buffer), __c2tc_cjson_parse_buffer_fields)
-C2TC_DEFINE_RECORD((cjson_parse_buffer), 56, __c2tc_cjson_parse_buffer_fields_search)
+C2TC_DEFINE_RECORD((cjson_parse_buffer), 56, __c2tc_cjson_parse_buffer_fields)
 
     ;
 
@@ -600,42 +575,19 @@ _Owned struct cjson_printbuffer {
 C2TC_DECLARE_RECORD_BYTE_REPR_NAMED(cjson_printbuffer, __c2tc_cjson_printbuffer_repr)
 #endif
 
-#define __c2tc_cjson_printbuffer_buffer_field(F)                                                                       \
-  F((Ptr<unsigned char>), buffer, 0, 8, (Ptr<unsigned char>::null()), (this->buffer.clone()), Pointer,                 \
-      (c2tc_byte_repr_ops<C2TCPointerByteRepr<unsigned char, C2TCScalarByteRepr<unsigned char>>>()))
-#define __c2tc_cjson_printbuffer_length_field(F)                                                                       \
-  F((unsigned long), length, 8, 8, (((unsigned long)0)), (this->length), Leaf,                                         \
-      (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long>>()))
-#define __c2tc_cjson_printbuffer_offset_field(F)                                                                       \
-  F((unsigned long), offset, 16, 8, (((unsigned long)0)), (this->offset), Leaf,                                        \
-      (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long>>()))
-#define __c2tc_cjson_printbuffer_depth_field(F)                                                                        \
-  F((unsigned long), depth, 24, 8, (((unsigned long)0)), (this->depth), Leaf,                                          \
-      (c2tc_byte_repr_ops<C2TCScalarByteRepr<unsigned long>>()))
-#define __c2tc_cjson_printbuffer_noalloc_field(F)                                                                      \
-  F((int), noalloc, 32, 4, (((int)0)), (this->noalloc), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
-#define __c2tc_cjson_printbuffer_format_field(F)                                                                       \
-  F((int), format, 36, 4, (((int)0)), (this->format), Leaf, (c2tc_byte_repr_ops<C2TCScalarByteRepr<int>>()))
-#define __c2tc_cjson_printbuffer_hooks_field(F)                                                                        \
+#define __c2tc_cjson_printbuffer_fields(F)                                                                             \
+  F(Pointer, buffer, 0, 8)                                                                                             \
+  F(Value, length, 8, 8)                                                                                               \
+  F(Value, offset, 16, 8)                                                                                              \
+  F(Value, depth, 24, 8)                                                                                               \
+  F(Value, noalloc, 32, 4)                                                                                             \
+  F(Value, format, 36, 4)                                                                                              \
   F((struct cjson_internal_hooks), hooks, 40, 24, (((struct cjson_internal_hooks){})), (this->hooks), Record,          \
       (c2tc_byte_repr_ops<__c2tc_cjson_internal_hooks_repr>()))
-#define __c2tc_cjson_printbuffer_fields(F)                                                                             \
-  __c2tc_cjson_printbuffer_buffer_field(F) __c2tc_cjson_printbuffer_length_field(F)                                    \
-      __c2tc_cjson_printbuffer_offset_field(F) __c2tc_cjson_printbuffer_depth_field(F)                                 \
-          __c2tc_cjson_printbuffer_noalloc_field(F) __c2tc_cjson_printbuffer_format_field(F)                           \
-              __c2tc_cjson_printbuffer_hooks_field(F)
-#define __c2tc_cjson_printbuffer_fields_search(F)                                                                      \
-  if (offset >= 24) {                                                                                                  \
-    __c2tc_cjson_printbuffer_hooks_field(F) __c2tc_cjson_printbuffer_format_field(F)                                   \
-        __c2tc_cjson_printbuffer_noalloc_field(F) __c2tc_cjson_printbuffer_depth_field(F)                              \
-  }                                                                                                                    \
-  __c2tc_cjson_printbuffer_offset_field(F) __c2tc_cjson_printbuffer_length_field(F)                                    \
-      __c2tc_cjson_printbuffer_buffer_field(F)
 C2TC_DEFINE_DEFAULT((cjson_printbuffer), __c2tc_cjson_printbuffer_fields)
 C2TC_DEFINE_CLONE((cjson_printbuffer), __c2tc_cjson_printbuffer_fields)
-C2TC_DEFINE_RECORD((cjson_printbuffer), 64, __c2tc_cjson_printbuffer_fields_search)
-C2TC_DEFINE_BYTE_REPR((cjson_printbuffer), 64, __c2tc_cjson_printbuffer_fields)
-C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(cjson_printbuffer, __c2tc_cjson_printbuffer_repr)
+C2TC_DEFINE_RECORD((cjson_printbuffer), 64, __c2tc_cjson_printbuffer_fields)
+C2TC_DEFINE_RECORD_BYTE_REPR(cjson_printbuffer, 64, __c2tc_cjson_printbuffer_fields, __c2tc_cjson_printbuffer_repr)
 
     ;
 

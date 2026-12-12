@@ -65,7 +65,7 @@ check-bytes:
 		if "$(ROOT)/build/macros-bytes/byte_derives" $$args > "$(ROOT)/build/macros-bytes/short-$$mode.log" 2>&1; then exit 1; fi; \
 		rg -q 'Index out of bound' "$(ROOT)/build/macros-bytes/short-$$mode.log" || exit 1; \
 	done
-	@for mode in MISSING_SIZE MISSING_OFFSET UNION_INPUT RECORD_UNION; do \
+	@for mode in MISSING_SIZE MISSING_OFFSET WRONG_WIDTH UNION_INPUT RECORD_UNION; do \
 		if "$(TRUSTC_CLANG)" $(CFLAGS) -Wno-nullability-completeness $(INCLUDES) \
 			-D$$mode -fsyntax-only "$(ROOT)/libc2tc-macros/tests/derive_invalid.tc" \
 			> "$(ROOT)/build/macros-bytes/$$mode.log" 2>&1; then exit 1; fi; \

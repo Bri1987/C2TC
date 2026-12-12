@@ -42,7 +42,7 @@
     { __typeof__(out) empty = out.sub_mut(start, start); }
 #define C2TC_DECODE_EmptyArray(field_type, name, start, width, initial, copy, kind, repr) \
     { __typeof__(bytes) empty = bytes.sub(start, start); } \
-    C2TC_FIELD_DEFAULT(field_type, name, start, width, initial, copy, kind, repr)
+    C2TC_APPLY_DEFAULT(field_type, name, start, width, initial, copy, kind, repr)
 // A native C array keeps its inline elements when a surrounding record needs a codec.
 #define C2TC_ENCODE_CArray(type, name, start, width, initial, copy, kind, repr) { \
     C2TCByteRepr<C2TC_UNPAREN type> codec = C2TC_UNPAREN repr; \
@@ -66,7 +66,9 @@
 #define C2TC_DECODE_INIT_EmptyArray C2TC_FIELD_INITIALIZER
 #define C2TC_DECODE_INIT_Pointer C2TC_DECODE_INIT_Leaf
 #define C2TC_DECODE_INIT_FunctionPointer C2TC_FIELD_INITIALIZER
-#define C2TC_DECODE_INIT(type, name, start, width, initial, copy, kind, repr) \
+#define C2TC_DECODE_INIT(...) \
+    C2TC_FIELD_FORM(C2TC_FIELD_INITIALIZER, C2TC_EXPLICIT_INIT, __VA_ARGS__)(__VA_ARGS__)
+#define C2TC_EXPLICIT_INIT(type, name, start, width, initial, copy, kind, repr) \
     C2TC_DECODE_INIT_##kind(type, name, start, width, initial, copy, kind, repr)
 #define C2TC_DECODE_INLINE_CArray(type, name, start, width, initial, copy, kind, repr) { \
     C2TCByteRepr<C2TC_UNPAREN type> codec = C2TC_UNPAREN repr; \
@@ -84,11 +86,15 @@
 #define C2TC_DECODE_INLINE_EmptyArray(...)
 #define C2TC_DECODE_INLINE_Pointer C2TC_DECODE_INLINE_Leaf
 #define C2TC_DECODE_INLINE_FunctionPointer(...)
-#define C2TC_DECODE_INLINE(type, name, start, width, initial, copy, kind, repr) \
+#define C2TC_DECODE_INLINE(...) \
+    C2TC_FIELD_FORM(C2TC_DECODE_INLINE_Leaf, C2TC_EXPLICIT_INLINE, __VA_ARGS__)(__VA_ARGS__)
+#define C2TC_EXPLICIT_INLINE(type, name, start, width, initial, copy, kind, repr) \
     C2TC_DECODE_INLINE_##kind(type, name, start, width, initial, copy, kind, repr)
-#define C2TC_FIELD_ENCODE(field_type, name, start, width, initial, copy, kind, repr) \
+#define C2TC_FIELD_ENCODE(...) C2TC_APPLY_FIELD(C2TC_APPLY_ENCODE, __VA_ARGS__)
+#define C2TC_APPLY_ENCODE(field_type, name, start, width, initial, copy, kind, repr) \
     C2TC_ENCODE_##kind(field_type, name, start, width, initial, copy, kind, repr)
-#define C2TC_FIELD_DECODE(field_type, name, start, width, initial, copy, kind, repr) \
+#define C2TC_FIELD_DECODE(...) C2TC_APPLY_FIELD(C2TC_APPLY_DECODE, __VA_ARGS__)
+#define C2TC_APPLY_DECODE(field_type, name, start, width, initial, copy, kind, repr) \
     C2TC_DECODE_##kind(field_type, name, start, width, initial, copy, kind, repr)
 
 #define C2TC_BYTE_REPR_METHOD(T, source_size, overwrite) \
@@ -100,22 +106,36 @@
             .to_object = C2TC_UNPAREN T::c2tc_encode_object, .from_object = C2TC_UNPAREN T::c2tc_decode_object }; \
         return repr; \
     }
-// 原派生只检查字段切片；尾部 padding 和无字段记录不额外要求整对象长度。
+// The self pointer must use the actual record provider (including any renamed
+// symbol). Other non-scalar pointees carry their explicit codec in the table.
+#define C2TC_FIELD_POINTER_REPR(P) \
+    c2tc_byte_repr_ops<C2TCPointerByteRepr<P, __typeof__(__builtin_choose_expr( \
+        __is_same(P, __c2tc_record_type), *((__c2tc_self_repr *_Borrow)nullptr), (C2TCScalarByteRepr<P>){}))>>()
 #define C2TC_DEFINE_BYTE_REPR(T, source_size, fields, ...) \
+    C2TC_BYTE_REPR_METHODS(T, source_size, fields, struct __c2tc_no_self_repr, __VA_ARGS__)
+#define C2TC_DEFINE_RECORD_BYTE_REPR(T, source_size, fields, provider, ...) \
+    C2TC_BYTE_REPR_METHODS((T), source_size, fields, provider, __VA_ARGS__) \
+    C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED(T, provider)
+// 只检查字段切片；尾部 padding 和无字段记录不额外要求整对象长度。
+#define C2TC_BYTE_REPR_METHODS(T, source_size, fields, provider, ...) \
     __attribute__((weak)) _Safe void C2TC_UNPAREN T::c2tc_encode(const This *_Borrow value, SliceMut<unsigned char> out) { \
         _Static_assert(is_struct<C2TC_UNPAREN T>(), "ByteRepr requires a struct"); \
+        typedef C2TC_UNPAREN T __c2tc_record_type; typedef provider __c2tc_self_repr; \
         fields(C2TC_FIELD_ENCODE) \
     } \
     __attribute__((weak)) _Safe C2TC_UNPAREN T C2TC_UNPAREN T::c2tc_decode(Slice<unsigned char> bytes) { \
+        typedef C2TC_UNPAREN T __c2tc_record_type; typedef provider __c2tc_self_repr; \
         fields(C2TC_FIELD_DECODE) \
         C2TC_UNPAREN T value = { fields(C2TC_DECODE_INIT) }; \
         fields(C2TC_DECODE_INLINE) \
         return value; \
     } \
     __attribute__((weak)) _Safe void C2TC_UNPAREN T::c2tc_encode_object(const This *_Borrow value, C2TCObjectSliceMut out) { \
+        typedef C2TC_UNPAREN T __c2tc_record_type; typedef provider __c2tc_self_repr; \
         fields(C2TC_FIELD_ENCODE) \
     } \
     __attribute__((weak)) _Safe C2TC_UNPAREN T C2TC_UNPAREN T::c2tc_decode_object(C2TCObjectSlice bytes) { \
+        typedef C2TC_UNPAREN T __c2tc_record_type; typedef provider __c2tc_self_repr; \
         fields(C2TC_FIELD_DECODE) \
         C2TC_UNPAREN T value = { fields(C2TC_DECODE_INIT) }; \
         fields(C2TC_DECODE_INLINE) \

@@ -241,12 +241,27 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
   const auto char_width = names_.context().getCharWidth();
   bool overwrite_byte = true;
   bool native_arrays = false;
+  auto scalar = [&](clang::QualType type) {
+    return (type->isIntegerType() || type->isRealFloatingType()) &&
+           !type.isVolatileQualified() && !rules_.GetTypeRule(type);
+  };
   std::set<const clang::RecordDecl *> pointed_records;
   for (auto *field : decl->fields()) {
     auto source_type = field->getType();
+    bool infer_pointer = false;
     if (source_type->isPointerType()) {
       auto pointee = source_type->getPointeeType();
       const auto *target = pointee->getAsRecordDecl();
+      // Foreign records can need a mapped or private codec. Only the current
+      // record has a known provider here, even if its name was disambiguated.
+      const bool self =
+          record.owned && target &&
+          target->getCanonicalDecl() == decl->getCanonicalDecl() &&
+          !rules_.GetByteReprRule(pointee) && !PrivatePointeeOwner(pointee);
+      infer_pointer =
+          (self || scalar(pointee)) && !source_type.isVolatileQualified() &&
+          !rules_.GetTypeRule(source_type) &&
+          types_.lookup(source_type) == ValueRepresentation::CheckedPointer;
       if (target && OwnedRecord(pointee) &&
           !target->getParentFunctionOrMethod()) {
         ForwardSignatureType(pointee);
@@ -272,13 +287,13 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
         const auto width =
             names_.context().getTypeSizeInChars(source_type).getQuantity();
         fields.push_back(
-            {GetUnboxedTypeAsString(element),
-             Name(field),
+            {Name(field),
              layout.getFieldOffset(field->getFieldIndex()) / char_width,
              static_cast<uint64_t>(width),
-             {},
-             {},
              "CArray",
+             GetUnboxedTypeAsString(element),
+             {},
+             {},
              ByteRepr(element)});
         native_arrays = true;
         overwrite_byte = false;
@@ -302,6 +317,20 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
         text += " : " + std::to_string(llvm_compat::BitWidth(*field));
       text += ";\n";
     }
+    const auto bit_offset = layout.getFieldOffset(field->getFieldIndex());
+    const auto width =
+        names_.context().getTypeSizeInChars(storage_type).getQuantity();
+    overwrite_byte &= !bit_field && source_type->isBuiltinType() &&
+                      source_type->isIntegerType();
+
+    if (!bit_field && (infer_pointer || scalar(source_type))) {
+      if (record.byte_repr)
+        support_.RequireHeader(infer_pointer ? "void.th" : "reinterpret.th");
+      fields.push_back({member, bit_offset / char_width,
+                        static_cast<uint64_t>(width),
+                        infer_pointer ? "Pointer" : "Value"});
+      continue;
+    }
     auto initial = ConvertFieldInit(storage_type, nullptr, {});
     if (!initial)
       return initial.takeError();
@@ -309,8 +338,6 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
         source_type->isIncompleteArrayType()
             ? *initial
             : "this->" + member + (OwnsValue(source_type) ? ".clone()" : "");
-    auto width =
-        names_.context().getTypeSizeInChars(storage_type).getQuantity();
     const bool pointer_field = record.byte_repr && source_type->isPointerType() &&
                                !rules_.IsNativePointer(source_type);
     auto kind = bit_field                     ? "BitField"
@@ -320,9 +347,6 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
                 : source_type->isFunctionPointerType() ? "FunctionPointer"
                 : pointer_field               ? "Pointer"
                                               : "Leaf";
-    overwrite_byte &= !bit_field && source_type->isBuiltinType() &&
-                      source_type->isIntegerType();
-    const auto bit_offset = layout.getFieldOffset(field->getFieldIndex());
     std::string repr;
     if (record.byte_repr) {
       if (bit_field)
@@ -334,15 +358,17 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
       else
         repr = ByteRepr(storage_type);
     }
-    fields.push_back({type, member, bit_offset / char_width,
-                      static_cast<uint64_t>(width), std::move(*initial),
-                      std::move(copy), kind, std::move(repr)});
+    fields.push_back({member, bit_offset / char_width,
+                      static_cast<uint64_t>(width), kind, type,
+                      std::move(*initial), std::move(copy), std::move(repr)});
   }
   if (record.owned)
     text += llvm::formatv("~{0}({1} this) {{}\n};\n", name, name).str();
   if (record.byte_repr)
     text += DeclareByteRepr(*decl, record.owned);
-  text += macros::EmitFields(name, fields);
+  const bool separate_search =
+      record.layout && !native_arrays && macros::NeedsFieldSearch(fields);
+  text += macros::EmitFields(name, fields, separate_search);
   if (record.owned)
     text += llvm::formatv("C2TC_DEFINE_DEFAULT(({0}), __c2tc_{1}_fields)\n"
                           "C2TC_DEFINE_CLONE(({2}), __c2tc_{3}_fields)\n",
@@ -355,15 +381,14 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
       text += llvm::formatv(
                   "C2TC_DEFINE_RECORD(({0}), {1}, __c2tc_{2}_fields{3})\n",
                   name, layout.getSize().getQuantity(), name,
-                  fields.size() < 2 ? "" : "_search")
+                  separate_search ? "_search" : "")
                   .str();
   }
   if (record.byte_repr)
-    text += llvm::formatv(
-                "C2TC_DEFINE_BYTE_REPR(({0}), {1}, __c2tc_{2}_fields{3})\n"
-                "C2TC_DEFINE_RECORD_BYTE_REPR_PROVIDER_NAMED({4}, {5})\n",
-                name, layout.getSize().getQuantity(), name,
-                overwrite_byte ? ", true" : "", name, RecordReprName(*decl))
+    text += llvm::formatv("C2TC_DEFINE_RECORD_BYTE_REPR({0}, {1}, "
+                          "__c2tc_{2}_fields, {3}{4})\n",
+                          name, layout.getSize().getQuantity(), name,
+                          RecordReprName(*decl), overwrite_byte ? ", true" : "")
                 .str();
   if (record.variadic)
     text += VariadicRecord(*decl, true);
