@@ -1848,7 +1848,8 @@ def main():
             run([out / 'scan_values-refcount', arg], out / f'scan_values-{arg}-refcount.run.log')
             results.append(f'scanf/{arg}/refcount/address')
         for arg, diagnostic in [('o', 'Index out of bound'), ('e', 'Index out of bound'),
-                                ('u', 'whose lifetime has ended'), ('n', 'null pointer')]:
+                                ('u', 'whose lifetime has ended'), ('n', 'null pointer'),
+                                ('l', 'C allocation owner destroyed without free: 3 byte(s)')]:
             compile_run(out / 'sprintf_storage-refcount.tc',
                         1 if arg in ('o', 'e') else -6, [arg], diagnostic)
             negative_executables += 1

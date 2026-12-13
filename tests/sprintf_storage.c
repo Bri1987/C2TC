@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,12 @@ int main(int argc, char **argv) {
     if (sprintf(heap + 6, "%c", 'z') != 1 || strcmp(heap + 6, "z")) return 5;
     if (sprintf(heap + 7, "%s", "") != 0 || heap[7]) return 6;
     free(heap);
+    char *allocated = NULL;
+    if (asprintf(&allocated, "%cX", 0) != 2 || !allocated) return 8;
+    if (argc > 1 && argv[1][0] == 'l') return 0;
+    int valid = memcmp(allocated, "\0X", 3) == 0;
+    free(allocated);
+    if (!valid) return 9;
     if (argc > 1) {
         if (argv[1][0] == 'o') sprintf(text + 15, "%s", "xy");
         if (argv[1][0] == 'e') sprintf(text + 16, "%s", "");

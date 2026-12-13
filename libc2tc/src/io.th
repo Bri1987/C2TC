@@ -2,6 +2,7 @@
 #define C2TC_IO_H
 
 #include "void.th"
+#include "heap_owner.th"
 #include "va_args.th"
 #include "extern.th"
 #include <stdlib.h>
@@ -34,7 +35,7 @@ static _Safe int c2tc_native_asprintf(Ptr<Ptr<char>> out, const char *_Borrow fm
         _Safe { safe_swap<Vec<char>>(&_Mut formatted, &_Mut adopted); }
     }
     if (formatted.length() != 0 && !out.is_null()) {
-        Ptr<char> text = Ptr<char>::alloc_array(FixedArray<char>::from_vec(formatted));
+        Ptr<char> text = c2tc_alloc_c_array<char>(FixedArray<char>::from_vec(formatted));
         out.write(text);
         return result;
     }
