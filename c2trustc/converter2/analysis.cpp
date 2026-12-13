@@ -2,6 +2,7 @@
 #include <clang/AST/ParentMapContext.h>
 #include <clang/Basic/Builtins.h>
 #include <clang/Basic/SourceManager.h>
+#include <clang/Basic/TargetInfo.h>
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/StringSwitch.h>
@@ -63,6 +64,7 @@ UnsupportedFunctionAttribute(const clang::FunctionDecl &decl) {
         !clang::isa<clang::VisibilityAttr, clang::UnusedAttr,
                     clang::AlwaysInlineAttr, clang::NoInlineAttr,
                     clang::ColdAttr, clang::HotAttr, clang::NoThrowAttr,
+                    clang::C11NoReturnAttr,
                     clang::NoSanitizeAttr, clang::DeprecatedAttr,
                     clang::WarnUnusedResultAttr>(attr))
       return attr;
@@ -86,12 +88,33 @@ bool NativeArithmetic(clang::QualType type) {
 
 bool SupportedArgvType(const clang::ParmVarDecl &parameter) {
   const auto &ctx = parameter.getASTContext();
-  const auto argv = parameter.getType().getUnqualifiedType();
-  const auto argv_type = [&](clang::QualType character) {
-    return ctx.getPointerType(ctx.getPointerType(character));
-  };
-  return ctx.hasSameType(argv, argv_type(ctx.CharTy)) ||
-         ctx.hasSameType(argv, argv_type(ctx.CharTy.withConst()));
+  auto argv = parameter.getType();
+  if (!argv->isPointerType())
+    return false;
+  // char *const argv[] has read-only slots, with the same entry ABI.
+  auto slot = argv->getPointeeType().getCanonicalType();
+  slot.removeLocalConst();
+  return ctx.hasSameType(slot, ctx.getPointerType(ctx.CharTy)) ||
+         ctx.hasSameType(slot, ctx.getPointerType(ctx.CharTy.withConst()));
+}
+
+// A signal handler can set this flag without a TLS lookup, allocation or
+// lock. Keep the volatile accesses and require a lock-free atomic of the
+// same size and alignment. Its address must never cross an ABI boundary.
+bool IsSignalFlag(const clang::VarDecl &var) {
+  auto type = var.getType();
+  auto *alias = clang::dyn_cast<clang::TypedefType>(type.getTypePtr());
+  if (var.getStorageClass() != clang::SC_Static || !var.isFileVarDecl() ||
+      var.getTLSKind() != clang::VarDecl::TLS_None || type.isConstQualified() ||
+      !alias || alias->getDecl()->getName() != "sig_atomic_t" ||
+      IsUserDefinedDecl(alias->getDecl()) || !type->isIntegerType())
+    return false;
+  auto &ctx = var.getASTContext();
+  auto atomic = ctx.getAtomicType(type.getUnqualifiedType());
+  return ctx.getTypeSize(type) == ctx.getTypeSize(atomic) &&
+         ctx.getTypeAlign(type) == ctx.getTypeAlign(atomic) &&
+         ctx.getTargetInfo().hasBuiltinAtomic(ctx.getTypeSize(type),
+                                             ctx.getTypeAlign(type));
 }
 
 bool SupportedGlobalAttributes(const clang::VarDecl &decl) {
@@ -231,7 +254,7 @@ public:
         Fail(var->getLocation(),
              "[C2TC-UNSUPPORTED] global attributes are not implemented");
       else if (var->getType().isVolatileQualified() &&
-               !var->getType()->isAtomicType())
+               !var->getType()->isAtomicType() && !IsSignalFlag(*var))
         Fail(var->getLocation(), "[C2TC-UNSUPPORTED] volatile static storage "
                                  "requires synchronization");
       else
@@ -252,8 +275,13 @@ public:
           attr != attributes.end())
         Fail(alias->getLocation(), AttributeError("typedef", **attr).c_str());
       else if (auto *record = type->getAsRecordDecl();
-               !record || record->getDefinition())
-        Value(type, alias->getLocation(), value);
+               !record || record->getDefinition()) {
+        // An alias for an opaque system type (e.g. FILE) needs no by-value
+        // representation. Each actual use is checked separately.
+        const auto *rule = record ? rules_.GetTypeRule(type) : nullptr;
+        if (!rule || !rule->initializer.empty() || IsUserDefinedDecl(record))
+          Value(type, alias->getLocation(), value);
+      }
     } else if (auto *tag = clang::dyn_cast<clang::EnumDecl>(decl)) {
       if (!llvm::all_of(tag->attrs(), [](const auto *attr) {
             return IsNonLayoutTagAttribute(attr) ||
@@ -451,6 +479,16 @@ private:
       types_.try_emplace(type, value);
       return true;
     }
+    if (type->isPointerType()) {
+      const auto *row = rules_.context().getAsVariableArrayType(type->getPointeeType());
+      if (row && NativeArithmetic(row->getElementType()) &&
+          !row->getElementType().hasQualifiers()) {
+        value = ValueRepresentation::CheckedPointer;
+        types_.try_emplace(type, value);
+        types_.try_emplace(type.getCanonicalType(), value);
+        return true;
+      }
+    }
     if (type->isVariablyModifiedType())
       return Fail(loc, "[C2TC-UNSUPPORTED] variable-length array type requires "
                        "an automatic array");
@@ -481,7 +519,8 @@ private:
           const bool has_target_tag =
               tag->getIdentifier() ||
               (tag->getTypedefNameForAnonDecl() &&
-               (clang::isa<clang::EnumDecl>(tag) || OwnsField(base)));
+               (clang::isa<clang::EnumDecl>(tag) || OwnsField(base) ||
+                rules_.GetNativeRecordRule(base)));
           if (tag->getDeclContext()->isFunctionOrMethod() || !has_target_tag)
             return Fail(loc, ("[C2TC-UNSUPPORTED] function pointer requires "
                               "a named file-scope signature type: " +
@@ -680,7 +719,10 @@ private:
       if (!statement || external || decl->getInit() ||
           decl->getStorageDuration() != clang::SD_Automatic || !spelling ||
           !spelling->getTypeLoc().getAs<clang::VariableArrayTypeLoc>() ||
-          !NativeArithmetic(element) || element.hasQualifiers())
+          element.hasQualifiers() ||
+          !(NativeArithmetic(element) ||
+            (element->isPointerType() && !element->isVariablyModifiedType() &&
+             !rules_.GetTypeRule(element))))
         return Fail(decl->getLocation(),
                     "[C2TC-UNSUPPORTED] expected a one-dimensional automatic "
                     "array of unqualified scalars");
@@ -692,6 +734,13 @@ private:
                          ValueRepresentation::FixedArray);
     } else if (!Value(type, decl->getLocation(), value)) {
       return false;
+    }
+    if (type->isPointerType() && type->getPointeeType()->isVariableArrayType()) {
+      const auto *row = ctx.getAsVariableArrayType(type->getPointeeType());
+      if (!row->getSizeExpr() || external || managed || hoist)
+        return Fail(decl->getLocation(), "[C2TC-UNSUPPORTED] expected a local variable row pointer");
+      if (!Expression(row->getSizeExpr(), true))
+        return false;
     }
     const auto *array = ctx.getAsConstantArrayType(type);
     // 未取址的标量定长数组保留原生存储，访问时使用已知容量。
@@ -753,6 +802,13 @@ private:
         (place->getType()->isVoidPointerType() &&
          kind == AccessKind::ReadWrite))
       return Fail(place->getExprLoc(), "access requires a typed pointer");
+    if (kind == AccessKind::ReadWrite && place->getType()->isVariablyModifiedType())
+      return Fail(place->getExprLoc(), "[C2TC-UNSUPPORTED] update of variable row pointer");
+    // Pointers to a variable row store the checked element view. &vla
+    // shares its starting address and extent with the decayed array.
+    if (kind == AccessKind::Address && place->getType()->isVariableArrayType() &&
+        clang::isa<clang::DeclRefExpr>(inner))
+      kind = AccessKind::Decay;
     AccessInfo access{operation, place, kind, AccessPath::Direct, result_used};
     ValueRepresentation value;
     if (!Value(place->getType(), place->getExprLoc(), value))
@@ -764,8 +820,25 @@ private:
           array_ref ? clang::dyn_cast<clang::VarDecl>(array_ref->getDecl())
                     : nullptr;
       auto *object = result_.FindObject(array_decl);
-      if (kind != AccessKind::Address && kind != AccessKind::Decay &&
-          CanUseNativeArray(index->getBase())) {
+      const auto *row = clang::dyn_cast<clang::ArraySubscriptExpr>(
+          index->getBase()->IgnoreParenImpCasts());
+      if (row && row->getType()->isVariableArrayType()) {
+        auto *base = row->getBase();
+        auto *ref = clang::dyn_cast<clang::DeclRefExpr>(base->IgnoreParenImpCasts());
+        auto *pointer = ref ? clang::dyn_cast<clang::VarDecl>(ref->getDecl()) : nullptr;
+        if (!pointer || !result_.FindObject(pointer) ||
+            !pointer->getType()->isPointerType() || kind == AccessKind::Address)
+          return Fail(row->getExprLoc(), "[C2TC-UNSUPPORTED] expected a direct variable row access");
+        access.path = AccessPath::CheckedPointer;
+        access.base = base;
+        access.row_pointer = pointer;
+        access.row_index = row->getIdx();
+        access.index = index->getIdx();
+        if (!Expression(access.row_index, true) ||
+            !PointerPosition(base, access.index, kind, access.receiver))
+          return false;
+      } else if (kind != AccessKind::Address && kind != AccessKind::Decay &&
+                 CanUseNativeArray(index->getBase())) {
         if (!NativeSubscript(*index, kind))
           return false;
       } else if (kind != AccessKind::Address && kind != AccessKind::Decay &&
@@ -820,7 +893,7 @@ private:
         return Fail(member->getExprLoc(),
                     "[C2TC-UNSUPPORTED] qualified or bit-field access requires "
                     "native storage");
-      if (field->getParent()->isUnion()) {
+      if (field->getParent()->isUnion() && !IsNativeUnionField(*member)) {
         if (!SupportsByteType(field->getType()))
           return Fail(member->getExprLoc(),
                       ("union member requires a byte representation: " +
@@ -862,7 +935,12 @@ private:
       auto *decl = clang::dyn_cast<clang::VarDecl>(ref->getDecl());
       if (!UseObject(decl, ref, access)) {
         if (decl && globals_.count(decl->getCanonicalDecl())) {
-          if (!decl->getType()->isAtomicType())
+          if (decl->getType().isVolatileQualified() &&
+              !decl->getType()->isAtomicType()) {
+            if (kind != AccessKind::Read && kind != AccessKind::Write)
+              return Fail(ref->getExprLoc(), "[C2TC-UNSUPPORTED] signal flag "
+                                             "requires direct loads and stores");
+          } else if (!decl->getType()->isAtomicType())
             access.path = AccessPath::StaticObject;
         } else if (const auto *rule = rules_.GetExprRule(ref);
                    rule && rule->returns_place) {
@@ -1080,6 +1158,22 @@ private:
                fixed->getSize().getLimitedValue();
   }
 
+  // Keep inline union paths of rule-mapped native records intact. They use
+  // the system ABI, not the byte representation of a translated C union.
+  bool IsNativeUnionField(const clang::MemberExpr &member) const {
+    const auto *base = &member;
+    while (!base->isArrow()) {
+      auto *parent = clang::dyn_cast<clang::MemberExpr>(
+          base->getBase()->IgnoreParens());
+      if (!parent)
+        break;
+      base = parent;
+    }
+    auto type = base->getBase()->getType();
+    return rules_.GetNativeRecordRule(base->isArrow() ? type->getPointeeType()
+                                                      : type);
+  }
+
   // 沿字段和内联数组找到根，另存数组偏移供运行库定位。
   bool CheckedProjection(const clang::Expr &place, AccessKind kind,
                          AccessInfo &access) {
@@ -1094,7 +1188,8 @@ private:
     while (true) {
       if (auto *member = clang::dyn_cast<clang::MemberExpr>(access.base)) {
         auto *field = clang::cast<clang::FieldDecl>(member->getMemberDecl());
-        if (member != &place && field->getParent()->isUnion()) {
+        if (member != &place && field->getParent()->isUnion() &&
+            !IsNativeUnionField(*member)) {
           if (!Access(member, member, AccessKind::Address, true))
             return false;
           access.record = member->getType();
@@ -1577,8 +1672,9 @@ private:
                      AccessReceiver::Temporary,
                      AccessReceiver::Temporary,
                      negate};
-    if (left->getType()->isFunctionPointerType() && !right) {
-      if (!Expression(left, true))
+    if (left->getType()->isFunctionPointerType()) {
+      if (!Expression(left, true) ||
+          (right && !PointerOperand(right, test.right_receiver)))
         return false;
     } else if (!PointerOperand(left, test.left_receiver) ||
                (right && !PointerOperand(right, test.right_receiver)))
@@ -1636,8 +1732,33 @@ private:
       if (!expr->isEqualityOp())
         return Fail(expr->getExprLoc(), "[C2TC-UNSUPPORTED] Cannot translate "
                                         "arithmetic on function pointers.");
-      return Expression(expr->getLHS(), true) &&
-             Expression(expr->getRHS(), true);
+      // For equality Clang may insert a void* -> function pointer cast.
+      // Compare addresses without granting a sentinel permission to call.
+      const auto *fn = expr->getLHS();
+      const auto *other = expr->getRHS();
+      auto erased = [](const clang::Expr *value) -> const clang::Expr * {
+        const auto *cast = clang::dyn_cast<clang::ImplicitCastExpr>(value);
+        if (cast && cast->getCastKind() == clang::CK_BitCast &&
+            cast->getSubExpr()->getType()->isVoidPointerType())
+          return cast->getSubExpr();
+        return nullptr;
+      };
+      // SIG_ERR and SIG_IGN are integer sentinels. Compare their bits
+      // without manufacturing a callable pointer from the integer.
+      auto sentinel = [](const clang::Expr *value) -> const clang::Expr * {
+        auto *cast = clang::dyn_cast<clang::CastExpr>(value->IgnoreParens());
+        if (cast && cast->getCastKind() == clang::CK_IntegralToPointer)
+          return cast->getSubExpr();
+        return nullptr;
+      };
+      if (erased(fn) || sentinel(fn))
+        std::swap(fn, other);
+      if (const auto *integer = sentinel(other))
+        return TestPointer(expr, fn, integer, expr->getOpcode() == clang::BO_NE);
+      if (const auto *pointer = erased(other))
+        return TestPointer(expr, fn, IsNullPointer(pointer) ? nullptr : pointer,
+                           expr->getOpcode() == clang::BO_NE);
+      return Expression(fn, true) && Expression(other, true);
     }
     if (expr->isEqualityOp())
       return ComparePointers(expr);
@@ -1645,13 +1766,17 @@ private:
     const auto *rhs = expr->getRHS();
     const bool left_pointer = lhs->getType()->isPointerType();
     const bool right_pointer = rhs->getType()->isPointerType();
+    if ((left_pointer && lhs->getType()->isVariablyModifiedType()) ||
+        (right_pointer && rhs->getType()->isVariablyModifiedType()))
+      return Fail(expr->getExprLoc(), "[C2TC-UNSUPPORTED] arithmetic on variable row pointers");
     PointerMath math{expr, AccessReceiver::Temporary, AccessReceiver::Temporary,
                      false};
     if (left_pointer && right_pointer) {
-      if (lhs->getType()->isVoidPointerType() ||
-          rhs->getType()->isVoidPointerType())
-        return Fail(expr->getExprLoc(), "[C2TC-UNSUPPORTED] ordered comparison "
-                                        "or difference of erased pointers");
+      if (expr->getOpcode() == clang::BO_Sub &&
+          (lhs->getType()->isVoidPointerType() ||
+           rhs->getType()->isVoidPointerType()))
+        return Fail(expr->getExprLoc(),
+                    "[C2TC-UNSUPPORTED] difference of erased pointers");
       if (expr->getOpcode() != clang::BO_Sub && !expr->isRelationalOp())
         return Fail(
             expr->getExprLoc(),
@@ -1713,33 +1838,30 @@ private:
     return true;
   }
 
-  std::optional<BoundaryUse>
-  ExternalFunction(const clang::Expr &operation,
-                   const clang::FunctionDecl &callee) {
+  bool ExternalFunction(const clang::Expr &operation,
+                        const clang::FunctionDecl &callee) {
     const bool user = IsUserDefinedDecl(&callee);
     auto contracts = rules_.BoundaryContracts();
     if (!contracts) {
       error_ = contracts.takeError();
-      return std::nullopt;
+      return false;
     }
     const auto *binding = (*contracts)->Find(callee.getName());
     const auto missing_rule =
         "[C2TC-UNSUPPORTED] No translation rule or native-call contract for " +
         callee.getNameAsString();
-    // Plan argument and result roles even for inline definitions in system
-    // headers.
-    if (user && (!binding || callee.getDefinition())) {
-      Fail(operation.getExprLoc(), missing_rule.c_str());
-      return std::nullopt;
-    }
+    // User declarations need an explicit contract, both for direct calls
+    // and when taking the address of the checked wrapper.
+    if (user && (!binding || callee.getDefinition()))
+      return Fail(operation.getExprLoc(), missing_rule.c_str());
     std::string error;
     auto plan = protocols::PlanBoundary(callee, **contracts, error);
-    if (!plan) {
-      Fail(operation.getExprLoc(),
-           error.empty() ? missing_rule.c_str() : error.c_str());
-      return std::nullopt;
-    }
-    return BoundaryUse{&operation, &callee, std::move(plan->roles), *contracts};
+    if (!plan)
+      return Fail(operation.getExprLoc(),
+                  error.empty() ? missing_rule.c_str() : error.c_str());
+    result_.expressions.boundary_uses.push_back(
+        {&operation, &callee, std::move(plan->roles), *contracts});
+    return true;
   }
 
   bool VaPayload(clang::QualType type, clang::SourceLocation loc) {
@@ -1757,9 +1879,12 @@ private:
   }
 
   bool CallArguments(const clang::CallExpr &call,
-                     std::optional<unsigned> fixed_count = {}) {
+                     std::optional<unsigned> fixed_count = {},
+                     bool mapped = false) {
     for (unsigned i = 0; i < call.getNumArgs(); ++i) {
       const auto *arg = call.getArg(i);
+      if (mapped)
+        arg = MappedExpression::Argument(arg);
       if ((fixed_count && i >= *fixed_count &&
            !VaPayload(arg->getType(), arg->getExprLoc())) ||
           !Expression(arg, true))
@@ -1973,6 +2098,29 @@ private:
                                               .array_arguments = *arrays});
         return true;
       }
+      // Never expose sigaction's native callback union as writable bytes.
+      // A whole-object zero fill can use the typed zero initializer instead.
+      if (!result_used && call.getNumArgs() == 3 &&
+          callee->getName() == "memset" && rule->include == "cstring/cstring.th") {
+        const auto *dst = call.getArg(0)->IgnoreParenImpCasts();
+        const auto *address = clang::dyn_cast<clang::UnaryOperator>(dst);
+        if (address && address->getOpcode() == clang::UO_AddrOf) {
+          auto type = address->getSubExpr()->getType();
+          auto &ctx = rules_.context();
+          const auto *record = rules_.GetNativeRecordRule(type);
+          auto fill = call.getArg(1)->getIntegerConstantExpr(ctx);
+          auto size = call.getArg(2)->getIntegerConstantExpr(ctx);
+          if (record && record->native_record == "sigaction" &&
+              !type.hasQualifiers() && fill && *fill == 0 && size &&
+              *size == ctx.getTypeSizeInChars(type).getQuantity()) {
+            result_.expressions.mapped.push_back({.operation = &call,
+                                                  .rule = rule,
+                                                  .result_used = false,
+                                                  .zero_destination = dst});
+            return Spelled(call.getCallee()) && Expression(dst, true);
+          }
+        }
+      }
       auto *typed_free = TypedFreeArgument(call, rule);
       auto borrowed = BorrowedRuleArguments(call, *rule);
       if (!borrowed.empty()) {
@@ -1991,6 +2139,21 @@ private:
           {&call, rule, result_used, typed_free});
       if (typed_free)
         return Spelled(call.getCallee()) && Expression(typed_free, true);
+      // On glibc SIG_IGN expands to ((__sighandler_t)1). Leave just that
+      // literal in the native signal call. It is not a callable address.
+      if (callee->getName() == "signal" && call.getNumArgs() == 2 &&
+          rules_.context().getSourceManager().isInSystemHeader(
+              callee->getLocation())) {
+        const auto *cast = clang::dyn_cast<clang::CastExpr>(
+            call.getArg(1)->IgnoreParenImpCasts());
+        if (cast && cast->getCastKind() == clang::CK_IntegralToPointer &&
+            cast->getType()->isFunctionPointerType())
+          if (const auto *literal = clang::dyn_cast<clang::IntegerLiteral>(
+                  cast->getSubExpr()->IgnoreParens());
+              literal && literal->getValue() == 1)
+            return Spelled(call.getCallee()) && Expression(call.getArg(0), true);
+      }
+      return Spelled(call.getCallee()) && CallArguments(call, fixed, true);
     } else {
       // As in Converter::ConvertCallExpr, mapped calls use the rule's
       // parameters; custom-typechecked builtins need not have a C prototype.
@@ -2019,12 +2182,8 @@ private:
         result_.expressions.function_calls.push_back(
             {&call, call.getCallee(), false, fixed, result_used});
       }
-      if (!local) {
-        auto boundary = ExternalFunction(*call.getCallee(), *callee);
-        if (!boundary)
-          return false;
-        result_.expressions.boundary_uses.push_back(std::move(*boundary));
-      }
+      if (!local && !ExternalFunction(*call.getCallee(), *callee))
+        return false;
       if (!result_used &&
           (IsCheckedHandle(value) || value == ValueRepresentation::OwnedRecord))
         result_.expressions.discarded.push_back({&call, true});
@@ -2047,6 +2206,8 @@ private:
     auto *definition = fn ? fn->getDefinition() : nullptr;
     if (fn && !IsUserDefinedDecl(fn))
       return ExternalFunctionReference(operation, fn);
+    if (fn && !definition)
+      return ExternalFunction(*operation, *fn);
     if (!definition || !rules_.context().getSourceManager().isWrittenInSameFile(
                            definition->getLocation(), expr->getExprLoc()))
       return Fail(expr->getExprLoc(), "[C2TC-UNSUPPORTED] function value "
@@ -2093,11 +2254,7 @@ private:
         }
       }
     }
-    auto boundary = ExternalFunction(*operation, *fn);
-    if (!boundary)
-      return false;
-    result_.expressions.boundary_uses.push_back(std::move(*boundary));
-    return true;
+    return ExternalFunction(*operation, *fn);
   }
 
   // 沿原 AST 分析表达式；result_used 只描述外层是否使用结果，不携带输出状态。
@@ -2181,13 +2338,14 @@ private:
       result_.expressions.ctype_tests.push_back(*test);
       return true;
     }
+    // A rule for a global value (e.g. stdout) replaces the read, not an
+    // enclosing conversion such as FILE * to void *.
     if (auto *ref =
-            clang::dyn_cast<clang::DeclRefExpr>(expr->IgnoreParenImpCasts());
+            clang::dyn_cast<clang::DeclRefExpr>(expr->IgnoreParenLValueCasts());
         ref && !clang::isa<clang::FunctionDecl>(ref->getDecl())) {
       if (auto *rule = rules_.GetExprRule(expr)) {
         if (rule->returns_place)
-          return Access(expr, expr->IgnoreParenImpCasts(), AccessKind::Read,
-                        result_used);
+          return Access(expr, ref, AccessKind::Read, result_used);
         if (!rule->params.empty() || rule->usesVaArgs())
           return Fail(expr->getExprLoc(),
                       "value does not match rule arguments");
@@ -2236,6 +2394,21 @@ private:
     if (auto *trait = clang::dyn_cast<clang::UnaryExprOrTypeTraitExpr>(expr)) {
       if (trait->getKind() == clang::UETT_SizeOf &&
           trait->getTypeOfArgument()->isVariableArrayType()) {
+        if (!trait->isArgumentType()) {
+          auto *deref = clang::dyn_cast<clang::UnaryOperator>(
+              trait->getArgumentExpr()->IgnoreParens());
+          if (deref && deref->getOpcode() == clang::UO_Deref) {
+            auto *ref = clang::dyn_cast<clang::DeclRefExpr>(
+                deref->getSubExpr()->IgnoreParenImpCasts());
+            auto *pointer = ref ? clang::dyn_cast<clang::VarDecl>(ref->getDecl()) : nullptr;
+            if (pointer && result_.FindObject(pointer) &&
+                pointer->getType()->isPointerType()) {
+              result_.expressions.variable_array_sizes.push_back(
+                  {trait, false, pointer});
+              return true;
+            }
+          }
+        }
         const auto *reference =
             trait->isArgumentType()
                 ? nullptr
@@ -2320,6 +2493,23 @@ private:
               clang::dyn_cast<clang::FunctionProtoType>(adjusted);
           const auto *target_proto =
               clang::dyn_cast<clang::FunctionProtoType>(target);
+          // A pre-C23 f() definition with no parameters is emitted as
+          // f(void). Only accept that exact signature for a direct reference.
+          if (!source_proto && target_proto && !target_proto->isVariadic() &&
+              target_proto->getNumParams() == 0 &&
+              clang::isa<clang::ImplicitCastExpr>(cast) &&
+              adjusted->getExtInfo() == target_proto->getExtInfo() &&
+              ctx.hasSameType(adjusted->getReturnType(),
+                              target_proto->getReturnType())) {
+            const auto *ref = clang::dyn_cast<clang::DeclRefExpr>(
+                operand->IgnoreParenImpCasts());
+            const auto *fn = ref ? clang::dyn_cast<clang::FunctionDecl>(
+                                       ref->getDecl())
+                                 : nullptr;
+            if (fn && fn->getDefinition() &&
+                fn->getDefinition()->getNumParams() == 0)
+              return FunctionReference(cast, ref);
+          }
           if (source_proto && target_proto &&
               source_proto->hasExtParameterInfos() &&
               source_proto->getNumParams() == target_proto->getNumParams()) {
@@ -2348,6 +2538,14 @@ private:
           }
         }
         if (from->isPointerType() && to->isPointerType()) {
+          // Clang adjusts a parameter's variable bound to [*] in its
+          // function type. Passing the same element view keeps its storage.
+          auto &ctx = rules_.context();
+          auto *a = ctx.getAsVariableArrayType(from->getPointeeType());
+          auto *b = ctx.getAsVariableArrayType(to->getPointeeType());
+          if (a && b && clang::isa<clang::ImplicitCastExpr>(cast) &&
+              ctx.hasSameType(a->getElementType(), b->getElementType()))
+            return Expression(operand, result_used);
           bool from_bytes = SupportsByteType(from->getPointeeType());
           bool to_bytes = SupportsByteType(to->getPointeeType());
           bool erasure =
@@ -2684,6 +2882,23 @@ void PlanStaticInitializers(GlobalObjects &objects) {
 
 } // namespace
 
+// With GNU extensions glibc declares socket address parameters as
+// transparent unions. Clang wraps the original pointer in a synthetic
+// literal. Only the first member has the type expected by the POSIX rule.
+const clang::Expr *MappedExpression::Argument(const clang::Expr *expr) {
+  const auto *literal = clang::dyn_cast<clang::CompoundLiteralExpr>(expr);
+  if (!literal || literal->getLParenLoc().isValid())
+    return expr;
+  const auto *record = literal->getType()->getAsRecordDecl();
+  const auto *init = clang::dyn_cast<clang::InitListExpr>(literal->getInitializer());
+  if (record && record->isUnion() && record->hasAttr<clang::TransparentUnionAttr>() &&
+      init && init->getNumInits() == 1 && !record->field_empty() &&
+      init->getInitializedFieldInUnion() == *record->field_begin() &&
+      init->getInit(0)->getType()->isPointerType())
+    return init->getInit(0);
+  return expr;
+}
+
 void FunctionAnalysis::AddObject(ObjectInfo object) {
   object_indices_.try_emplace(object.decl, objects.size());
   objects.push_back(std::move(object));
@@ -2719,7 +2934,6 @@ llvm::Expected<UnitAnalysis> Analysis::AnalyzeUnit(clang::FileID input) const {
     if (decl->isImplicit() || clang::isa<clang::EmptyDecl>(decl) ||
         ctx.getSourceManager().getFileID(decl->getLocation()) != input)
       continue;
-    declarations.push_back(decl);
     if (auto error = FunctionAnalyzer(rules_, boxed_, unit.types, unit.globals)
                          .CheckDeclaration(decl))
       return std::move(error);
@@ -2729,6 +2943,12 @@ llvm::Expected<UnitAnalysis> Analysis::AnalyzeUnit(clang::FileID input) const {
         for (const auto *redecl : var->redecls())
           if ((definition = redecl->getActingDefinition()))
             break;
+      // Headers also declare objects supplied by optional build targets.
+      // Keep the declaration, but require real storage for every reference.
+      if (!definition && var->hasExternalStorage() && !var->isUsed() &&
+          llvm::none_of(var->redecls(),
+                        [](const auto *d) { return d->isReferenced(); }))
+        continue;
       if (!definition ||
           ctx.getSourceManager().getFileID(definition->getLocation()) != input)
         return llvm::createStringError(
@@ -2739,6 +2959,7 @@ llvm::Expected<UnitAnalysis> Analysis::AnalyzeUnit(clang::FileID input) const {
       unit.globals.try_emplace(var->getCanonicalDecl(),
                                GlobalObject{definition, {}});
     }
+    declarations.push_back(decl);
   }
   for (const auto *decl : declarations) {
     if (const auto *var = clang::dyn_cast<clang::VarDecl>(decl)) {

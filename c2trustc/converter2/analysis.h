@@ -104,6 +104,8 @@ struct AccessInfo {
   AccessReceiver receiver = AccessReceiver::Temporary;
   const clang::Expr *base = nullptr;
   const clang::Expr *index = nullptr;
+  const clang::VarDecl *row_pointer = nullptr;
+  const clang::Expr *row_index = nullptr;
   const TranslationRule::ExprRule *place_rule = nullptr;
   bool check_index = false;
   bool check_step = false;
@@ -189,7 +191,9 @@ struct MappedExpression {
   const clang::FunctionDecl *function_value = nullptr;
   std::vector<const clang::DeclRefExpr *> borrowed_arguments = {};
   std::vector<const clang::DeclRefExpr *> array_arguments = {};
+  const clang::Expr *zero_destination = nullptr;
 
+  static const clang::Expr *Argument(const clang::Expr *expr);
   llvm::ArrayRef<const clang::Expr *> Arguments() const {
     if (const auto *call = clang::dyn_cast<clang::CallExpr>(operation))
       return {call->getArgs(), call->getNumArgs()};
@@ -276,6 +280,7 @@ struct TemporaryObject {
 struct VariableArraySize {
   const clang::UnaryExprOrTypeTraitExpr *operation;
   bool managed;
+  const clang::VarDecl *row_pointer = nullptr;
 };
 
 struct NativeIndex {

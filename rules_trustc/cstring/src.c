@@ -118,3 +118,9 @@ char *f42(char *text, const char *delimiters, char **state) {
 char *f43(char *text, const char *delimiters) {
   return strtok(text, delimiters);
 }
+
+char *f44(const char *text, size_t limit) { return strndup(text, limit); }
+
+char *f45(char **text, const char *delimiters) {
+  return strsep(text, delimiters);
+}

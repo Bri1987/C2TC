@@ -1,0 +1,31 @@
+#ifndef C2TC_RULE_SIGNAL_ACTION_H
+#define C2TC_RULE_SIGNAL_ACTION_H
+
+#include "signal/signal.th"
+#include "void.th"
+
+typedef C2TCSignalHandler = _Safe void (*)(int);
+typedef C2TCSignalCallback = _Safe void (*)(int, Ptr<siginfo_t>, AnyPtr);
+
+static inline _Safe void refcount_set_handler(
+    const Value<struct sigaction> *_Borrow action, C2TCSignalHandler handler) {
+    RefMut<struct sigaction> guard = action->deref()->borrow_mut();
+    _Unsafe { guard.deref()->sa_handler = handler; }
+}
+
+// POSIX supplies the info object for this invocation only. Its checked view
+// expires on return. The platform context is opaque, with no byte access.
+static _Unsafe void refcount_dispatch_signal<C2TCSignalCallback Handler>(
+    int signum, siginfo_t *info, void *context) {
+    Value<siginfo_t> copy = Rc<RefCell<siginfo_t>>::new(RefCell<siginfo_t>::new(*info));
+    Handler(signum, Ptr<siginfo_t>::from_stack_single(&_Const copy),
+            AnyPtr::address_only((uintptr_t)context));
+}
+
+static _Safe void refcount_set_sigaction<C2TCSignalCallback Handler>(
+    const Value<struct sigaction> *_Borrow action) {
+    RefMut<struct sigaction> guard = action->deref()->borrow_mut();
+    _Unsafe { guard.deref()->sa_sigaction = refcount_dispatch_signal<Handler>; }
+}
+
+#endif

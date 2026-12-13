@@ -70,7 +70,8 @@ add_custom_command(OUTPUT "${symbol_table}"
   COMMAND "${Python3_EXECUTABLE}" "${symbol_generator}"
           "${TRUSTC_CLANG}" "${symbol_source}" "${symbol_table}"
           "${C2TC_RUNTIME_SRC}" "${PROJECT_SOURCE_DIR}/libc2tc-macros"
-          "${PROJECT_SOURCE_DIR}/rules_trustc" "-I${C2TC_RUNTIME_SRC}" ${rule_ast_flags}
+          "${PROJECT_SOURCE_DIR}/rules_trustc" "${LIBTC}/src"
+          "-I${C2TC_RUNTIME_SRC}" ${rule_ast_flags}
   DEPENDS "${symbol_generator}" "${symbol_source}" "${TRUSTC_CLANG}"
   DEPFILE "${symbol_table}.d"
   VERBATIM)

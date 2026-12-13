@@ -1,7 +1,9 @@
+#define PROVIDE_VALUE
 #include "api.h"
 #define WITH_EXTRA
 #include "api.h"
 
-const int starting_value = 41;
-
-int second(Box *box) { return first(box->value); }
+int second(Box *box) {
+    Transform fn = first;
+    return fn(box->value);
+}

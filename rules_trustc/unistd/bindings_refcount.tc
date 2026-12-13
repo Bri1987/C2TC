@@ -1,6 +1,8 @@
 #include "common/bindings.th"
 #include "unistd/unistd.th"
 
+C2TC_TYPE_RULE(t1, (Utsname), (Utsname){0})
+
 C2TC_RULE(f1, refcount_close)
 C2TC_RULE(f2, refcount_lseek)
 C2TC_RULE(f3, refcount_read)
@@ -16,3 +18,7 @@ C2TC_RULE(f10, refcount_write)
 C2TC_RULE(f11, refcount_rmdir)
 C2TC_RULE(f12, refcount_fchown)
 C2TC_RULE(f13, refcount_chown)
+C2TC_RULE(f14, refcount_execv)
+C2TC_RULE(f15, refcount_getgroups)
+C2TC_RULE(f16, refcount_setgroups)
+C2TC_RULE(f17, refcount_getcwd)

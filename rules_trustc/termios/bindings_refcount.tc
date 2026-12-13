@@ -3,5 +3,10 @@
 
 C2TC_TYPE_RULE(t1, (Termios), Termios::from_libc(&_Const (struct termios){0}))
 C2TC_TYPE_RULE(t2, (Winsize), (Winsize){0})
+C2TC_TYPE_BYTE_REPR(t2, __c2tc_ByteRepr_Winsize)
 C2TC_RULE(f1, refcount_tcsetattr)
 C2TC_RULE(f2, refcount_tcgetattr)
+C2TC_RULE(f3, refcount_cfgetispeed)
+C2TC_RULE(f5, refcount_cfsetispeed)
+C2TC_RULE(f4, refcount_cfgetospeed)
+C2TC_RULE(f6, refcount_cfsetospeed)

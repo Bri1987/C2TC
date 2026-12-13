@@ -2,6 +2,7 @@
 #define C2TC_RULE_TIME_H
 #include "time/shim.th"
 #include <utime.h>
+#include <sys/resource.h>
 #include "void.th"
 _Safe time_t refcount_time(Ptr<time_t> a0);
 _Safe int refcount_clock_gettime(clockid_t a0, Ptr<Timespec> a1);

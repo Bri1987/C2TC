@@ -5,4 +5,8 @@
 #include <sys/ioctl.h>
 _Safe int refcount_tcsetattr(int a0, int a1, Ptr<Termios> a2);
 _Safe int refcount_tcgetattr(int a0, Ptr<Termios> a1);
+_Safe speed_t refcount_cfgetispeed(Ptr<Termios> value);
+_Safe int refcount_cfsetispeed(Ptr<Termios> value, speed_t speed);
+_Safe speed_t refcount_cfgetospeed(Ptr<Termios> value);
+_Safe int refcount_cfsetospeed(Ptr<Termios> value, speed_t speed);
 #endif

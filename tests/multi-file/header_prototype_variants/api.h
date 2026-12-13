@@ -1,5 +1,8 @@
+#include <stdlib.h>
 #ifndef API_H
 #define API_H
+
+typedef int (*Transform)(int);
 #ifdef WITH_DEPRECATION
 #include "options.h"
 #endif
@@ -26,8 +29,17 @@ __attribute__((visibility("hidden")))
 __attribute__((visibility("default")))
 #endif
 int first(int value);
+#ifdef WITH_DEPRECATION
+int increment(int value) { return value + 1; }
+#else
+int increment(int value);
+#endif
 int from_first_profile(void);
 extern __attribute__((visibility("hidden"))) const int starting_value;
+extern int optional_counter;
+#ifdef PROVIDE_VALUE
+const int starting_value = 41;
+#endif
 #endif
 
 #if defined(WITH_EXTRA) && !defined(API_EXTRA)

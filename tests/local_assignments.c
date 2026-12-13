@@ -1,7 +1,27 @@
 struct Link { int *value; };
 static int *identity(int *value) { return value; }
 
+struct Numbers { int items[3]; };
+
+static void product(int *a, int *b, int *out) {
+    *out = *a * *b;
+}
+
+static int power(struct Numbers *values, int exponent) {
+    int *a = &values->items[0], *b = &values->items[1];
+    int *n = &values->items[2], *tmp;
+    while (exponent) {
+        if (exponent & 1)
+            product(a, n, b), tmp = a, a = b, b = tmp;
+        if ((exponent >>= 1))
+            product(n, n, b), tmp = n, n = b, b = tmp;
+    }
+    return *a;
+}
+
 int main(void) {
+    struct Numbers values = {{1, 0, 3}};
+    if (power(&values, 4) != 81) return 6;
     int x = 1, y = 2;
     int *p = &x, *q = p;
     p = &y;

@@ -13,6 +13,8 @@ typedef int Function(int);
 typedef Function *FunctionPtr;
 typedef struct Pair Pair;
 struct Pair { Count first; Slot slot; };
+typedef Pair PairArray[1];
+typedef Slot Slots[2];
 
 static Count twice(Count value) { return value * 2; }
 
@@ -47,9 +49,16 @@ int main(void) {
     Operation operation = twice;
     FunctionPtr other = twice;
     Pair pair = {2, slot};
+    PairArray pairs = {pair};
+    Slots slots = {slot, pair.slot};
+    if (pairs[0].first != 2 || *pairs[0].slot != 5 || *slots[1] != 5) return 5;
     if (value != limit || *reader != 5 || count != 1) return 1;
     if (row[1] != 2 || matrix[1][0] != 9 || (*second)[1] != 6) return 2;
     if (operation(3) != 6 || other(4) != 8 || pair.first != 2 || *pair.slot != 5) return 3;
+#ifdef __SIZEOF_INT128__
+    __int128_t signed_wide = (__int128_t)1 << 100;
+    if (((__uint128_t)signed_wide >> 100) != 1) return 6;
+#endif
     Wide wide = ((Wide)1 << 100) | 7;
     Narrow narrow = (Narrow)65537u;
     CounterPtr counter = &count;

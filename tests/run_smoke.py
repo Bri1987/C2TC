@@ -202,11 +202,11 @@ def main():
             assert diagnostic.encode() in result.stdout, binary
         return result
 
-    def compile_shared_case(sources, model, name):
+    def compile_shared_case(sources, model, name, standard='gnu11'):
         database = out / (name + '-database')
         database.mkdir(exist_ok=True)
         commands = [dict(directory=str(FIXTURES), file=str(source),
-                         arguments=['cc', '-std=gnu11', '-c', str(source)])
+                         arguments=['cc', f'-std={standard}', '-c', str(source)])
                     for source in sources]
         (database / 'compile_commands.json').write_text(json.dumps(commands))
         if model == 'unsafe':
@@ -1129,13 +1129,18 @@ def main():
             negative_executables += 1
             results.append(f'{name}/refcount/error')
     if args.suite == 'signalalias':
+        # In strict C, usleep needs the source's _XOPEN_SOURCE on the final --dir parse.
+        compile_shared_case([FIXTURES / 'signal_registration.c'], 'refcount',
+                            'signal-registration', standard='c99')
+        extra_target_executables += 1
+        results.append('signal-registration/refcount')
         target, _ = translate(FIXTURES / 'signal_alias_null.c', 'refcount',
                               'signal-alias-null')
         diagnostic = 'Cannot call a null function pointer.'
         compile_run(target, -6, [], diagnostic)
         negative_executables += 1
         results.append('signal-alias-null/refcount/error')
-        # sigaction 的上游目标是裸指针 API，此处只核对 unsafe 的原生类型路径。
+        # 同时确认 unsafe 模式保留原生 struct sigaction 标签。
         if 'unsafe' in models:
             target, _ = translate(FIXTURES / 'native_system_tags.c', 'unsafe', 'native-system-tags')
             compile_run(target, 0, [])
@@ -1336,6 +1341,46 @@ def main():
         assert b"no compile command" in result.stdout
         assert b"4 translated, 3 failed" in result.stdout
         results.append('all-files/partial')
+
+        # A probe-only umbrella header must not own the pointer codec needed
+        # in each executable. A caller's local name must not change pick().
+        project = Path(tempfile.mkdtemp(prefix='shared-headers-', dir=out))
+        (project / 'data.h').write_text(
+            '#pragma once\nstruct Data { int *p; };\n')
+        (project / 'api.h').write_text(
+            '#pragma once\n#include <string.h>\n'
+            'struct Box { struct Data *data; };\n'
+            'int optional(int *p);\n'
+            'static int inc(int x) { return x + 1; }\n'
+            'static int (*pick(void))(int) { return inc; }\n'
+            'static int check(void) { int n = 4; struct Data d = {&n};\n'
+            '    struct Box a = {&d}, b = {0}; memcpy(&b, &a, sizeof b);\n'
+            '    return *b.data->p; }\n')
+        includes = '#include "data.h"\n#include "api.h"\n'
+        (project / 'umbrella.h').write_text(includes)
+        (project / 'a.c').write_text(
+            includes + 'int optional(int *p) { return *p; }\n'
+            'int argument(int x) { return optional(&x); }\n'
+            'int main(void) { return pick()(argument(3)) != check(); }\n')
+        (project / 'b.c').write_text(
+            includes + 'int argument(void) { return 3; }\n'
+            'int main(void) { int (*selected)(int) = pick();\n'
+            '    return selected(argument()) != check(); }\n')
+        commands = [{'directory': str(project), 'file': unit,
+                     'arguments': ['cc', '-std=gnu11', '-c', unit]}
+                    for unit in ('a.c', 'b.c')]
+        (project / 'compile_commands.json').write_text(json.dumps(commands))
+        files = project / 'translated'
+        run([*converter, '--dir', project, '--out-dir', files,
+             '--all-files', project, '--rules', args.rules],
+            out / 'shared-headers.translate.log')
+        assert {p.name for p in files.glob('*.tc')} == {'a.tc', 'b.tc'}
+        assert (files / 'umbrella.th').is_file()
+        for unit in ('a.tc', 'b.tc'):
+            compile_run(files / unit, 0, [])
+            extra_target_executables += 1
+        results.append('all-files/shared-headers')
+
         projects = {
             'private_pointer_byte_repr': ('client', 'owner'),
             'header_prototype_variants': ('a', 'b', 'c'),

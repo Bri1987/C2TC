@@ -4,7 +4,20 @@ struct Holder {
     union { struct { int x, y; }; int values[2]; };
     struct { Pair pair; } named;
 };
+struct Color {
+    struct { float x, y, z; };
+    struct { float r, g, b; };
+};
+
+static struct Color color(float x) {
+    return (struct Color){x, x + 1, x + 2};
+}
+
 int main(void) {
+    struct Color c = color(1);
+    struct Color d = {.g = 4};
+    if (c.x != 1 || c.z != 3 || c.r != 0 || d.x != 0 ||
+        d.r != 0 || d.g != 4 || d.b != 0) return 6;
     struct Holder value = {.x = 3, .y = 4, .named = {{5, {6, 7}}}};
     int *y = &value.y;
     *y = 40;

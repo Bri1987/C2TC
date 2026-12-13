@@ -42,6 +42,9 @@ _Safe _Bool AnyPtr::is_null(const This *_Borrow this) {
 _Safe _Bool AnyPtr::eq(const This *_Borrow this, const AnyPtr *_Borrow other) {
     return c2tc_position_equal(this->position(), other->position());
 }
+_Safe enum PtrOrdering AnyPtr::partial_cmp(const This *_Borrow this, const AnyPtr *_Borrow other) {
+    return c2tc_position_order(this->position(), other->position());
+}
 _Safe size_t AnyPtr::address(const This *_Borrow this) {
     return c2tc_position_address(this->position());
 }

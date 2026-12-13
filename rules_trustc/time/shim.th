@@ -5,6 +5,7 @@
 #include "reinterpret.th"
 #include <time.h>
 #include <sys/time.h>
+#include <sys/resource.h>
 #include "libc2tc_macros.th"
 
 // 时间字段内联，tm_zone 通过 Ptr 引用时区名。
@@ -50,5 +51,12 @@ _Safe C2TCByteRepr<Timespec> c2tc_timespec_byte_repr(void);
 C2TC_DEFINE_BYTE_REPR_PROVIDER(Tm, c2tc_tm_byte_repr())
 C2TC_DEFINE_BYTE_REPR_PROVIDER(Timeval, c2tc_timeval_byte_repr())
 C2TC_DEFINE_BYTE_REPR_PROVIDER(Timespec, c2tc_timespec_byte_repr())
+
+typedef struct itimerval Itimerval;
+C2TC_DECLARE_NATIVE_RECORD(Itimerval)
+typedef struct rlimit Rlimit;
+C2TC_DECLARE_NATIVE_RECORD(Rlimit)
+typedef struct rusage Rusage;
+C2TC_DECLARE_NATIVE_RECORD(Rusage)
 
 #endif

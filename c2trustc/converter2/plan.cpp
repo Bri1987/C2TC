@@ -10,6 +10,7 @@
 #include <ranges>
 
 #include "converter2/ast_helpers.h"
+#include "converter2/converter.h"
 #include "converter2/source.h"
 #include "llvm_compat.h"
 
@@ -115,7 +116,7 @@ public:
     return !unreachable_branches_.contains(stmt);
   }
 
-  llvm::Expected<UnitPlan> Run() {
+  llvm::Expected<UnitPlan> Run(SharedHeaderUses *shared) {
     if (auto error = source_.CheckPlainInput(unit_.input))
       return std::move(error);
     for (const auto &body : unit_.bodies) {
@@ -160,6 +161,29 @@ public:
       if (representation == ValueRepresentation::OwnedRecord &&
           type->isUnionType())
         RequireByteRepr(type);
+    shared_ = shared;
+    if (shared) {
+      for (const auto *decl : ctx_.getTranslationUnitDecl()->decls()) {
+        auto *record = clang::dyn_cast<clang::RecordDecl>(decl);
+        if (!record || !record->isCompleteDefinition() ||
+            !record->getIdentifier() ||
+            ctx_.getSourceManager().getFileID(decl->getLocation()) != unit_.input)
+          continue;
+        auto name = record->getNameAsString();
+        if (byte_records_.contains(record))
+          shared->bytes.insert(name);
+        if (record_layouts_.contains(record))
+          shared->layouts.insert(name);
+        if (variadic_records_.contains(record))
+          shared->variadics.insert(name);
+        if (shared->bytes.contains(name))
+          RequireByteRepr(llvm_compat::CanonicalTagType(ctx_, record));
+        if (shared->layouts.contains(name))
+          RequireRecordLayout(record);
+        if (shared->variadics.contains(name))
+          variadic_records_.insert(record);
+      }
+    }
     for (auto *decl : ctx_.getTranslationUnitDecl()->decls()) {
       if (!decl->isImplicit() && !clang::isa<clang::EmptyDecl>(decl) &&
           ctx_.getSourceManager().getFileID(decl->getLocation()) ==
@@ -205,9 +229,19 @@ public:
       return Add(Tokens(decl->getSourceRange()), Signature{decl, true}, 0);
     // Analysis validates evaluated calls and function values. Clang also marks
     // references in branches whose bodies the plan will remove.
-    if (!found->second.definition)
-      return true;
     if (!decl->doesThisDeclarationHaveABody()) {
+      // A prototype can be unused in one program and implemented in
+      // another. Emit the same checked signature in their common header.
+      if (shared_ && decl->hasExternalFormalLinkage() && decl->hasPrototype()) {
+        auto key = std::pair(decl->getNameAsString(),
+                             decl->getType().getCanonicalType().getAsString());
+        if (found->second.definition)
+          shared_->prototypes.insert(std::move(key));
+        else if (!shared_->prototypes.contains(key))
+          return true;
+      } else if (!found->second.definition) {
+        return true;
+      }
       prototypes_[decl->getBeginLoc()].push_back(decl);
       return true;
     }
@@ -238,7 +272,8 @@ public:
            return OwnsLocal(object);
          }));
     signature.rebuild_declarator =
-        signature.relax_inline || !decl->hasPrototype() || decl->isVariadic() ||
+        signature.relax_inline || !decl->hasWrittenPrototype() ||
+        decl->isVariadic() ||
         decl->getReturnTypeSourceRange().isInvalid() ||
         decl->getReturnType()->isPointerType() ||
         llvm::any_of(decl->attrs(), IsSourceOnlyFunctionAttribute) ||
@@ -306,12 +341,11 @@ public:
     return Name(stmt->getLabel(), stmt->getLabelLoc());
   }
   bool VisitTypedefTypeLoc(clang::TypedefTypeLoc loc) {
-    if (IsVaListType(loc.getType()))
-      return true;
-    if (ctx_.getSourceManager().isInSystemHeader(
-            loc.getTypePtr()->getDecl()->getLocation()))
-      return true;
     auto *alias = loc.getTypePtr()->getDecl();
+    // Builtin typedefs such as __int128_t have no source declaration.
+    if (alias->isImplicit() || IsVaListType(loc.getType()) ||
+        ctx_.getSourceManager().isInSystemHeader(alias->getLocation()))
+      return true;
     if (alias->getParentFunctionOrMethod()) {
       auto parents = ctx_.getParents(loc);
       while (parents.size() == 1) {
@@ -327,7 +361,7 @@ public:
         parents = ctx_.getParents(parents[0]);
       }
     }
-    return Name(loc.getTypePtr()->getDecl(), loc.getNameLoc());
+    return Name(alias, loc.getNameLoc());
   }
   bool VisitEnumTypeLoc(clang::EnumTypeLoc loc) {
     auto *decl = loc.getDecl();
@@ -420,7 +454,11 @@ public:
            Name(member, expr->getMemberLoc());
   }
   bool VisitTypedefDecl(clang::TypedefDecl *decl) {
-    const auto type = decl->getUnderlyingType();
+    // A native array typedef cannot contain owned elements. Render the
+    // entire declarator using the same FixedArray type as its uses.
+    auto type = decl->getUnderlyingType();
+    while (const auto *array = ctx_.getAsConstantArrayType(type))
+      type = array->getElementType();
     const auto *record = type->getAsRecordDecl();
     if ((!type->isPointerType() && !(record && OwnedRecord(*record)) &&
          !embedded_record_begins_.contains(
@@ -650,9 +688,13 @@ private:
         }
         node = parent;
       }
+      // TrustC can drop an owned pointer too early when a comma chain
+      // swaps it on a later iteration. Sequence discarded statements just
+      // like for-loop updates, leaving value-producing commas untouched.
       auto *loop = clang::dyn_cast_or_null<clang::ForStmt>(Parent(*node));
-      if (sequence && loop &&
-          (node == loop->getInit() || node == loop->getInc()) &&
+      if (sequence &&
+          (Standalone(node) ||
+           (loop && (node == loop->getInit() || node == loop->getInc()))) &&
           std::ranges::find(candidates, sequence) == candidates.end())
         candidates.push_back(sequence);
     }
@@ -672,7 +714,8 @@ private:
             comma && comma->getOpcode() == clang::BO_Comma)
           return self(self, comma->getLHS()) && self(self, comma->getRHS());
         const auto *found = by_operation.lookup(expr);
-        if (!found || !eligible(*found))
+        if ((!found || !eligible(*found)) &&
+            !(clang::isa<clang::CallExpr>(expr) && expr->getType()->isVoidType()))
           return false;
         sequence.operations.push_back(expr);
         return true;
@@ -1491,10 +1534,12 @@ private:
       if (!var || var->isImplicit() ||
           ctx_.getSourceManager().getFileID(var->getLocation()) != unit_.input)
         continue;
-      const auto &object =
-          llvm_compat::DenseMapAt(unit_.globals, var->getCanonicalDecl());
-      const bool define = var == object.definition;
-      if (define && !Expressions(object.initializer))
+      auto object = unit_.globals.find(var->getCanonicalDecl());
+      const auto *definition = object != unit_.globals.end() &&
+                                       var == object->second.definition
+                                   ? &object->second
+                                   : nullptr;
+      if (definition && !Expressions(definition->initializer))
         return false;
       // TrustC synchronizes native scalar atomics. Preserve their shared
       // storage and native access expression instead of using a TLS owner.
@@ -1514,7 +1559,7 @@ private:
       }
       if (last && last->getBeginLoc() != var->getBeginLoc() && !flush())
         return false;
-      group.declarations.push_back({var, define ? &object : nullptr});
+      group.declarations.push_back({var, definition});
       last = var;
     }
     return flush();
@@ -1575,9 +1620,13 @@ private:
       scopes[body.function->getBody()].owns_jump = true;
     if (nested_jump_functions_.contains(body.function))
       scopes[body.function->getBody()].owns_nested_jump = true;
-    for (auto *param : body.function->parameters())
+    for (auto *param : body.function->parameters()) {
       if (body.FindObject(param)->storage == ObjectStorage::Managed)
         scopes[body.function->getBody()].managed.push_back(param);
+      if (param->getType()->isPointerType() &&
+          param->getType()->getPointeeType()->isVariableArrayType())
+        scopes[body.function->getBody()].rows.push_back(param);
+    }
     for (auto [literal, scope] : body.literal_slots)
       scopes[scope].literals.push_back(literal);
     for (const auto &object : body.objects)
@@ -1738,6 +1787,25 @@ private:
   static clang::CharSourceRange Tokens(clang::SourceRange range) {
     return clang::CharSourceRange::getTokenRange(range);
   }
+  bool Standalone(const clang::Stmt *expr) const {
+    auto *parent = Parent(*expr);
+    if (!parent)
+      return false;
+    if (auto *branch = clang::dyn_cast<clang::IfStmt>(parent))
+      return expr == branch->getThen() || expr == branch->getElse();
+    if (auto *loop = clang::dyn_cast<clang::ForStmt>(parent))
+      return expr == loop->getBody();
+    if (auto *loop = clang::dyn_cast<clang::WhileStmt>(parent))
+      return expr == loop->getBody();
+    if (auto *loop = clang::dyn_cast<clang::DoStmt>(parent))
+      return expr == loop->getBody();
+    if (auto *label = clang::dyn_cast<clang::LabelStmt>(parent))
+      return expr == label->getSubStmt();
+    if (auto *branch = clang::dyn_cast<clang::SwitchCase>(parent))
+      return expr == branch->getSubStmt();
+    return clang::isa<clang::CompoundStmt>(parent);
+  }
+
   bool AccessChange(AccessInfo access) {
     if (!access.result_used &&
         (access.path != AccessPath::Direct ||
@@ -1745,24 +1813,7 @@ private:
         (access.kind == AccessKind::Write ||
          access.kind == AccessKind::ReadWrite)) {
       auto *expr = access.operation;
-      auto parents = ctx_.getParents(*expr);
-      if (parents.size() == 1) {
-        const auto &parent = parents[0];
-        access.standalone = parent.get<clang::CompoundStmt>();
-        if (auto *branch = parent.get<clang::IfStmt>())
-          access.standalone =
-              expr == branch->getThen() || expr == branch->getElse();
-        if (auto *loop = parent.get<clang::ForStmt>())
-          access.standalone = expr == loop->getBody();
-        if (auto *loop = parent.get<clang::WhileStmt>())
-          access.standalone = expr == loop->getBody();
-        if (auto *loop = parent.get<clang::DoStmt>())
-          access.standalone = expr == loop->getBody();
-        if (auto *label = parent.get<clang::LabelStmt>())
-          access.standalone = expr == label->getSubStmt();
-        if (auto *branch = parent.get<clang::SwitchCase>())
-          access.standalone = expr == branch->getSubStmt();
-      }
+      access.standalone = Standalone(expr);
       if (access.standalone)
         return Add(
             clang::tooling::getExtendedRange(*expr, clang::tok::semi, ctx_),
@@ -1831,6 +1882,7 @@ private:
   }
 
   const UnitAnalysis &unit_;
+  SharedHeaderUses *shared_ = nullptr;
   const Source &source_;
   clang::ASTContext &ctx_;
   llvm::DenseSet<clang::SourceLocation> name_locations_;
@@ -1863,8 +1915,9 @@ private:
 
 llvm::Expected<UnitPlan> BuildUnitPlan(const UnitAnalysis &unit,
                                        const Source &source,
-                                       clang::ASTContext &context) {
-  return PlanBuilder(unit, source, context).Run();
+                                       clang::ASTContext &context,
+                                       SharedHeaderUses *shared) {
+  return PlanBuilder(unit, source, context).Run(shared);
 }
 
 } // namespace cpp2rust::converter2

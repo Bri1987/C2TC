@@ -334,7 +334,8 @@ WithoutUserIncludeOptions(const clang::tooling::CommandLineArguments &args,
 }
 
 using EmitCombined = std::function<llvm::Error(
-    clang::CompilerInstance &, const c2::Source &, c2::RuleCatalog &)>;
+    clang::CompilerInstance &, const c2::Source &, c2::RuleCatalog &,
+    c2::SharedHeaderUses *, bool)>;
 using VirtualFiles = std::map<std::string, std::string>;
 
 struct BatchInputs {
@@ -404,6 +405,7 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
         llvm::inconvertibleErrorCode(),
         "combined conversion needs one command per file");
   struct Input {
+    c2::UnitInterface interface;
     std::string normalized;
     c2::TokenDigest tokens;
     std::vector<std::string> feature_args;
@@ -412,8 +414,8 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
     std::vector<c2::SourceLine> lines;
   };
   std::vector<Input> captured(files.size());
+  std::vector<unsigned> entries;
   std::map<std::string, std::string> snapshots;
-  c2::UnitComposition composition(files);
   c2::RuleCatalog catalog({}, rules_dir);
   auto input_path = [](const clang::CompilerInstance &ci,
                        clang::FileEntryRef entry) {
@@ -462,8 +464,15 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
         input.tokens = TokenDigest(tokens);
         ReplayFeatureTestMacros(ci, inputs, input.feature_args,
                                 different_macros);
-        return composition.Add(unit,
-                               c2::DescribeUnit(ci.getASTContext(), main));
+        auto &interface = input.interface;
+        interface = c2::DescribeUnit(ci.getASTContext(), main);
+        // A directory can contain an application and separate test executables.
+        // Only per-file output can preserve those independent entry points.
+        if (layout && interface.defines_main) {
+          entries.push_back(unit);
+          interface.symbols.erase("main");
+        }
+        return llvm::Error::success();
       });
   auto configure = [&](clang::tooling::ClangTool &tool, bool replay = false) {
     ConfigureDirectoryTool(tool, replay);
@@ -501,7 +510,26 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
                                      "source changed between parses: %s",
                                      path.c_str());
   }
-  composition.PrepareNames();
+  // Each real unit is a separate program if they all define main.
+  // Probes added by --all-files contribute headers, never a linked object.
+  const auto probes = batch ? std::ranges::count_if(files, [&](const auto &file) {
+    return batch->virtual_files.contains(file);
+  }) : 0;
+  const bool independent =
+      entries.size() > 1 && entries.size() + probes == files.size();
+  std::vector<c2::UnitComposition> compositions;
+  if (!independent)
+    compositions.emplace_back(files);
+  for (unsigned i = 0; i < captured.size(); ++i) {
+    if (independent)
+      compositions.emplace_back(std::vector<std::string>{files[i]});
+    if (auto error = compositions.back().Add(independent ? 0 : i,
+                                             captured[i].interface))
+      return error;
+    captured[i].interface = {};
+  }
+  for (auto &composition : compositions)
+    composition.PrepareNames();
   std::vector<std::string> fragments(files.size());
   auto rewrite = Converter2Frontend(
       catalog,
@@ -530,7 +558,9 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
         if (auto error = source.CheckPlainInput(main))
           return error;
         auto text =
-            c2::ComposeUnit(ci.getASTContext(), main, source, composition, unit,
+            c2::ComposeUnit(ci.getASTContext(), main, source,
+                            compositions[independent ? unit : 0],
+                            independent ? 0 : unit,
                             layout ? &captured[unit].includes : nullptr,
                             layout ? &captured[unit].declarations : nullptr,
                             source_lines ? &captured[unit].lines : nullptr);
@@ -546,13 +576,8 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
       compose.appendArgumentsAdjuster(WithoutMacroOptions);
     if (different_includes)
       compose.appendArgumentsAdjuster(use_shared_includes);
-    compose.appendArgumentsAdjuster(
-        [&](const clang::tooling::CommandLineArguments &args, llvm::StringRef) {
-          auto result = args;
-          const auto &replay = captured[i].feature_args;
-          result.insert(result.end(), replay.begin(), replay.end());
-          return result;
-        });
+    compose.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+        captured[i].feature_args, clang::tooling::ArgumentInsertPosition::END));
     configure(compose, true);
     compose.mapVirtualFile(files[i], captured[i].normalized);
     if (compose.run(&rewrite))
@@ -561,6 +586,9 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
   }
   std::string combined;
   std::vector<c2::SourceLine> combined_lines;
+  if (layout)
+    for (const auto &input : captured)
+      layout->CountIncludes(input.includes);
   for (unsigned i = 0; i < files.size(); ++i) {
     auto &lines = captured[i].lines;
     for (auto &line : lines)
@@ -577,9 +605,6 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
       combined += fragments[i] + "\n\n";
     }
   }
-  if (layout)
-    if (auto error = layout->Compose())
-      return error;
   if (source_lines) {
     source_lines->paths = files;
     source_lines->marker = ChooseSourceLineMarker([&](llvm::StringRef marker) {
@@ -588,24 +613,65 @@ TranspileCombined(const clang::tooling::CompilationDatabase &database,
       });
     });
   }
-  clang::tooling::ClangTool emit(database, {files.front()});
-  emit.appendArgumentsAdjuster(use_shared_driver_options);
-  if (different_macros)
-    emit.appendArgumentsAdjuster(WithoutMacroOptions);
-  if (different_includes)
-    emit.appendArgumentsAdjuster(use_shared_includes);
-  configure(emit, true);
-  emit.mapVirtualFile(files.front(), layout ? layout->source() : combined);
-  auto finish = Converter2Frontend(
-      catalog,
-      [&](clang::CompilerInstance &ci, const c2::Source &source,
-          const FrontendAction::Inputs &,
-          TokenCollector &) { return generate(ci, source, catalog); },
-      source_lines ? llvm::StringRef(source_lines->marker) : llvm::StringRef(),
-      layout ? &layout->lines() : &combined_lines);
-  if (emit.run(&finish))
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "failed to convert combined C source");
+  if (entries.empty())
+    entries.push_back(0);
+  std::ranges::sort(entries);
+  const bool shared_entries =
+      entries.size() > 1 &&
+      (!independent || std::ranges::any_of(captured, [](const Input &input) {
+         return !input.includes.empty();
+       }));
+  c2::SharedHeaderUses shared_headers;
+  auto convert_entry = [&](unsigned entry, bool collect) -> llvm::Error {
+    if (layout) {
+      if (auto error = layout->Compose(entries, entry))
+        return error;
+      if (batch)
+        for (const auto &[path, _] : batch->virtual_files)
+          layout->MarkProbe(path);
+    }
+    clang::tooling::ClangTool emit(database, {files[entry]});
+    emit.appendArgumentsAdjuster(use_shared_driver_options);
+    if (different_macros)
+      emit.appendArgumentsAdjuster(WithoutMacroOptions);
+    if (different_includes)
+      emit.appendArgumentsAdjuster(use_shared_includes);
+    // The final parse also rereads system headers. Preserve the feature
+    // settings when all units agree, without imposing one unit's macros on
+    // other translation units.
+    const auto &features = captured.front().feature_args;
+    if (std::ranges::all_of(captured, [&](const Input &input) {
+          return input.feature_args == features;
+        }))
+      emit.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+          features, clang::tooling::ArgumentInsertPosition::END));
+    configure(emit, true);
+    emit.mapVirtualFile(files[entry], layout ? layout->source() : combined);
+    auto finish = Converter2Frontend(
+        catalog,
+        [&](clang::CompilerInstance &ci, const c2::Source &source,
+            const FrontendAction::Inputs &,
+            TokenCollector &) {
+          return generate(ci, source, catalog,
+                          shared_entries ? &shared_headers : nullptr,
+                          collect);
+        },
+        source_lines ? llvm::StringRef(source_lines->marker) : llvm::StringRef(),
+        layout ? &layout->lines() : &combined_lines);
+    if (emit.run(&finish))
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "failed to convert combined C source");
+    return llvm::Error::success();
+  };
+  // Analyze independent programs first, then emit shared headers with the
+  // union of required support. Ordinary single-target builds need one pass.
+  if (shared_entries)
+    for (unsigned entry : entries)
+      if (auto error = convert_entry(entry, true))
+        return error;
+  for (unsigned entry : entries)
+    if (auto error = convert_entry(entry, false))
+      return error;
   return llvm::Error::success();
 }
 
@@ -717,7 +783,7 @@ llvm::Expected<std::string> TranspileDir(std::string_view build_dir,
   if (model == Model::kUnsafe)
     return ReadOriginalC(**db);
   std::string output;
-  auto emit = [&](auto &ci, auto &source, auto &catalog) {
+  auto emit = [&](auto &ci, auto &source, auto &catalog, auto *, bool) {
     return EmitConverter2(ci, source, catalog, output);
   };
   if (auto error = TranspileCombined(**db, TargetRulesDirectory(rules_dir),
@@ -732,15 +798,30 @@ EmitFiles(const clang::tooling::CompilationDatabase &database,
           const std::string &rules_dir, c2::TrustCFiles &layout,
           SourceLineFiles *source_lines, const BatchInputs *batch = nullptr) {
   TrustCOutputs output;
-  auto emit = [&](auto &ci, auto &source, auto &catalog) -> llvm::Error {
+  auto emit = [&](auto &ci, auto &source, auto &catalog,
+                  c2::SharedHeaderUses *shared, bool collect) -> llvm::Error {
     c2::RuleRegistry rules(ci.getSema(), catalog);
     c2::SymbolTable symbols;
     c2::Names names(ci.getASTContext(), symbols);
     auto result = c2::ConvertFiles(
-        rules, source, ci.getSourceManager().getMainFileID(), names, layout);
+        rules, source, ci.getSourceManager().getMainFileID(), names, layout,
+        shared, collect);
     if (!result)
       return result.takeError();
-    output = std::move(*result);
+    // Header probes are not linked. Their private definitions may differ
+    // between entry points, unlike the headers they pull into the project.
+    if (batch)
+      std::erase_if(*result, [&](const auto &file) {
+        return layout.IsProbe(file.first);
+      });
+    // Never pick a target-dependent spelling for a shared file.
+    output.merge(*result);
+    for (const auto &[file, text] : *result)
+      if (output.at(file) != text)
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "different TrustC output for shared file across entry points: %s",
+            file.string().c_str());
     return llvm::Error::success();
   };
   if (auto error = TranspileCombined(database, TargetRulesDirectory(rules_dir),
@@ -998,9 +1079,6 @@ TranspileAllFiles(std::string_view build_dir, const fs::path &source_root,
     }
     add_available(std::move(headers));
   }
-
-  for (const auto &[file, _] : virtual_files)
-    result.outputs.erase(OutputFor(output_root, file));
 
   for (const auto &file : *files) {
     if (has_output(file)) {

@@ -45,7 +45,8 @@ int main(int argc, char **argv) {
     }
     if (boundary_reverse(text) != text + 1 || text[0] != 'c' || text[2] != 'a') return 1;
     if (boundary_grow(text, 8) != text + 3 || text[3] != '!' || text[4] != 0) return 2;
-    if (boundary_fill(text) != text + 2 || text[0] != 'o' || text[1] != 'k') return 3;
+    char *(*fill)(char *) = boundary_fill;
+    if (fill != &boundary_fill || fill(text) != text + 2 || text[0] != 'o' || text[1] != 'k') return 3;
     if (boundary_read(text) != 2 || boundary_find("abcd")[0] != 'c') return 4;
     const char *alias = boundary_find(text);
     if (alias != text + 2) return 5;

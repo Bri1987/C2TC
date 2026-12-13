@@ -150,3 +150,8 @@ _Safe void refcount_qsort(AnyPtr a0, size_t a1, size_t a2,
     }
 }
 
+_Safe int refcount_atexit(C2TCExitFn fn) {
+    // 静态对象与堆的清理在 main 前已登记，用户回调按 C 的逆序先执行。
+    if (fn == nullptr) c2tc_fail("ub: null atexit callback");
+    return _Unsafe(atexit(fn));
+}

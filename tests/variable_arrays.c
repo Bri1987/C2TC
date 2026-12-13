@@ -1,6 +1,10 @@
 #include <stddef.h>
+#include <string.h>
 
 static int element_at(const int *p, int index) { return p[index]; }
+
+typedef void (*Callback)(int *);
+static void bump(int *p) { ++*p; }
 
 int main(int argc, char **argv) {
     (void)argv;
@@ -21,6 +25,20 @@ int main(int argc, char **argv) {
         if (sizeof row != (size_t)i * sizeof(int) || row[i - 1] != i)
             return 3;
     }
+    char bytes[n];
+    memset(&bytes, 7, sizeof bytes);
+    if (bytes[0] != 7 || bytes[n - 1] != 7) return 4;
+    int values[n];
+    int (*rowptr)[n] = &values;
+    rowptr[0][n - 1] = 13;
+    if (values[n - 1] != 13) return 5;
+    int *pointers[n];
+    Callback callbacks[n];
+    pointers[1] = &values[n - 1];
+    callbacks[1] = bump;
+    callbacks[1](pointers[1]);
+    if (values[n - 1] != 14 || sizeof pointers != (size_t)n * sizeof(int *))
+        return 6;
     if (argc > 3) {
         unsigned __int128 too_wide = (unsigned __int128)(size_t)-1 + 1;
         int invalid[too_wide];

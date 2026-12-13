@@ -1,0 +1,14 @@
+#ifndef C2TC_RULE_SIGNAL_H
+#define C2TC_RULE_SIGNAL_H
+
+#include "libc2tc_macros.th"
+#include "field.th"
+#include <signal.h>
+
+typedef struct sigaction SigAction;
+C2TC_DECLARE_NATIVE_RECORD(SigAction)
+
+_Safe int refcount_sigaction(int signum, Ptr<struct sigaction> action,
+                            Ptr<struct sigaction> previous);
+
+#endif

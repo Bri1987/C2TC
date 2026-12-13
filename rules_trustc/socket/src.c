@@ -61,3 +61,5 @@ ssize_t f19(int sockfd, const void *buf, size_t len, int flags,
             const struct sockaddr *dest_addr, socklen_t addrlen) {
   return sendto(sockfd, buf, len, flags, dest_addr, addrlen);
 }
+
+int f20(int fd, struct sockaddr *addr, socklen_t *len) { return accept(fd, addr, len); }

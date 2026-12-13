@@ -45,3 +45,55 @@ _Safe ssize_t refcount_writev(int fd, Ptr<IOVec> vectors, int count) {
     if (result < 0 || failure != previous) error.write(failure);
     return result;
 }
+
+_Safe ssize_t refcount_readv(int fd, Ptr<IOVec> vectors, int count) {
+    long limit = _Unsafe(sysconf(_SC_IOV_MAX));
+    if (count < 0 || (limit >= 0 && count > limit)) {
+        c2tc_rule_set_errno(EINVAL);
+        return -1;
+    }
+    if (count == 0) {
+        ssize_t result = _Unsafe(readv(fd, NULL, 0));
+        if (result < 0) c2tc_rule_capture_errno();
+        return result;
+    }
+    // Multiple segments can share one allocation. Snapshot their destinations
+    // and transfer only the bytes read, in order, after the single native call.
+    Vec<IOVec> targets = c2tc_vec_with_capacity<IOVec>((size_t)count);
+    size_t total = 0;
+    for (int i = 0; i < count; ++i) {
+        IOVec entry = vectors.read_at(i);
+        if (entry.iov_len > (size_t)SSIZE_MAX - total) {
+            c2tc_rule_set_errno(EINVAL);
+            return -1;
+        }
+        total += entry.iov_len;
+        targets.push(entry);
+    }
+    Vec<unsigned char> data = c2tc_vec_with_capacity<unsigned char>(total);
+    for (size_t i = 0; i < total; ++i) data.push(0);
+    Vec<struct iovec> native = c2tc_vec_with_capacity<struct iovec>((size_t)count);
+    size_t pos = 0;
+    for (int i = 0; i < count; ++i) {
+        size_t length = targets.get((size_t)i)->iov_len;
+        struct iovec segment = { .iov_base = nullptr, .iov_len = length };
+        if (length) _Unsafe segment.iov_base = c2tc_rule_vec_data<unsigned char>(&_Const data) + pos;
+        native.push(segment);
+        pos += length;
+    }
+    ssize_t result = _Unsafe(readv(fd, c2tc_rule_vec_data<struct iovec>(&_Const native), count));
+    if (result < 0) { c2tc_rule_capture_errno(); return result; }
+    pos = 0;
+    for (int i = 0; i < count && pos < (size_t)result; ++i) {
+        const IOVec *_Borrow target = targets.get((size_t)i);
+        size_t length = target->iov_len;
+        if (length == 0) continue;
+        if (length > (size_t)result - pos) length = (size_t)result - pos;
+        Ptr<unsigned char> bytes = c2tc_ptr_from_any<unsigned char>(&_Const target->iov_base, nullptr);
+        PtrSliceBorrow<unsigned char> guard = PtrSliceBorrow<unsigned char>::new(&_Const bytes, length, true);
+        SliceMut<unsigned char> output = guard.slice_mut();
+        for (size_t j = 0; j < length; ++j) *output.get_mut(j) = *data.get(pos + j);
+        pos += length;
+    }
+    return result;
+}

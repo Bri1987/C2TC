@@ -1,0 +1,18 @@
+#include "signal.th"
+#include "common/native.th"
+
+_Safe int refcount_sigaction(int signum, Ptr<struct sigaction> action,
+                            Ptr<struct sigaction> previous) {
+    struct sigaction current = {0}, old = {0};
+    _Bool install = !action.is_null(), query = !previous.is_null();
+    if (install) current = action.read();
+    int result = _Unsafe(sigaction(signum, install ? &current : NULL, query ? &old : NULL));
+    if (result < 0) c2tc_rule_capture_errno();
+    else if (query) previous.write(old);
+    return result;
+}
+
+#define C2TC_SIGACTION_FIELDS(F, C) \
+    F(C, Value, (__typeof__(((SigAction){0}).sa_mask)), sa_mask, offsetof(SigAction, sa_mask), 0) \
+    F(C, Value, (__typeof__(((SigAction){0}).sa_flags)), sa_flags, offsetof(SigAction, sa_flags), 0)
+C2TC_DEFINE_NATIVE_RECORD(SigAction, sizeof(SigAction), C2TC_SIGACTION_FIELDS)

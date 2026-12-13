@@ -9,6 +9,7 @@
 
 namespace cpp2rust::converter2 {
 class Source;
+struct SharedHeaderUses;
 
 struct Signature {
   const clang::FunctionDecl *decl;
@@ -66,7 +67,7 @@ struct ScopeStorage {
   bool owns_nested_jump = false;
   bool owns_switch_continue = false;
   const clang::Expr *selector = nullptr;
-  std::vector<const clang::ParmVarDecl *> managed;
+  std::vector<const clang::ParmVarDecl *> managed, rows;
   std::vector<const clang::CompoundLiteralExpr *> literals;
   std::vector<const ObjectInfo *> hoisted;
   std::vector<const clang::VarDecl *> global_caches;
@@ -202,6 +203,7 @@ struct UnitPlan {
 
 llvm::Expected<UnitPlan> BuildUnitPlan(const UnitAnalysis &unit,
                                        const Source &source,
-                                       clang::ASTContext &context);
+                                       clang::ASTContext &context,
+                                       SharedHeaderUses *shared);
 
 } // namespace cpp2rust::converter2

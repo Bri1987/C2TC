@@ -55,3 +55,5 @@ void *f15(void *ptr, size_t count, size_t size) {
   return reallocarray(ptr, count, size);
 }
 #endif
+
+int f16(void (*fn)(void)) { return atexit(fn); }

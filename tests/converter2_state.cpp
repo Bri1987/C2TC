@@ -1039,12 +1039,13 @@ int main() {
         "runtime helper names are reserved");
   for (auto name :
        {"c2tc_checked_offset", "c2tc_missing_return", "c2tc_value_write",
-        "c2tc_value_postfix_inc_owned", "refcount_memcpy"})
+        "c2tc_value_postfix_inc_owned", "refcount_memcpy", "safe_malloc",
+        "option_unwrap", "safe_swap"})
     Check(IsRuntimeFunction(name) &&
               TargetIdentifier(name) == std::string(name) + "_",
           "runtime functions share the identifier table");
   for (auto name :
-       {"C2TC_WITH_MUT", "C2TCByteProvenance", "RcSlot", "c2tc_read_context"})
+       {"assert", "C2TC_WITH_MUT", "C2TCByteProvenance", "RcSlot", "c2tc_read_context"})
     Check(!IsRuntimeFunction(name) &&
               TargetIdentifier(name) == std::string(name) + "_",
           "runtime macros, types and globals are not functions");

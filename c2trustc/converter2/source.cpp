@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <system_error>
 #include <vector>
 
@@ -226,6 +228,7 @@ llvm::Error Source::CheckPlainInput(clang::FileID file) const {
        Directives(file, original->second.text, sm_, opts_))
     if (std::ranges::find(system_includes, directive.hash,
                           &SystemInclude::hash) == system_includes.end() &&
+        directive.name != "undef" &&
         !(directive.Preserve() &&
           llvm::is_contained(original->second.active_pragmas, directive.hash)))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -401,6 +404,8 @@ Source::NormalizePreprocessor(clang::FileID file,
     discard(0, snapshot.text.size());
     return finish();
   }
+  std::set<std::string> frozen_members;
+  std::map<unsigned, std::string> undefs;
   const auto spelled = tokens.spelledTokens(file);
   for (const auto &expansion : tokens.expansionsOverlapping(spelled)) {
     const auto range = clang::syntax::Token::range(
@@ -417,8 +422,24 @@ Source::NormalizePreprocessor(clang::FileID file,
       return Error("[C2TC-UNSUPPORTED] macro expands across the original input "
                    "boundary");
     std::string text = " ";
+    bool member = false;
     for (const auto &token : expansion.Expanded) {
-      text += token.text(sm_);
+      auto word = token.text(sm_);
+      auto loc = token.location();
+      // Some system macros expand to a field path ending in their own
+      // name (e.g. sa_handler). The normalized path must not expand again.
+      if (member && token.kind() == clang::tok::identifier &&
+          loc.isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(loc)) &&
+          clang::Lexer::getImmediateMacroName(loc, sm_, opts_) == word &&
+          frozen_members.insert(word.str()).second) {
+        unsigned after = 0;
+        for (const auto &item : retained)
+          if (item.end <= begin)
+            after = item.end;
+        undefs[after] += "\n#undef " + word.str() + "\n";
+      }
+      member = token.kind() == clang::tok::period;
+      text += word;
       text += ' ';
     }
     auto original_lines = llvm::count(snapshot.text.slice(begin, end), '\n');
@@ -426,6 +447,16 @@ Source::NormalizePreprocessor(clang::FileID file,
     if (original_lines > expanded_lines)
       text.append(original_lines - expanded_lines, '\n');
     add(begin, end, std::move(text));
+  }
+  for (const auto &[offset, text] : undefs) {
+    auto loc = start.getLocWithOffset(offset);
+    auto edit = llvm::find_if(edits, [&](const auto &e) {
+      return e.range.getBegin() == loc;
+    });
+    if (edit == edits.end())
+      edits.push_back({clang::CharSourceRange::getCharRange(loc, loc), text});
+    else
+      edit->text.insert(0, text);
   }
   return finish();
 }

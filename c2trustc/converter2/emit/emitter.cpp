@@ -52,10 +52,12 @@ Emitter::RunFile(const std::filesystem::path &path,
     auto range = std::get<clang::tooling::Range>(part);
     auto first = range.getOffset(), last = first + range.getLength();
     auto at = [&](unsigned position) {
+      // A retained system macro can start a declaration. Compare its
+      // location in this file, not the offset inside the macro expansion.
       return std::lower_bound(roots.begin(), roots.end(), position,
                               [&](const Rewrite &root, unsigned p) {
-                                return sm.getFileOffset(root.range.getBegin()) <
-                                       p;
+                                auto loc = sm.getFileLoc(root.range.getBegin());
+                                return sm.getFileOffset(loc) < p;
                               });
     };
     auto edits = RenderEdits({at(first), at(last)});
@@ -86,8 +88,8 @@ Emitter::RenderEdits(llvm::ArrayRef<Rewrite> roots) {
   }
   for (size_t i = 0; i < roots.size(); ++i) {
     if (auto *signature = std::get_if<Signature>(&roots[i].change)) {
-      auto found = local_records_.find(signature->decl);
-      if (found != local_records_.end())
+      auto found = local_declarations_.find(signature->decl);
+      if (found != local_declarations_.end())
         edits[i].text.insert(0, found->second);
     }
   }
@@ -185,7 +187,11 @@ Emitter::Render(const std::vector<Signature> &signatures,
     auto prototype = Render(signature, range, {});
     if (!prototype)
       return prototype.takeError();
-    text += *prototype + ";\n";
+    // TrustC attributes move flags after a block-scope prototype to the
+    // declared function. Emit its declaration before the enclosing body.
+    auto *owner = clang::dyn_cast<clang::FunctionDecl>(
+        signature.decl->getLexicalDeclContext());
+    (owner ? local_declarations_[owner] : text) += *prototype + ";\n";
   }
   return text;
 }
@@ -237,6 +243,16 @@ llvm::Expected<std::string> Emitter::Render(Signature signature,
     if (!wrappers)
       return wrappers.takeError();
     prefix += *wrappers;
+    // The bound is spelled in the parameter list, but evaluated on entry.
+    for (auto *param : decl->parameters()) {
+      if (!param->getType()->isPointerType() ||
+          !param->getType()->getPointeeType()->isVariableArrayType())
+        continue;
+      auto width = BindRowWidth(param, edits);
+      if (!width)
+        return width.takeError();
+      row_bounds_[param] = std::move(*width);
+    }
     for (const auto &access : signature.body->expressions.accesses) {
       const auto kind = access.ClassifyFieldAccess(types_);
       if (kind == FieldAccessKind::None)
@@ -285,6 +301,25 @@ std::string Emitter::GlobalGetter(std::string_view name) {
 std::string Emitter::GlobalCache(const clang::VarDecl *decl) {
   return names_.Helper(names_.GetName(decl) + "_cache",
                        "cache:" + names_.GetID(decl->getCanonicalDecl()));
+}
+
+std::string Emitter::RowWidth(const clang::VarDecl *decl) {
+  return names_.Helper(names_.GetName(decl) + "_width",
+                       "row-width:" + names_.GetID(decl));
+}
+
+llvm::Expected<std::string>
+Emitter::BindRowWidth(const clang::VarDecl *decl,
+                      llvm::ArrayRef<SourceEdit> edits) {
+  auto *row = names_.context().getAsVariableArrayType(
+      decl->getType()->getPointeeType());
+  auto bound = Operand(row->getSizeExpr(), edits);
+  if (!bound)
+    return bound.takeError();
+  return llvm::formatv("size_t {0} = c2tc_array_bound<{1}, {2}>({3});\n",
+                       RowWidth(decl), GetUnboxedTypeAsString(row->getElementType()),
+                       GetUnboxedTypeAsString(row->getSizeExpr()->getType()), *bound)
+      .str();
 }
 
 std::string Emitter::StaticKey(const clang::VarDecl *decl) {
@@ -624,9 +659,17 @@ Emitter::EmitFixedArrayInitializer(clang::QualType type,
     auto bound = Operand(size, edits);
     if (!bound)
       return bound.takeError();
-    return llvm::formatv("c2tc_variable_array<{0}, {1}>({2})",
-                         ArrayElementType(type),
-                         GetUnboxedTypeAsString(size->getType()), *bound)
+    const auto element = ArrayElementType(type);
+    const auto index = GetUnboxedTypeAsString(size->getType());
+    const auto item = array->getElementType();
+    if (item->isPointerType() && !item->isFunctionPointerType() &&
+        !rules_.IsNativePointer(item))
+      return llvm::formatv(
+                 "FixedArray<{0}>::filled(c2tc_array_bound<{0}, {1}>({2}), {3})",
+                 element, index, *bound, GetDefaultAsString(item, element))
+          .str();
+    return llvm::formatv("c2tc_variable_array<{0}, {1}>({2})", element, index,
+                         *bound)
         .str();
   }
   const auto *array = ctx.getAsConstantArrayType(type);
@@ -787,6 +830,17 @@ llvm::Expected<std::string> Emitter::Render(const GlobalDeclarations &group,
     auto type = GetUnboxedTypeAsString(decl->getType());
     auto name = names_.GetName(decl->getCanonicalDecl());
     const bool internal = llvm_compat::HasInternalLinkage(*decl);
+    // Only a validated, non-escaping signal flag reaches this path.
+    if (decl->getType().isVolatileQualified()) {
+      auto initial = ConvertVarDeclInitializer(decl, "sig_atomic_t", edits);
+      if (!initial)
+        return initial.takeError();
+      text += "static volatile _Atomic sig_atomic_t " + name;
+      if (!initial->empty())
+        text += " = " + *initial;
+      text += ";\n";
+      continue;
+    }
     if (!definition || (!definition->publish_initial &&
                         !definition->initializer.static_literals.empty())) {
       if (internal)
@@ -848,6 +902,13 @@ llvm::Expected<std::string> Emitter::Render(const ObjectDeclarations &group,
     if (object->storage == ObjectStorage::Static && decl->hasExternalStorage())
       continue;
     auto name = Name(decl);
+    if (decl->getType()->isPointerType() &&
+        decl->getType()->getPointeeType()->isVariableArrayType()) {
+      auto width = BindRowWidth(decl, edits);
+      if (!width)
+        return width.takeError();
+      text += *width;
+    }
     if (group.initialize_only) {
       if (decl->getInit()) {
         auto value =
@@ -939,25 +1000,22 @@ std::string Emitter::ObjectDefinition(const ObjectInfo &object,
 }
 
 llvm::Expected<std::string>
-Emitter::EmitHoistedDecls(llvm::ArrayRef<const ObjectInfo *> objects,
-                          bool keep_array_extent) {
+Emitter::EmitHoistedDecls(llvm::ArrayRef<const ObjectInfo *> objects) {
   std::string text;
   for (auto *object : objects) {
     auto source_type = object->decl->getType().getCanonicalType();
     auto type = object->native_array ? ArrayElementType(source_type)
                                      : GetUnboxedTypeAsString(source_type);
-    auto initial = !object->native_array && source_type->isArrayType()
-                       ? type + "::from_vec(Vec<" +
-                             ArrayElementType(source_type) + ">::new())"
-                   : (source_type->isPointerType() || OwnedRecord(source_type))
-                       ? GetDefaultAsString(source_type, type)
-                       : std::string();
-    if (keep_array_extent && !object->native_array &&
-        source_type->isConstantArrayType()) {
+    std::string initial;
+    // Fixed-size storage exists on block entry even when a case or goto
+    // skips the declaration. Explicit initializers still run in place.
+    if (!object->native_array && source_type->isConstantArrayType()) {
       auto array = EmitFixedArrayInitializer(source_type, nullptr, {});
       if (!array)
         return array.takeError();
       initial = std::move(*array);
+    } else if (source_type->isPointerType() || OwnedRecord(source_type)) {
+      initial = GetDefaultAsString(source_type, type);
     }
     text +=
         ObjectDefinition(*object, std::move(type), std::move(initial)) + "\n";
@@ -1022,6 +1080,8 @@ llvm::Expected<std::string> Emitter::Render(const ScopeStorage &storage,
                       BoxValue(param->getType(), type, ParameterName(param)))
             .str();
   }
+  for (auto *param : storage.rows)
+    text += row_bounds_.lookup(param);
   for (auto *literal : storage.literals) {
     support_.RequireHeader("expr.th");
     auto type = GetUnboxedTypeAsString(literal->getType().getCanonicalType());
@@ -1039,8 +1099,7 @@ llvm::Expected<std::string> Emitter::Render(const ScopeStorage &storage,
                           *value)
                 .str();
   }
-  auto hoisted =
-      EmitHoistedDecls(storage.hoisted, storage.case_entry.has_value());
+  auto hoisted = EmitHoistedDecls(storage.hoisted);
   if (!hoisted)
     return hoisted.takeError();
   text += *hoisted;
@@ -1123,7 +1182,7 @@ EmitFiles(const UnitAnalysis &unit, const UnitPlan &plan, const Source &source,
           const RuleRegistry &rules, Names &names, const TrustCFiles &layout) {
   TrustCOutputs outputs;
   std::set<std::filesystem::path> included;
-  emit::PrivatePointerReprs private_reprs;
+  emit::PrivatePointerReprs private_reprs{layout};
   for (const auto &[path, parts] : layout.files()) {
     for (const auto &part : parts) {
       if (auto *child = std::get_if<std::filesystem::path>(&part))

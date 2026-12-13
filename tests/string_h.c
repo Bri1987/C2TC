@@ -153,7 +153,18 @@ static void test_strcasecmp(void) {
   assert(strcasecmp(p, q) == 0);
 }
 
+static void test_strsep(void) {
+  char text[] = ",a::";
+  char *state = text;
+  assert(strsep(&state, ",:") == text && text[0] == 0);
+  assert(strcmp(strsep(&state, ",:"), "a") == 0);
+  assert(strsep(&state, ",:") == text + 3 && text[3] == 0);
+  assert(strsep(&state, ",:") == text + 4 && state == NULL);
+  assert(strsep(&state, ",:") == NULL);
+}
+
 int main(void) {
+  test_strsep();
   test_memcpy();
   test_memset();
   test_memcmp();

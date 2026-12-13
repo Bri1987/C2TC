@@ -283,18 +283,20 @@ _Safe AnyPtr c2tc_function_to_any<F>(const F *_Borrow function) {
     _Unsafe return c2tc_any_pack<unsigned char, false>(&_Const address, &_Const extras);
 }
 
-_Safe void c2tc_function_from_any_into<F>(AnyPtr pointer, F *_Borrow target) {
+// TrustC extends a mutable out-parameter borrow across loop iterations for
+// callbacks with owned arguments. Verify the token here, then restore the
+// exact callback type (including _Safe) where the type was spelled.
+_Safe static size_t c2tc_checked_function_bits<F>(AnyPtr pointer) {
     _Static_assert(is_pointer<F>() && is_function<__remove_pointer<F>>() &&
         sizeof(F) == sizeof(size_t), "expected a machine-width function pointer");
     const AnyPtrState *_Borrow _Nullable state = pointer.borrow_state();
-    F function = nullptr;
-    if (state != nullptr) {
-        if (state->function_type() != c2tc_byte_repr_type_token<F>)
-            c2tc_fail("ub: erased function pointer type mismatch");
-        size_t bits = state->position().offset;
-        _Unsafe __builtin_memcpy(&function, &bits, sizeof(F));
+    if (state == nullptr) {
+        F empty = nullptr;
+        return __builtin_bit_cast(size_t, empty);
     }
-    c2tc_pointer_copy_into<F>(&_Const function, target);
+    if (state->function_type() != c2tc_byte_repr_type_token<F>)
+        c2tc_fail("ub: erased function pointer type mismatch");
+    return state->position().offset;
 }
 
 // The spelling at the call site preserves the callback's safety qualifier
@@ -304,10 +306,11 @@ _Safe void c2tc_function_from_any_into<F>(AnyPtr pointer, F *_Borrow target) {
     AnyPtr __c2tc_erased = c2tc_function_to_any<type>(&_Const __c2tc_fn); \
     __c2tc_erased; \
 })
+// TrustC may bit-cast a stale temporary if the call consumes an owned
+// argument. Materialize the checked address before casting it.
 #define C2TC_FUNCTION_FROM_ANY(type, value) ({ \
-    type __c2tc_fn = nullptr; \
-    c2tc_function_from_any_into<type>((value), &_Mut __c2tc_fn); \
-    __c2tc_fn; \
+    size_t __c2tc_bits = c2tc_checked_function_bits<type>(value); \
+    __builtin_bit_cast(type, __c2tc_bits); \
 })
 
 _Safe AnyPtr Ptr<T>::to_any(const This * _Borrow this) {
@@ -329,6 +332,7 @@ _Safe AnyPtr Ptr<T>::to_any_with_repr(
 static inline _Safe AnyPtr c2tc_any_identity(AnyPtr pointer) {
     return pointer;
 }
+_Safe enum PtrOrdering AnyPtr::partial_cmp(const This *_Borrow this, const AnyPtr *_Borrow other);
 _Safe size_t AnyPtr::address(const This *_Borrow this);
 _Safe AnyPtr AnyPtr::offset_by(const This *_Borrow this, ptrdiff_t delta);
 _Safe AnyPtr c2tc_any_offset_by_owned(AnyPtr pointer, ptrdiff_t delta);

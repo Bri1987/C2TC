@@ -2,6 +2,8 @@
 #include <stdio.h>
 
 int main(int argc, char **argv) {
+    void *output = stdout;
+    if ((FILE *)output != stdout) return 13;
     FILE *(*open_file)(void) = tmpfile;
     void (*reset)(FILE *) = rewind;
     int (*read_byte)(FILE *) = fgetc;

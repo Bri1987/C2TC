@@ -2,8 +2,14 @@
 #define C2TC_RULE_UNISTD_H
 
 #include "void.th"
+#include "field.th"
+#include "libc2tc_macros.th"
 #include <sys/types.h>
+#include <sys/utsname.h>
 #include <unistd.h>
+
+typedef struct utsname Utsname;
+C2TC_DECLARE_NATIVE_RECORD(Utsname)
 
 _Safe int refcount_close(int fd);
 _Safe off_t refcount_lseek(int a0, off_t a1, int a2);
@@ -17,4 +23,8 @@ _Safe ssize_t refcount_write(int a0, AnyPtr a1, size_t a2);
 _Safe int refcount_rmdir(Ptr<char> a0);
 _Safe int refcount_fchown(int fd, uid_t owner, gid_t group);
 _Safe int refcount_chown(Ptr<char> path, uid_t owner, gid_t group);
+_Safe int refcount_execv(Ptr<char> path, Ptr<Ptr<char>> argv);
+_Safe int refcount_getgroups(int count, Ptr<gid_t> list);
+_Safe int refcount_setgroups(size_t count, Ptr<gid_t> list);
+_Safe Ptr<char> refcount_getcwd(Ptr<char> buf, size_t size);
 #endif

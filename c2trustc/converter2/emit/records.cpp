@@ -164,7 +164,7 @@ llvm::Expected<std::string> Emitter::Render(RecordDefinition record,
     if (!definition)
       return definition.takeError();
     auto type = llvm_compat::CanonicalTagType(names_.context(), record.decl);
-    auto &definitions = fn ? local_records_[fn] : embedded_records_;
+    auto &definitions = fn ? local_declarations_[fn] : embedded_records_;
     definitions += *definition + "\n";
     return embedded ? GetUnboxedTypeAsString(type) : std::string();
   }
@@ -521,30 +521,28 @@ Emitter::ConvertFieldInit(clang::QualType type, const clang::Expr *init,
       return NativeArrayInitializer(type, init, edits);
     return EmitFixedArrayInitializer(type, init, edits);
   }
-  auto name = GetUnboxedTypeAsString(type);
+  // Native anonymous members keep C's field promotion. Their initializer
+  // is a positional brace list, with neither a field name nor a type cast.
+  const auto *record = type->getAsRecordDecl();
+  const bool anonymous =
+      native_storage && record && record->isAnonymousStructOrUnion();
   if (!init || clang::isa<clang::ImplicitValueInitExpr>(init))
-    return GetDefaultAsString(type, name);
+    return anonymous ? std::string("{}")
+                     : GetDefaultAsString(type, GetUnboxedTypeAsString(type));
   auto value = Operand(init, edits);
   if (!value)
     return value.takeError();
   if (type->isRecordType() && !type->isUnionType() &&
       clang::isa<clang::InitListExpr>(init)) {
     if (!value->starts_with('{')) {
-      const auto *list = clang::cast<clang::InitListExpr>(init);
-      std::string members;
-      for (auto *field : type->getAsRecordDecl()->getDefinition()->fields()) {
-        const auto index = field->getFieldIndex();
-        const auto *member =
-            index < list->getNumInits() ? list->getInit(index) : nullptr;
-        auto item = ConvertFieldInit(field->getType(), member, edits,
-                                     !OwnedRecord(type));
-        if (!item)
-          return item.takeError();
-        members += llvm::formatv(".{0} = {1}, ", Name(field), *item).str();
-      }
-      return "((" + name + "){" + members + "})";
+      // Clang also supplies semantic lists for elided braces.
+      value = Render(clang::cast<clang::InitListExpr>(init), {}, edits);
+      if (!value)
+        return value.takeError();
     }
-    return "((" + name + ")" + *value + ")";
+    if (anonymous)
+      return value;
+    return "((" + GetUnboxedTypeAsString(type) + ")" + *value + ")";
   }
   return value;
 }

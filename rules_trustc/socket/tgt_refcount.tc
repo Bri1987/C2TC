@@ -1,8 +1,10 @@
 #include "socket.th"
 #include "common/native_buffer.th"
 
+typedef SocketAddressCall = _Unsafe int (*)(int, struct sockaddr *, socklen_t *);
+
 // 接收缓冲使用调用者给定的容量；原生返回长度可能更大。
-_Safe static int socket_name(int fd, Ptr<Sockaddr> address, Ptr<uint32_t> out_length, bool peer) {
+_Safe static int socket_name(int fd, Ptr<Sockaddr> address, Ptr<uint32_t> out_length, SocketAddressCall call) {
     bool no_length = out_length.is_null();
     socklen_t length = no_length ? 0 : out_length.read();
     Ptr<int> error = cpp2rust_errno();
@@ -12,7 +14,7 @@ _Safe static int socket_name(int fd, Ptr<Sockaddr> address, Ptr<uint32_t> out_le
             struct sockaddr empty = {0};
             struct sockaddr *native = address.is_null() ? NULL : &empty;
             errno = previous;
-            result = peer ? getpeername(fd, native, no_length ? NULL : &length) : getsockname(fd, native, no_length ? NULL : &length);
+            result = call(fd, native, no_length ? NULL : &length);
             failure = errno;
         }
     } else {
@@ -23,7 +25,7 @@ _Safe static int socket_name(int fd, Ptr<Sockaddr> address, Ptr<uint32_t> out_le
             void *data = (void *)guard.write_data();
             struct sockaddr *native = (struct sockaddr *)data;
             errno = previous;
-            result = peer ? getpeername(fd, native, &length) : getsockname(fd, native, &length);
+            result = call(fd, native, &length);
             failure = errno;
         }
     }
@@ -57,9 +59,9 @@ _Safe static int socket_address(int fd, Ptr<Sockaddr> address, uint32_t length, 
     }
     if (result < 0 || failure != previous) error.write(failure); return result;
 }
-_Safe int refcount_getsockname(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2) { int result = socket_name(a0, a1, a2, false); return result; }
+_Safe int refcount_getsockname(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2) { int result = socket_name(a0, a1, a2, getsockname); return result; }
 _Safe int refcount_connect(int a0, Ptr<Sockaddr> a1, uint32_t a2) { int result = socket_address(a0, a1, a2, true); return result; }
-_Safe int refcount_getpeername(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2) { int result = socket_name(a0, a1, a2, true); return result; }
+_Safe int refcount_getpeername(int a0, Ptr<Sockaddr> a1, Ptr<uint32_t> a2) { int result = socket_name(a0, a1, a2, getpeername); return result; }
 _Safe int refcount_bind(int a0, Ptr<Sockaddr> a1, uint32_t a2) { int result = socket_address(a0, a1, a2, false); return result; }
 
 // 数据与地址可能处于同一分配中：先接收数据，结束借用后写回实际地址前缀，再写长度。
@@ -204,5 +206,10 @@ _Safe int refcount_getsockopt(int a0, int a1, int a2, AnyPtr a3, Ptr<uint32_t> a
     if (!no_length) a4.write(length);
     // 原生errno未变时不覆盖输出；optval/optlen可以指向源程序的errno。
     if (result < 0 || failure != previous) error.write(failure);
+    return result;
+}
+
+_Safe int refcount_accept(int fd, Ptr<Sockaddr> address, Ptr<uint32_t> length) {
+    int result = socket_name(fd, address, length, accept);
     return result;
 }

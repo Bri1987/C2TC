@@ -22,6 +22,10 @@ int main(int argc, char **argv) {
         return wrong(21L);
     }
     Callback callback = (Callback)copy.slot.erased;
+    void *sentinel = (void *)(uintptr_t)0xffffffffu;
+    if (callback == sentinel || sentinel == callback ||
+        callback != copy.slot.erased || copy.slot.erased != callback)
+        return 2;
     uintptr_t address = (uintptr_t)callback;
     return callback(21) != 42 || address == 0 ||
            address != (uintptr_t)(Callback)twice ||

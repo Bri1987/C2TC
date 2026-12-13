@@ -463,10 +463,23 @@ bool RuleRegistry::IsNativePointer(clang::QualType type) const {
 const TranslationRule::TypeRule *
 RuleRegistry::GetNativeRecordRule(clang::QualType type) const {
   auto *record = type->getAsRecordDecl();
-  if (!record || !record->getIdentifier() || IsUserDefinedDecl(record))
+  if (!record || IsUserDefinedDecl(record))
     return nullptr;
   const auto *rule = GetTypeRule(type);
-  return rule && rule->native_record == record->getName() ? rule : nullptr;
+  if (!rule || rule->initializer.empty() || rule->owned_record)
+    return nullptr;
+  if (record->getIdentifier())
+    return rule->native_record == record->getName() ? rule : nullptr;
+  // System typedefs can have a chain of aliases, e.g. sigset_t for
+  // __sigset_t. Require the actual underlying record, not just its spelling.
+  auto &ctx = context();
+  auto *name = &ctx.Idents.get(rule->type_info.type);
+  for (const auto *decl : ctx.getTranslationUnitDecl()->lookup(name))
+    if (const auto *alias = clang::dyn_cast<clang::TypedefNameDecl>(decl);
+        alias && !IsUserDefinedDecl(alias) &&
+        ctx.hasSameUnqualifiedType(alias->getUnderlyingType(), type))
+      return rule;
+  return nullptr;
 }
 
 } // namespace cpp2rust::converter2

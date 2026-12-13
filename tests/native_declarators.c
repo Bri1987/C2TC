@@ -3,6 +3,8 @@ typedef int (*Callback)(int);
 typedef int Row[3];
 typedef int (*RowPointer)[3];
 
+static int answer() { return 42; }
+static int (*get_answer)(void) = answer;
 static int increment(int x) { return x + 1; }
 static int global_values[2] = {7, 8};
 static int (*global_callback)(int) = increment;
@@ -43,7 +45,7 @@ int main(void) {
     RowPointer pointer = &alias;
     int (*(*provider)(int))(int) = select_callback;
     int (*(*get_row)(void))[3] = select_row;
-    return local_values[1] != 6 || plain[2] != 3 || readonly[1] != 5 || (*row)[2] != 6 ||
+    return get_answer() != 42 || local_values[1] != 6 || plain[2] != 3 || readonly[1] != 5 || (*row)[2] != 6 ||
            callbacks[0](3) != 4 || (*table)(4) != 5 || fixed_callback(5) != 6 || value != 7 ||
            holder.values[1] != 4 || holder.callback(2) != 3 ||
            callback(5) != 6 || other(6) != 7 || (*pointer)[1] != 9 ||

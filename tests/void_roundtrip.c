@@ -93,10 +93,14 @@ int main(void) {
     unsigned char payload[] = {2, 4, 6};
     void *raw = payload;
     void *end = sizeof(payload) + raw;
+    if (!(raw < end) || raw >= end || !(raw + 1 < end - 1)) return 18;
     if (*(unsigned char *)(raw + 1) != 4 ||
         *(unsigned char *)(end - 1) != 6 ||
         (void *)((unsigned char *)payload + 3) != end)
         return 16;
+    struct ErasedDefaults field = { .plain = raw };
+    unsigned char *middle = &field.plain[1];
+    if (*middle != 4 || &field.plain[2] != raw + 2) return 19;
     unsigned int word = 0;
     unsigned char *shifted = (void *)&word + 1;
     *shifted = 23;

@@ -42,3 +42,32 @@ C2TC_DEFINE_NATIVE_RECORD(Timespec, sizeof(struct timespec), C2TC_TIMESPEC_FIELD
 
 // 对应 ByteRepr 派生；只写源字段，保留 padding 和未声明的源字段字节。
 C2TC_DEFINE_NATIVE_BYTE_REPR(Timespec, sizeof(struct timespec), c2tc_timespec, C2TC_TIMESPEC_FIELDS)
+
+#define C2TC_ITIMERVAL_FIELDS(F, C) \
+    F(C, Record, (Timeval), it_interval, offsetof(Itimerval, it_interval), sizeof(Timeval)) \
+    F(C, Record, (Timeval), it_value, offsetof(Itimerval, it_value), sizeof(Timeval))
+C2TC_DEFINE_NATIVE_RECORD(Itimerval, sizeof(Itimerval), C2TC_ITIMERVAL_FIELDS)
+
+#define C2TC_RLIMIT_FIELDS(F, C) \
+    F(C, Value, (__typeof__(((Rlimit){0}).rlim_cur)), rlim_cur, offsetof(Rlimit, rlim_cur), 0) \
+    F(C, Value, (__typeof__(((Rlimit){0}).rlim_max)), rlim_max, offsetof(Rlimit, rlim_max), 0)
+C2TC_DEFINE_NATIVE_RECORD(Rlimit, sizeof(Rlimit), C2TC_RLIMIT_FIELDS)
+
+#define C2TC_RUSAGE_FIELDS(F, C) \
+    F(C, Record, (Timeval), ru_utime, offsetof(Rusage, ru_utime), sizeof(Timeval)) \
+    F(C, Record, (Timeval), ru_stime, offsetof(Rusage, ru_stime), sizeof(Timeval)) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_maxrss)), ru_maxrss, offsetof(Rusage, ru_maxrss), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_ixrss)), ru_ixrss, offsetof(Rusage, ru_ixrss), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_idrss)), ru_idrss, offsetof(Rusage, ru_idrss), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_isrss)), ru_isrss, offsetof(Rusage, ru_isrss), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_minflt)), ru_minflt, offsetof(Rusage, ru_minflt), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_majflt)), ru_majflt, offsetof(Rusage, ru_majflt), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_nswap)), ru_nswap, offsetof(Rusage, ru_nswap), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_inblock)), ru_inblock, offsetof(Rusage, ru_inblock), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_oublock)), ru_oublock, offsetof(Rusage, ru_oublock), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_msgsnd)), ru_msgsnd, offsetof(Rusage, ru_msgsnd), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_msgrcv)), ru_msgrcv, offsetof(Rusage, ru_msgrcv), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_nsignals)), ru_nsignals, offsetof(Rusage, ru_nsignals), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_nvcsw)), ru_nvcsw, offsetof(Rusage, ru_nvcsw), 0) \
+    F(C, Value, (__typeof__(((Rusage){0}).ru_nivcsw)), ru_nivcsw, offsetof(Rusage, ru_nivcsw), 0)
+C2TC_DEFINE_NATIVE_RECORD(Rusage, sizeof(Rusage), C2TC_RUSAGE_FIELDS)

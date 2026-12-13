@@ -20,4 +20,5 @@ _Safe int refcount_socketpair(int a0, int a1, int a2, Ptr<int> a3);
 _Safe int refcount_listen(int a0, int a1);
 _Safe int refcount_setsockopt(int a0, int a1, int a2, AnyPtr a3, uint32_t a4);
 _Safe int refcount_getsockopt(int a0, int a1, int a2, AnyPtr a3, Ptr<uint32_t> a4);
+_Safe int refcount_accept(int fd, Ptr<Sockaddr> address, Ptr<uint32_t> length);
 #endif

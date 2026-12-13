@@ -1,6 +1,8 @@
 #include "protocols/emit.h"
 
+#include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
+#include <clang/Basic/SourceManager.h>
 
 #include <algorithm>
 #include <limits>
@@ -526,9 +528,10 @@ std::optional<BoundaryWrapper> EmitWrapper(const clang::FunctionDecl &function,
   }
   append("\n#ifndef ", guard, "\n#define ", guard, "\n");
 
-  std::string declaration =
-      "__attribute__((weak)) _Safe " + return_ops->declaration_type + " ";
-  declaration += name + "(";
+  std::string declaration = "__attribute__((weak)) _Safe ";
+  if (function.isNoReturn() && function.getReturnType()->isVoidType())
+    declaration += "_Noreturn ";
+  declaration += return_ops->declaration_type + " " + name + "(";
   for (unsigned i = 0; i < count; ++i) {
     if (i)
       declaration += ',';
@@ -538,6 +541,15 @@ std::optional<BoundaryWrapper> EmitWrapper(const clang::FunctionDecl &function,
     declaration += "void";
   declaration += ")";
   append(declaration, "{");
+  // The translated errno slot is independent of libc. Preserve it across
+  // argument conversion and snapshot the native value before guard cleanup.
+  const bool sync_errno = !function.isNoReturn() &&
+      function.getASTContext().getSourceManager().isInSystemHeader(
+          canonical->getLocation());
+  if (sync_errno) {
+    append("Ptr<int> __c2tc_errno = cpp2rust_errno();");
+    append("int __c2tc_previous = __c2tc_errno.read(), __c2tc_failure;");
+  }
 
   for (unsigned i : output_slots) {
     for (const auto &line : param_plans[i].setup)
@@ -609,17 +621,23 @@ std::optional<BoundaryWrapper> EmitWrapper(const clang::FunctionDecl &function,
       call += raw_exprs[i];
     }
     call += ")";
+    append("_Unsafe {");
+    if (sync_errno)
+      append("errno = __c2tc_previous;");
     switch (return_ops->call_kind) {
     case protocols::ReturnOps::CallKind::None:
-      append("_Unsafe { " + call + "; }");
+      append(call + ";");
       break;
     case protocols::ReturnOps::CallKind::Scalar:
-      append("_Unsafe { __c2tc_result= " + call + "; }");
+      append("__c2tc_result= " + call + ";");
       break;
     case protocols::ReturnOps::CallKind::Raw:
-      append("_Unsafe { __c2tc_raw_result= " + call + "; }");
+      append("__c2tc_raw_result= " + call + ";");
       break;
     }
+    if (sync_errno)
+      append("__c2tc_failure = errno;");
+    append("}");
     // 一个槽可由多个有不同条件的参数写入；组内任意条件成立就提交一次。
     for (unsigned i : output_slots) {
       if (!by_index[i]->write_if)
@@ -680,6 +698,8 @@ std::optional<BoundaryWrapper> EmitWrapper(const clang::FunctionDecl &function,
   if (!supported)
     return std::nullopt;
   append("}"); // End every input borrow before writing any output slot.
+  if (sync_errno)
+    append("if (__c2tc_failure != __c2tc_previous) __c2tc_errno.write(__c2tc_failure);");
   for (unsigned i : output_slots) {
     const auto idx = std::to_string(i);
     append("if (__c2tc_commit", idx, ") __c2tc_arg", idx, ".write(__c2tc_ready",

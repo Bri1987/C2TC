@@ -104,11 +104,17 @@ Emitter::PrivatePointeeOwner(clang::QualType pointee) {
       private_reprs_->including_files.at(std::prev(file)->second);
   if (including.contains(output_path_))
     return std::nullopt;
-  const auto owner = std::ranges::find_if(
-      including, [](const auto &path) { return path.extension() == ".tc"; });
-  if (owner == including.end())
-    return std::nullopt;
-  return *owner;
+  // A probe is discarded after --all-files. It can host definitions for
+  // probe-only headers, but must never displace a linkable implementation.
+  std::optional<std::filesystem::path> probe;
+  for (const auto &path : including) {
+    if (path.extension() != ".tc")
+      continue;
+    if (!private_reprs_->layout.IsProbe(path))
+      return path;
+    probe = path;
+  }
+  return probe;
 }
 
 // Roots are emitted in source order. Define each native boundary before

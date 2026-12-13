@@ -6,7 +6,8 @@ import sys
 
 
 def declarations(lines, roots, names):
-    """Collect active project macros and yield file-scope declaration headers."""
+    """Collect visible macros and yield project file-scope declaration headers."""
+    macros = set()
     active = False
     depth = 0
     in_enum = False
@@ -17,15 +18,18 @@ def declarations(lines, roots, names):
             path = Path(marker[1]).resolve()
             active = path.suffix == '.th' and any(root in path.parents for root in roots)
             continue
-        if not active:
-            continue
         if line.startswith('#'):
-            macro = re.match(r'#(define|undef) (C2TC_\w+)', line)
+            # Headers pulled in by libtc can introduce function-like macros
+            # (e.g. assert) even when the C input never included those headers.
+            macro = re.match(r'#(define|undef) ([A-Za-z]\w*)(\()?', line)
             if macro:
-                if macro[1] == 'define':
-                    names.add(macro[2])
-                else:
-                    names.discard(macro[2])
+                name = macro[2]
+                if macro[1] == 'undef':
+                    macros.discard(name)
+                elif macro[3] or (active and name.startswith('C2TC_')):
+                    macros.add(name)
+            continue
+        if not active:
             continue
         # Ignore function bodies, fields and methods. Token pasting can
         # produce several declarations on one preprocessed line.
@@ -42,6 +46,7 @@ def declarations(lines, roots, names):
             elif in_enum and depth == 1 and token != '}':
                 names.update(re.findall(r'(?:^|,)\s*([A-Z]\w*)', token))
             depth += (token == '{') - (token == '}')
+    names.update(macros)
 
 
 def symbols(lines, roots):
@@ -52,7 +57,7 @@ def symbols(lines, roots):
         if tag and tag[1][0].isupper():
             names.add(tag[1])
         alias = re.match(r'typedef (?:struct \w+ )?(\w+)\s*(?=[<=]|$)', decl)
-        if alias and not alias[1].startswith('__'):
+        if alias and alias[1] not in ('enum', 'struct', 'union') and not alias[1].startswith('__'):
             names.add(alias[1])
         names.update(re.findall(r'\b(?:c2tc_|refcount_|C2TC)\w+', decl))
         # A free function follows its result type, unlike T::method or
@@ -71,11 +76,11 @@ def table(name, values):
 
 
 def main():
-    clang, source, output, runtime, macros, rules, *flags = sys.argv[1:]
+    clang, source, output, runtime, macros, rules, libtc, *flags = sys.argv[1:]
     text = subprocess.check_output(
         [clang, *flags, '-E', '-dD', '-MD', '-MF', output + '.d', '-MT', output, source],
         text=True)
-    functions, other = symbols(text.splitlines(), [Path(p).resolve() for p in (runtime, macros, rules)])
+    functions, other = symbols(text.splitlines(), [Path(p).resolve() for p in (runtime, macros, rules, libtc)])
     if not functions or not other:
         raise ValueError('missing runtime declarations in ' + source)
     Path(output).write_text(table('runtime_functions', functions) +

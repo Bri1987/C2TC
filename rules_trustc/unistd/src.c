@@ -4,6 +4,9 @@
 #undef _GNU_SOURCE
 #define _GNU_SOURCE
 #include <unistd.h>
+#include <sys/utsname.h>
+
+typedef struct utsname t1;
 
 int f1(int fd) { return close(fd); }
 
@@ -34,3 +37,13 @@ int f12(int fd, uid_t owner, gid_t group) { return fchown(fd, owner, group); }
 int f13(const char *path, uid_t owner, gid_t group) {
   return chown(path, owner, group);
 }
+
+int f14(const char *path, char *const argv[]) { return execv(path, argv); }
+
+#include <grp.h>
+
+int f15(int count, gid_t *list) { return getgroups(count, list); }
+
+int f16(size_t count, const gid_t *list) { return setgroups(count, list); }
+
+char *f17(char *buf, size_t size) { return getcwd(buf, size); }

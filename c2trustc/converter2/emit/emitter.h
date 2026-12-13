@@ -24,6 +24,7 @@ struct PrivatePointerReprs {
     std::string declaration;
     std::string definition;
   };
+  const TrustCFiles &layout;
   std::map<unsigned, std::filesystem::path> source_files;
   std::map<std::filesystem::path, std::set<std::filesystem::path>>
       including_files;
@@ -104,6 +105,9 @@ private:
                                      llvm::ArrayRef<SourceEdit> edits);
   std::string GlobalGetter(std::string_view name);
   std::string GlobalCache(const clang::VarDecl *decl);
+  std::string RowWidth(const clang::VarDecl *decl);
+  llvm::Expected<std::string> BindRowWidth(const clang::VarDecl *decl,
+                                          llvm::ArrayRef<SourceEdit> edits);
   std::string StaticKey(const clang::VarDecl *decl);
   llvm::Expected<std::string> Render(SwitchContinue, clang::CharSourceRange,
                                      llvm::ArrayRef<SourceEdit>);
@@ -167,8 +171,7 @@ private:
   std::string ObjectDefinition(const ObjectInfo &object, std::string type,
                                std::string initial, std::string name = {});
   llvm::Expected<std::string>
-  EmitHoistedDecls(llvm::ArrayRef<const ObjectInfo *> objects,
-                   bool keep_array_extent = false);
+  EmitHoistedDecls(llvm::ArrayRef<const ObjectInfo *> objects);
   llvm::Expected<std::string> Render(ReturnValue result, clang::CharSourceRange,
                                      llvm::ArrayRef<SourceEdit> edits);
   llvm::Expected<std::string> Render(const ScopeStorage &storage,
@@ -380,8 +383,8 @@ private:
   std::string ReadField(const AccessInfo &access, std::string place,
                         const std::string &index, FieldSelection field);
   std::string PointerOffset(std::string value, bool negate, bool check);
-  std::string OffsetPointer(const std::string &pointer,
-                            const std::string &index);
+  std::string OffsetPointer(const std::string &pointer, const std::string &index,
+                            bool erased = false);
   std::string WithPointerSlot(AccessReceiver receiver, const std::string &type,
                               const std::string &place, std::string body);
   std::string WithPointerMutation(AccessReceiver receiver,
@@ -468,8 +471,9 @@ private:
   std::string pending_pointer_casts_;
   llvm::DenseMap<std::pair<clang::QualType, clang::QualType>, std::string>
       pointer_casts_;
-  llvm::DenseMap<const clang::FunctionDecl *, std::string> local_records_;
+  llvm::DenseMap<const clang::FunctionDecl *, std::string> local_declarations_;
   llvm::DenseMap<const clang::Expr *, std::string> temporary_names_;
+  llvm::DenseMap<const clang::ParmVarDecl *, std::string> row_bounds_;
   llvm::DenseSet<const clang::TagDecl *> moved_records_;
   unsigned next_return_ = 0;
   const TypeFacts &types_;

@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <map>
+#include <set>
 #include <utility>
 #include <variant>
 
@@ -18,11 +19,19 @@ class TrustCFiles {
 public:
   explicit TrustCFiles(std::filesystem::path root = {})
       : root_(std::move(root)) {}
+  void CountIncludes(llvm::ArrayRef<IncludeBoundary> includes);
   llvm::Error Add(const std::filesystem::path &main, llvm::StringRef text,
                   llvm::ArrayRef<IncludeBoundary> includes,
                   llvm::ArrayRef<DeclarationSpan> declarations = {},
                   llvm::ArrayRef<SourceLine> lines = {});
-  llvm::Error Compose();
+  // Each executable gets its own entry point and all common sources.
+  llvm::Error Compose(llvm::ArrayRef<unsigned> entries, unsigned selected);
+  void MarkProbe(const std::filesystem::path &input) {
+    probes_.insert(Target(input));
+  }
+  bool IsProbe(const std::filesystem::path &path) const {
+    return probes_.contains(path);
+  }
   const std::string &source() const { return source_; }
   const TrustCFileMap &files() const { return files_; }
   const std::vector<SourceLine> &lines() const { return lines_; }
@@ -56,10 +65,12 @@ private:
   void Append(const std::filesystem::path &input);
   std::filesystem::path Target(const std::filesystem::path &input) const;
 
+  std::map<std::filesystem::path, unsigned> include_counts_;
   std::filesystem::path root_;
   std::vector<std::filesystem::path> units_;
   std::map<std::filesystem::path, std::vector<InputPart>> inputs_;
   TrustCFileMap files_;
+  std::set<std::filesystem::path> probes_;
   std::map<std::pair<std::string, std::string>, clang::tooling::Range>
       shared_records_;
   std::string source_;

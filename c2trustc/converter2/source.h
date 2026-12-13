@@ -54,7 +54,7 @@ struct DeclarationSpan {
   unsigned end;
   std::string signature;
   bool default_visibility = false;
-  bool shared_record = false;
+  enum Kind { Prototype, SharedRecord, UnitDefinition } kind = Prototype;
 };
 
 // 先用 AddFile 告诉它哪些是用户原文，再用 Read 取文字、Apply 做替换。

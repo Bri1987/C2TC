@@ -21,6 +21,13 @@ int main(void) {
   assert(d3 != NULL);
   assert(strcmp(d3, buf) == 0);
   free(d3);
+  char unterm[] = {'a', 'b'};
+  char *prefix = strndup(unterm, sizeof(unterm));
+  assert(prefix && strcmp(prefix, "ab") == 0);
+  free(prefix);
+  char *empty = strndup(p, 0);
+  assert(empty && !*empty);
+  free(empty);
   char *d4 = 0;
   d4 = strdup(p);
   assert(d4 != NULL);

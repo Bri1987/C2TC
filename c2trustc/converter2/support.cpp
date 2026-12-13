@@ -60,21 +60,11 @@ static constexpr std::string_view target_keywords[] = {"operator",
 
 #include "runtime_symbols.inc"
 
-// libtc and platform names are outside the project's generated tables.
+// Platform names and types not pulled in by the runtime headers.
 static constexpr std::string_view external_names[] = {
     "Box",
-    "Rc",
-    "Weak",
-    "RefCell",
-    "Cell",
-    "RefImmut",
-    "RefMut",
-    "Vec",
-    "Option",
     "Result",
-    "Slice",
     "CStringIterator",
-    "SliceMut",
     "This",
     "int8_t",
     "uint8_t",
@@ -283,14 +273,8 @@ std::string Names::FunctionPointerName(clang::QualType type) {
         stem = GetName(field->getParent()) + '_' + GetName(field);
         break;
       }
-  if (stem.empty())
-    for (const auto *decl : declarations_)
-      if (const auto *value = clang::dyn_cast<clang::VarDecl>(decl);
-          value && value->getIdentifier() &&
-          ctx_.hasSameUnqualifiedType(value->getType(), type)) {
-        stem = GetName(value);
-        break;
-      }
+  // A caller's local variable or parameter must not rename a callback
+  // declared in a header shared by several entry points.
   if (stem.empty())
     stem = "callback";
   if (!stem.ends_with("_fn"))
@@ -299,8 +283,7 @@ std::string Names::FunctionPointerName(clang::QualType type) {
 }
 
 bool IsRuntimeFunction(std::string_view name) {
-  return name == "option_unwrap" || name == "safe_swap" ||
-         std::ranges::binary_search(runtime_functions, name);
+  return std::ranges::binary_search(runtime_functions, name);
 }
 
 void EscapeTargetIdentifier(std::string &name, bool member_or_type) {
@@ -363,6 +346,10 @@ std::string Names::ComputeName(const clang::NamedDecl *decl) {
     if (var->hasLocalStorage() && var->getIdentifier())
       for (const auto *other : declarations_)
         if (const auto *tag = clang::dyn_cast<clang::TagDecl>(other)) {
+          // Function-local tags and their aliases already get a scoped
+          // spelling. They must not rename a parameter in a shared TU.
+          if (tag->getDeclContext()->isFunctionOrMethod())
+            continue;
           const auto *alias = tag->getTypedefNameForAnonDecl();
           if ((tag->getIdentifier() && tag->getName() == var->getName()) ||
               (alias && alias->getName() == var->getName()))

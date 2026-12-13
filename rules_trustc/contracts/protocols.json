@@ -1,3 +1,27 @@
 {
-  "contracts": []
+  "contracts": [
+    {"symbol": "uname", "params": [{"index": 0, "kind": "pointer", "access": "out"}]},
+    {"symbol": "access", "params": [{"index": 0, "kind": "cstring"}]},
+    {"symbol": "creat", "params": [{"index": 0, "kind": "cstring"}]},
+    {"symbol": "mknod", "params": [{"index": 0, "kind": "cstring"}]},
+    {"symbol": "truncate", "params": [{"index": 0, "kind": "cstring"}]},
+    {"symbol": "mkstemp", "params": [{"index": 0, "kind": "cstring", "access": "inout"}]},
+    {"symbol": "readlink", "params": [{"index": 0, "kind": "cstring"}, {"index": 1, "kind": "buffer", "access": "out", "length_index": 2}]},
+    {"symbol": "sethostname", "params": [{"index": 0, "kind": "buffer", "length_index": 1}]},
+    {"symbol": "sigemptyset", "params": [{"index": 0, "kind": "pointer", "access": "out"}]},
+    {"symbol": "sigfillset", "params": [{"index": 0, "kind": "pointer", "access": "out"}]},
+    {"symbol": "sigaddset", "params": [{"index": 0, "kind": "pointer", "access": "inout"}]},
+    {"symbol": "sigdelset", "params": [{"index": 0, "kind": "pointer", "access": "inout"}]},
+    {"symbol": "sigismember", "params": [{"index": 0, "kind": "pointer", "access": "in"}]},
+    {"symbol": "wait", "params": [{"index": 0, "kind": "pointer", "access": "out", "optional": true}]},
+    {"symbol": "waitpid", "params": [{"index": 1, "kind": "pointer", "access": "out", "optional": true}]},
+    {"symbol": "wait4", "params": [{"index": 1, "kind": "pointer", "access": "out", "optional": true}, {"index": 3, "kind": "pointer", "access": "out", "optional": true}]},
+    {"symbol": "getrlimit", "params": [{"index": 1, "kind": "pointer", "access": "out"}]},
+    {"symbol": "getrusage", "params": [{"index": 1, "kind": "pointer", "access": "out"}]},
+    {"symbol": "getitimer", "params": [{"index": 1, "kind": "pointer", "access": "out"}]},
+    {"symbol": "setrlimit", "params": [{"index": 1, "kind": "pointer", "access": "in"}]},
+    {"symbol": "setitimer", "params": [{"index": 1, "kind": "pointer", "access": "in"}, {"index": 2, "kind": "pointer", "access": "out", "optional": true}]},
+    {"symbol": "settimeofday", "params": [{"index": 0, "kind": "pointer", "access": "in", "optional": true}, {"index": 1, "kind": "pointer", "access": "in", "optional": true}]},
+    {"symbol": "adjtime", "params": [{"index": 0, "kind": "pointer", "access": "in", "optional": true}, {"index": 1, "kind": "pointer", "access": "out", "optional": true}]}
+  ]
 }

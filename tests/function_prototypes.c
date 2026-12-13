@@ -16,11 +16,14 @@ static int early(int value) { return next(value); }
 __attribute__((hot)) static int late(int value) { return early(value); }
 
 int main(void) {
+    extern int read_first(char *);
     Text *text = first_text;
     if (text()[0] != 'f' || second_text()[0] != 's')
         return 1;
     if (setenv("C2TC_TEST_PROTOTYPES", "42", 1))
         return 2;
     char *configured = getenv("C2TC_TEST_PROTOTYPES");
-    return !configured || configured[0] != '4' || late(41) != 42;
+    return !configured || read_first(configured) != '4' || late(41) != 42;
 }
+
+int read_first(char *p) { return p[0]; }

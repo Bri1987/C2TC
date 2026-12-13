@@ -384,6 +384,7 @@ _Private:
 
 _Public:
     _Safe FixedArray<T> from_vec(Vec<T> elements);
+    _Safe FixedArray<T> filled(size_t length, T value);
     _Safe FixedArray<T> clone(const This *_Borrow this);
     _Safe size_t length(const This * _Borrow this);
     _Safe const T * _Borrow get(const This * _Borrow this, size_t index);
@@ -442,26 +443,49 @@ _Safe FixedArray<T> c2tc_align_array<T>(FixedArray<T> original,
 }
 
 // The source bound is evaluated once, before the array becomes accessible.
-_Safe FixedArray<T> c2tc_variable_array<T, I>(I bound) {
+_Safe size_t c2tc_array_bound<T, I>(I bound) {
     if (bound <= (I)0) c2tc_fail("ub: variable array bound must be positive");
     if constexpr (sizeof(I) > sizeof(size_t)) {
         if (bound > (I)SIZE_MAX) c2tc_fail("ub: variable array bound overflow");
     }
     size_t length = (size_t)bound;
+    if (length > SIZE_MAX / sizeof(T)) c2tc_fail("ub: variable array size overflow");
+    return length;
+}
+
+// A pointer to a variable-length row uses a flat allocation. Its column
+// boundary still applies even if the next row belongs to that allocation.
+static inline _Safe ptrdiff_t c2tc_row_index(size_t width, ptrdiff_t row, ptrdiff_t column) {
+    if (column < 0 || (size_t)column >= width)
+        c2tc_fail("ub: column outside variable array row");
+    if (row < 0 || (size_t)row > ((size_t)PTRDIFF_MAX - (size_t)column) / width)
+        c2tc_fail("ub: variable array row offset overflow");
+    return (ptrdiff_t)((size_t)row * width + (size_t)column);
+}
+
+_Safe FixedArray<T> c2tc_variable_array<T, I>(I bound) {
+    size_t length = c2tc_array_bound<T, I>(bound);
     Vec<T> elements = c2tc_vec_with_capacity<T>(length);
-    for (size_t i = 0; i < length; ++i) elements.push((T)0);
+    for (size_t i = 0; i < length; ++i) {
+        if constexpr (is_pointer<T>()) elements.push(nullptr);
+        else elements.push((T)0);
+    }
     return FixedArray<T>::from_vec(elements);
 }
 
-// 嵌套数组的默认行：首行移入，其余行独立 clone，避免共享同一行存储。
-_Safe FixedArray<T> c2tc_fixed_array_fill<T, size_t N>(T value) {
-    Vec<T> elements = c2tc_vec_with_capacity<T>(N);
-    elements.push(value);
-    for (size_t i = 1; i < N; ++i) {
+// 首项移入，其余元素独立 clone，嵌套数组的行不共享存储。
+_Safe FixedArray<T> FixedArray<T>::filled(size_t length, T value) {
+    Vec<T> elements = c2tc_vec_with_capacity<T>(length);
+    if (length != 0) elements.push(value);
+    for (size_t i = 1; i < length; ++i) {
         T element = c2tc_clone<T>(elements.get(0));
         elements.push(element);
     }
     return FixedArray<T>::from_vec(elements);
+}
+
+_Safe FixedArray<T> c2tc_fixed_array_fill<T, size_t N>(T value) {
+    return FixedArray<T>::filled(N, value);
 }
 
 // 克隆数组时为新容器分配存储。

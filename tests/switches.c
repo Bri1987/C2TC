@@ -1,3 +1,19 @@
+#include <string.h>
+
+static int local_array(int mode) {
+    switch (mode) {
+    case 0:;
+        char bytes[21];
+        memset(bytes, 1, sizeof bytes);
+        return bytes[20];
+    case 1:
+        memset(bytes, 2, sizeof bytes);
+        return bytes[20];
+    default:
+        return 0;
+    }
+}
+
 static int dispatch(int mode) {
     int result = 0;
     switch (mode) {
@@ -40,7 +56,8 @@ static int chained_labels(int value) {
     }
 }
 int main(void) {
-    return dispatch(0) != 3 || dispatch(1) != 2 || dispatch(2) != 2 ||
+    return local_array(0) != 1 || local_array(1) != 2 ||
+           dispatch(0) != 3 || dispatch(1) != 2 || dispatch(2) != 2 ||
            dispatch(99) != 24 || dispatch(4) != 4 || dispatch(5) != 8 ||
            shared(0) != 8 || shared(1) != 1 || shared(9) != 99 ||
            single(3) != 7 || single(4) != 0 || range(2) != 1 || range(0) != 0 ||

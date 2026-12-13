@@ -1,4 +1,5 @@
 #include "unistd.th"
+#include "heap_owner.th"
 #include "common/native_buffer.th"
 
 // 原生 close/lseek 保留系统返回值和 errno。
@@ -88,4 +89,103 @@ _Safe int refcount_chown(Ptr<char> path, uid_t owner, gid_t group) {
                                owner, group));
     if (result < 0) c2tc_rule_capture_errno();
     return result;
+}
+
+_Safe int refcount_execv(Ptr<char> path, Ptr<Ptr<char>> argv) {
+    Vec<unsigned char> file = c2tc_rule_c_string(path);
+    Vec<Vec<unsigned char>> strings = Vec<Vec<unsigned char>>::new();
+    for (ptrdiff_t i = 0;; ++i) {
+        Ptr<char> argument = argv.read_at(i);
+        if (argument.is_null()) break;
+        strings.push(c2tc_rule_c_string(argument));
+    }
+    // The buffers own all argument bytes until execv replaces the process
+    // or returns an error. No native address escapes a failed call.
+    Vec<char *> native = Vec<char *>::new();
+    for (size_t i = 0; i < strings.length(); ++i) {
+        const Vec<unsigned char> *_Borrow arg = strings.get(i);
+        _Unsafe native.push((char *)c2tc_rule_vec_data<unsigned char>(arg));
+    }
+    native.push(nullptr);
+    int result = _Unsafe(execv((const char *)c2tc_rule_vec_data<unsigned char>(&_Const file),
+                               c2tc_rule_vec_data<char *>(&_Const native)));
+    c2tc_rule_capture_errno();
+    return result;
+}
+
+#include <grp.h>
+
+_Safe int refcount_getgroups(int count, Ptr<gid_t> list) {
+    int result;
+    if (count <= 0) result = _Unsafe(getgroups(count, NULL));
+    else {
+        PtrSliceBorrow<gid_t> guard = PtrSliceBorrow<gid_t>::new(&_Const list, (size_t)count, true);
+        SliceMut<gid_t> groups = guard.slice_mut();
+        result = _Unsafe(getgroups(count, groups.as_mut_ptr()));
+    }
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+_Safe int refcount_setgroups(size_t count, Ptr<gid_t> list) {
+    int result;
+    if (count == 0) result = _Unsafe(setgroups(0, NULL));
+    else {
+        PtrSliceBorrow<gid_t> guard = PtrSliceBorrow<gid_t>::new(&_Const list, count, false);
+        Slice<gid_t> groups = guard.slice();
+        result = _Unsafe(setgroups(count, groups.as_ptr()));
+    }
+    if (result < 0) c2tc_rule_capture_errno();
+    return result;
+}
+
+#if defined(__linux__) && defined(__USE_GNU)
+#define C2TC_UTS_DOMAIN(F, C) F(C, CArray, (char), domainname, offsetof(Utsname, domainname), sizeof(((Utsname){0}).domainname))
+#elif defined(__linux__) && defined(__GLIBC__)
+#define C2TC_UTS_DOMAIN(F, C) F(C, CArray, (char), __domainname, offsetof(Utsname, __domainname), sizeof(((Utsname){0}).__domainname))
+#else
+#define C2TC_UTS_DOMAIN(F, C)
+#endif
+#define C2TC_UTS_FIELDS(F, C) \
+    F(C, CArray, (char), sysname, offsetof(Utsname, sysname), sizeof(((Utsname){0}).sysname)) \
+    F(C, CArray, (char), nodename, offsetof(Utsname, nodename), sizeof(((Utsname){0}).nodename)) \
+    F(C, CArray, (char), release, offsetof(Utsname, release), sizeof(((Utsname){0}).release)) \
+    F(C, CArray, (char), version, offsetof(Utsname, version), sizeof(((Utsname){0}).version)) \
+    F(C, CArray, (char), machine, offsetof(Utsname, machine), sizeof(((Utsname){0}).machine)) \
+    C2TC_UTS_DOMAIN(F, C)
+C2TC_DEFINE_NATIVE_RECORD(Utsname, sizeof(Utsname), C2TC_UTS_FIELDS)
+
+_Safe Ptr<char> refcount_getcwd(Ptr<char> buf, size_t size) {
+    if (buf.is_null()) {
+        // GNU getcwd(NULL, size) allocates size bytes, or just enough for
+        // the terminated path when size is zero. Adopt it for checked free.
+        char *path = _Unsafe(getcwd(NULL, size));
+        if (path == nullptr) {
+            c2tc_rule_capture_errno();
+            return Ptr<char>::null();
+        }
+        size_t length = _Unsafe(strlen(path)) + 1;
+        if (size == 0) size = length;
+        if (length < size) _Unsafe memset(path + length, 0, size - length);
+        _Unsafe Vec<char> bytes = c2tc_vec_adopt<char>(path, size, size);
+        Ptr<char> result = c2tc_alloc_c_array<char>(FixedArray<char>::from_vec(bytes));
+        return result;
+    }
+    if (size == 0) {
+        c2tc_rule_set_errno(EINVAL);
+        return Ptr<char>::null();
+    }
+    _Bool ok;
+    int error;
+    {
+        StrongPtr<char> root = buf.upgrade();
+        ByteSliceBorrow<char> guard = ByteSliceBorrow<char>::new(&_Const root, size, true, 0);
+        _Unsafe {
+            ok = getcwd((char *)guard.write_data(), size) != NULL;
+            error = errno;
+        }
+    }
+    if (ok) return buf;
+    c2tc_rule_set_errno(error);
+    return Ptr<char>::null();
 }

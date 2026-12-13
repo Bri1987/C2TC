@@ -161,6 +161,20 @@ _Safe size_t refcount_strspn(Ptr<char> text, Ptr<char> set) {
     }
 }
 
+// strsep 保留空字段；最后一个字段返回后把游标置空。
+_Safe Ptr<char> refcount_strsep(Ptr<Ptr<char>> state, Ptr<char> delimiters) {
+    Ptr<char> token = state.read();
+    if (token.is_null()) return Ptr<char>::null();
+    size_t width = refcount_strcspn(token.clone(), delimiters);
+    Ptr<char> end = token.offset_by((ptrdiff_t)width);
+    if (end.read() == 0) state.write(Ptr<char>::null());
+    else {
+        end.write(0);
+        state.write(end.offset_by(1));
+    }
+    return token;
+}
+
 _Safe Ptr<char> refcount_strtok_r(Ptr<char> text, Ptr<char> delimiters, Ptr<Ptr<char>> state) {
     if (text.is_null()) {
         Ptr<char> next = state.read();
@@ -314,6 +328,19 @@ _Safe Ptr<char> refcount_strcpy(Ptr<char> dst, Ptr<char> src) {
         index = index + 1;
     }
     return dst;
+}
+
+// The bounded prefix need not contain a terminator. Never read past limit.
+_Safe Ptr<char> refcount_strndup(Ptr<char> source, size_t limit) {
+    Vec<char> bytes = Vec<char>::new();
+    for (size_t i = 0; i < limit; ++i) {
+        char value = source.read_at(c2tc_checked_offset<false>(i));
+        if (value == 0) break;
+        bytes.push(value);
+    }
+    bytes.push(0);
+    Ptr<char> result = c2tc_alloc_c_array<char>(FixedArray<char>::from_vec(bytes));
+    return result;
 }
 
 // strcat 复用受检 strlen/strcpy，返回原目标别名，不复制原生返回的字符串。

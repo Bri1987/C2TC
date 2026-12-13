@@ -127,7 +127,9 @@ llvm::Expected<std::string> Emitter::Render(const AssignmentSequence &sequence,
     auto statement = Operand(operation, edits);
     if (!statement)
       return statement.takeError();
-    body += *statement + " ";
+    body += *statement;
+    // The write renderer already supplies its own statement terminator.
+    body += clang::isa<clang::CallExpr>(operation) ? "; " : " ";
   }
   return ScopedResult("{ " + body + " }", "", names_.context().VoidTy, false);
 }
@@ -183,7 +185,21 @@ llvm::Expected<std::string> Emitter::Render(PointerTest test,
       return right.takeError();
     const bool local = test.left_receiver == AccessReceiver::Local &&
                        test.right_receiver == AccessReceiver::Local;
-    if (local) {
+    if (test.left->getType()->isFunctionPointerType()) {
+      support_.RequireHeader("void.th");
+      const auto fn = llvm::formatv("C2TC_FUNCTION_TO_ANY({0}, {1})",
+                                    GetUnboxedTypeAsString(test.left->getType()),
+                                    *left).str();
+      if (test.right->getType()->isIntegerType()) {
+        auto bits = ConvertScalarCast(std::move(*right),
+                                      names_.context().getSizeType(),
+                                      test.right->getType());
+        comparison = "(c2tc_pointer_to_integer(" + fn + ") == (" + bits + "))";
+      } else {
+        comparison = "c2tc_ptr_eq_owned(" + fn + ", " +
+                     CopyPointer(std::move(*right), test.right_receiver) + ")";
+      }
+    } else if (local) {
       comparison =
           llvm::formatv("({0}).eq(&_Const ({1}))", *left, *right).str();
     } else {
@@ -251,12 +267,7 @@ llvm::Expected<std::string> Emitter::Render(PointerMath math,
   if (receiver == AccessReceiver::Local)
     return llvm::formatv("({0}).offset_by({1})", pointer, delta).str();
   auto value = CopyPointer(std::move(pointer), receiver);
-  if (base->getType()->isVoidPointerType()) {
-    support_.RequireHeader("void.th");
-    return llvm::formatv("c2tc_any_offset_by_owned({0}, {1})", value, delta)
-        .str();
-  }
-  return OffsetPointer(value, delta);
+  return OffsetPointer(value, delta, base->getType()->isVoidPointerType());
 }
 
 llvm::Expected<std::string> Emitter::Render(ConversionInfo conversion,
@@ -967,6 +978,18 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
                                rule);
     return text;
   }
+  if (auto *arg = call->zero_destination) {
+    auto value = Operand(arg, edits);
+    if (!value)
+      return value.takeError();
+    auto type = arg->getType()->getPointeeType();
+    auto name = GetUnboxedTypeAsString(type);
+    support_.RequireHeader("libc2tc_macros.th");
+    return llvm::formatv("({{ C2TC_EXPR_SCOPE {{ Ptr<{0}> __c2tc_target = "
+                         "{1}; __c2tc_target.write({2}); } })",
+                         name, *value, GetDefaultAsString(type, name))
+        .str();
+  }
   if (auto *arg = call->typed_free_argument) {
     auto value = Operand(arg, edits);
     if (!value)
@@ -991,7 +1014,7 @@ llvm::Expected<std::string> Emitter::Render(const MappedExpression *call,
   std::vector<RuleArgument> arguments;
   if (!passthrough) {
     for (unsigned i = 0; i < count; ++i) {
-      auto *arg = source_args[i];
+      auto *arg = MappedExpression::Argument(source_args[i]);
       auto operand = Operand(arg, edits);
       if (!operand)
         return operand.takeError();
@@ -1085,6 +1108,13 @@ std::string Emitter::RenderLiteralPointer(const std::string &literal) {
 llvm::Expected<std::string> Emitter::Render(VariableArraySize size,
                                             clang::CharSourceRange,
                                             llvm::ArrayRef<SourceEdit> edits) {
+  if (size.row_pointer) {
+    auto &ctx = names_.context();
+    auto *array = ctx.getAsVariableArrayType(size.operation->getTypeOfArgument());
+    return llvm::formatv("({0} * (size_t){1})", RowWidth(size.row_pointer),
+                         ctx.getTypeSizeInChars(array->getElementType()).getQuantity())
+        .str();
+  }
   auto place = Operand(size.operation->getArgumentExpr(), edits);
   if (!place)
     return place.takeError();
@@ -1161,6 +1191,20 @@ llvm::Expected<std::string> Emitter::Render(const clang::InitListExpr *init,
   const auto *record = init->getType()->getAsRecordDecl();
   if (!record)
     return std::string("{0}");
+  // C's {0} can initialize a nested anonymous union, e.g. sigaction.
+  // No generated union type or byte codec exists for that native field.
+  if (rules_.GetNativeRecordRule(init->getType())) {
+    const auto *written = init->getSyntacticForm();
+    if (!written)
+      written = init;
+    if (!written->getNumInits())
+      return std::string("{}");
+    if (written->getNumInits() == 1)
+      if (const auto *zero = clang::dyn_cast<clang::IntegerLiteral>(
+              written->getInit(0)->IgnoreParenImpCasts());
+          zero && zero->getValue().isZero())
+        return std::string("{}");
+  }
   if (record->isUnion()) {
     auto name = GetUnboxedTypeAsString(init->getType());
     auto *member = init->getInitializedFieldInUnion();
@@ -1194,7 +1238,10 @@ llvm::Expected<std::string> Emitter::Render(const clang::InitListExpr *init,
                                   !OwnedRecord(init->getType()));
     if (!value)
       return value.takeError();
-    result += llvm::formatv(" .{0} = {1},", Name(field), *value).str();
+    if (HasFieldName(*field))
+      result += llvm::formatv(" .{0} = {1},", Name(field), *value).str();
+    else
+      result += " " + *value + ",";
   }
   return result + " }";
 }
@@ -1304,9 +1351,20 @@ Emitter::AccessOperands(const AccessInfo &access,
     auto value = Operand(access.index, edits);
     if (!value)
       return value.takeError();
-    index = access.path == AccessPath::FixedArrayElement
-                ? "(size_t)(" + *value + ")"
-                : PointerOffset(std::move(*value), false, access.check_index);
+    if (access.row_pointer) {
+      auto row = Operand(access.row_index, edits);
+      if (!row)
+        return row.takeError();
+      index = llvm::formatv("c2tc_row_index({0}, {1}, {2})",
+                            RowWidth(access.row_pointer),
+                            PointerOffset(std::move(*row), false, true),
+                            PointerOffset(std::move(*value), false, true))
+                  .str();
+    } else {
+      index = access.path == AccessPath::FixedArrayElement
+                  ? "(size_t)(" + *value + ")"
+                  : PointerOffset(std::move(*value), false, access.check_index);
+    }
   }
   return std::pair(std::move(*place), std::move(index));
 }
@@ -1450,7 +1508,7 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
   case AccessKind::Address:
     support_.RequireHeader("rc.th");
     if (access.path == AccessPath::CheckedPointer)
-      return OffsetPointer(place, index);
+      return OffsetPointer(place, index, type->isVoidType());
     if (access.path == AccessPath::StaticObject)
       return StaticAddress(place);
     return llvm::formatv("Ptr<{0}>::from_stack_single(&_Const ({1}))",
@@ -1551,6 +1609,33 @@ Emitter::RenderAccess(AccessInfo access, llvm::ArrayRef<SourceEdit> edits) {
     auto value = Operand(rhs, edits);
     if (!value)
       return value.takeError();
+    // Only POSIX's native handler union needs the system callback ABI.
+    if (access.path == AccessPath::ManagedObject &&
+        !access.projection.empty() && type->isFunctionPointerType()) {
+      const auto *rule = rules_.GetNativeRecordRule(access.record);
+      if (rule && rule->native_record == "sigaction") {
+        const auto *member = clang::cast<clang::MemberExpr>(
+            access.place->IgnoreParens());
+        auto name = member->getMemberDecl()->getName();
+        if (!access.result_used && (name == "sa_handler" ||
+                                    name == "sa_sigaction")) {
+          support_.RequireHeader("signal/action.th");
+          auto owner = "&_Const (" + place + ")";
+          if (name == "sa_handler")
+            return ScopedAccess(access, "refcount_set_handler(" + owner +
+                                            ", " + *value + ");",
+                                value_type);
+          if (!rhs->getReferencedDeclOfCallee() ||
+              !clang::isa<clang::FunctionDecl>(rhs->getReferencedDeclOfCallee()))
+            return llvm::createStringError(
+                llvm::inconvertibleErrorCode(),
+                "[C2TC-UNSUPPORTED] sa_sigaction requires a known function");
+          return ScopedAccess(access, "refcount_set_sigaction<" + *value +
+                                          ">(" + owner + ");",
+                              value_type);
+        }
+      }
+    }
     return Write(access, place, std::move(*value), value_type,
                  rhs->HasSideEffects(names_.context()), index, *field);
   }
@@ -1837,10 +1922,15 @@ std::string Emitter::PointerOffset(std::string value, bool negate, bool check) {
 }
 
 std::string Emitter::OffsetPointer(const std::string &pointer,
-                                   const std::string &index) {
+                                   const std::string &index, bool erased) {
   if (index.empty())
     return "(" + pointer + ")";
-  return "c2tc_ptr_offset_by_owned(" + pointer + ", " + index + ")";
+  // GNU void * indexing uses the same byte offsets as pointer arithmetic.
+  if (erased)
+    support_.RequireHeader("void.th");
+  const char *helper = erased ? "c2tc_any_offset_by_owned"
+                              : "c2tc_ptr_offset_by_owned";
+  return llvm::formatv("{0}({1}, {2})", helper, pointer, index).str();
 }
 
 std::string Emitter::WithPointerSlot(AccessReceiver receiver,

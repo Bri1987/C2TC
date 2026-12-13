@@ -24,6 +24,11 @@ int main(void) {
   assert(writev(-1, vectors, 4) == -1 && errno == EBADF);
   assert(writev(fds[1], vectors, -1) == -1 && errno == EINVAL);
 
+  struct iovec target[] = {{bytes + 1, 2}, {NULL, 0}, {bytes + 3, 3}};
+  assert(write(fds[1], "abc", 3) == 3);
+  assert(readv(fds[0], target, 3) == 3);
+  assert(strcmp(bytes, "0abc45") == 0);
+  assert(readv(-1, target, 3) == -1 && errno == EBADF);
   assert(close(fds[0]) == 0);
   assert(close(fds[1]) == 0);
   puts(output);

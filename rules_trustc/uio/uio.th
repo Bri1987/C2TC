@@ -20,5 +20,5 @@ _Safe C2TCByteRepr<IOVec> c2tc_iovec_byte_repr(void);
 C2TC_DEFINE_BYTE_REPR_PROVIDER(IOVec, c2tc_iovec_byte_repr())
 
 _Safe ssize_t refcount_writev(int fd, Ptr<IOVec> vectors, int count);
-
+_Safe ssize_t refcount_readv(int fd, Ptr<IOVec> vectors, int count);
 #endif

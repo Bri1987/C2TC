@@ -1,5 +1,9 @@
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/utsname.h>
 
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
@@ -20,5 +24,19 @@ int main(int argc, char **argv) {
     if (pipe(descriptors) != 0 || write(descriptors[1], input, 3) != 3 ||
         read(descriptors[0], output, 3) != 3 || output[1] != 255) return 9;
     if (close(descriptors[0]) != 0 || close(descriptors[1]) != 0) return 10;
+    struct utsname system_info;
+    if (uname(&system_info) != 0 || !system_info.sysname[0] || !system_info.machine[0]) return 11;
+    char path[4096];
+    if (getcwd(path, sizeof(path)) != path || path[0] != '/') return 12;
+    char *cwd = getcwd(NULL, 0);
+    if (!cwd || strcmp(cwd, path)) return 13;
+    free(cwd);
+    cwd = getcwd(NULL, sizeof(path));
+    if (!cwd || strcmp(cwd, path)) return 14;
+    cwd[sizeof(path) - 1] = 0;
+    free(cwd);
+    if (getcwd(path, 1) || errno != ERANGE) return 15;
+    if (getcwd(path, 0) || errno != EINVAL) return 16;
+    if (getcwd(NULL, 1) || errno != ERANGE) return 17;
     return 0;
 }

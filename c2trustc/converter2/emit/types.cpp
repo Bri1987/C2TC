@@ -39,9 +39,10 @@ std::string Emitter::GetUnboxedTypeAsString(clang::QualType type) {
       return "AnyPtr";
     }
     support_.RequireHeader("rc.th");
-    return llvm::formatv("Ptr<{0}>",
-                         GetUnboxedTypeAsString(type->getPointeeType()))
-        .str();
+    auto element = type->getPointeeType();
+    if (auto *row = names_.context().getAsVariableArrayType(element))
+      element = row->getElementType();
+    return llvm::formatv("Ptr<{0}>", GetUnboxedTypeAsString(element)).str();
   }
   if (type->isBooleanType())
     return "_Bool";
@@ -97,6 +98,8 @@ void Emitter::ForwardSignatureType(clang::QualType type) {
   if (type->isPointerType() && !type->isFunctionPointerType())
     return ForwardSignatureType(type->getPointeeType());
   if (auto *record = type->getAsRecordDecl()) {
+    if (rules_.GetNativeRecordRule(type))
+      return;
     auto name = Name(record->getCanonicalDecl());
     support_.AddFunctionTypeForward(
         llvm::formatv(
@@ -366,10 +369,10 @@ std::string Emitter::BorrowByteRepr(const std::string &repr) {
 std::string Emitter::LayoutType(const clang::RecordDecl &record) {
   auto *decl = record.getCanonicalDecl();
   auto type = llvm_compat::CanonicalTagType(names_.context(), decl);
-  auto name = Name(decl);
-  if (const auto *rule = rules_.GetNativeRecordRule(type))
-    return rule->type_info.type;
-  return name;
+  if (const auto *rule = rules_.GetTypeRule(type);
+      rule && (rule->owned_record || rules_.GetNativeRecordRule(type)))
+    return GetUnboxedTypeAsString(type);
+  return Name(decl);
 }
 
 std::string Emitter::RecordReprName(const clang::RecordDecl &record) {
@@ -487,6 +490,8 @@ std::string Emitter::ArrayElementType(clang::QualType type) {
 }
 
 bool Emitter::HasAggregateByteRepr(clang::QualType type) const {
+  if (type->isVariableArrayType())
+    return false;
   if (type->isPointerType())
     return true;
   if (const auto *array = names_.context().getAsArrayType(type)) {

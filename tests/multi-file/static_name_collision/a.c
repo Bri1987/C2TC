@@ -17,6 +17,10 @@ float b_foo();
 int b_bar();
 
 int main(void) {
+  (void)sizeof(struct {
+    int check : __builtin_types_compatible_p(
+        __typeof__(same_name_different_type), int) ? 1 : -1;
+  });
   assert(a_foo() == 1);
   assert(b_foo() == 1.0f);
   assert(a_bar() == 5);

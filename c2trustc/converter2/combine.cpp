@@ -60,6 +60,9 @@ public:
           !value->hasExternalFormalLinkage() ||
           !IsInUnit(ctx_.getSourceManager(), value->getLocation(), input_))
         continue;
+      if (auto *fn = clang::dyn_cast<clang::FunctionDecl>(value);
+          fn && fn->isMain() && fn->doesThisDeclarationHaveABody())
+        interface_.defines_main = true;
       auto source_type = value->getType();
       // C permits an incomplete array declaration of a complete external
       // object. The combined AST checks any conflicting known extents.
@@ -206,7 +209,9 @@ public:
           // separate internal linkage and can enable different macro branches.
           event.inline_in_unit =
               std::filesystem::path(event.path).extension() == ".c";
-          stack.push_back(event.inline_in_unit ? std::string() : event.path);
+          // An inlined implementation inherits the scope of its containing
+          // output file. A shared header must not acquire TU-specific names.
+          stack.push_back(event.inline_in_unit ? stack.back() : event.path);
         }
         origins_[event.offset] = stack.back();
       }
@@ -223,10 +228,16 @@ public:
         continue;
       if (includes_)
         MarkInlineIncludes(decl->getSourceRange());
-      if (declarations_)
-        if (const auto *fn = clang::dyn_cast<clang::FunctionDecl>(decl);
-            fn && !DescribePrototype(*fn))
+      if (declarations_) {
+        if (const auto *var = clang::dyn_cast<clang::VarDecl>(decl);
+            var && var->hasInit() && var->hasExternalFormalLinkage() &&
+            !Header(*var).empty() &&
+            !DescribeDeclaration(*var, DeclarationSpan::UnitDefinition))
           return std::move(error_);
+        if (const auto *fn = clang::dyn_cast<clang::FunctionDecl>(decl);
+            fn && !DescribeFunction(*fn))
+          return std::move(error_);
+      }
       if (!TraverseDecl(decl))
         return std::move(error_);
     }
@@ -311,6 +322,18 @@ public:
     return Rename(expr->getDecl(), expr->getLocation());
   }
 
+  bool VisitUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr *expr) {
+    // A type location does not visit the fields of a record defined inside
+    // sizeof. Their widths and array bounds can refer to TU-local names.
+    if (!expr->isArgumentType())
+      return true;
+    auto *record = expr->getArgumentType()->getAsRecordDecl();
+    if (!record || !record->isCompleteDefinition() ||
+        !expr->getSourceRange().fullyContains(record->getSourceRange()))
+      return true;
+    return TraverseDecl(record);
+  }
+
   bool VisitTypedefTypeLoc(clang::TypedefTypeLoc loc) {
     return Rename(loc.getTypePtr()->getDecl(), loc.getNameLoc());
   }
@@ -334,31 +357,44 @@ public:
     if (!decl->isCompleteDefinition())
       return true;
     const auto braces = decl->getBraceRange();
+    auto tag = [&] {
+      // C permits "struct{" with no space before the opening brace.
+      const auto &sm = ctx_.getSourceManager();
+      auto before = braces.getBegin().getLocWithOffset(-1);
+      auto c = static_cast<unsigned char>(*sm.getCharacterData(before));
+      return (std::isspace(c) ? "" : " ") + name + " ";
+    };
     // In file mode the shared header itself is deduplicated before analysis.
     if (!includes_ && shared && !composition_.OwnsDefinition(key, unit_))
       return Add(clang::CharSourceRange::getTokenRange(braces),
-                 decl->getIdentifier() ? "" : name + " ", true);
+                 decl->getIdentifier() ? "" : tag(), true);
     if (shared && !decl->getIdentifier())
       return Add(clang::CharSourceRange::getCharRange(braces.getBegin(),
                                                       braces.getBegin()),
-                 name + " ");
+                 tag());
     if (shared && declarations_ && clang::isa<clang::RecordDecl>(decl))
-      return DescribeSharedRecord(*decl, name);
+      return DescribeDeclaration(*decl, DeclarationSpan::SharedRecord, name);
     return true;
   }
 
 private:
-  bool DescribeSharedRecord(const clang::TagDecl &decl, std::string name) {
-    // Keep the definition separate only when the declaration consists of
-    // the named record and its semicolon.
+  // Only split complete single-declarator statements at a file boundary.
+  bool DescribeDeclaration(const clang::Decl &decl, DeclarationSpan::Kind kind,
+                           std::string signature = {},
+                           bool default_visibility = false) {
     if (declarations_at_.lookup(decl.getBeginLoc()) != 1)
       return true;
-    auto semicolon = clang::Lexer::findNextToken(
-        decl.getEndLoc(), ctx_.getSourceManager(), ctx_.getLangOpts());
-    if (!semicolon || semicolon->isNot(clang::tok::semi))
-      return true;
+    auto last = decl.getEndLoc();
+    const auto *fn = clang::dyn_cast<clang::FunctionDecl>(&decl);
+    if (!fn || !fn->doesThisDeclarationHaveABody()) {
+      auto semicolon = clang::Lexer::findNextToken(
+          last, ctx_.getSourceManager(), ctx_.getLangOpts());
+      if (!semicolon || semicolon->isNot(clang::tok::semi))
+        return true;
+      last = semicolon->getLocation();
+    }
     auto located = source_.Locate(clang::CharSourceRange::getTokenRange(
-        decl.getBeginLoc(), semicolon->getLocation()));
+        decl.getBeginLoc(), last));
     if (!located) {
       error_ = located.takeError();
       return false;
@@ -371,16 +407,19 @@ private:
       return true;
     declarations_->push_back({.begin = begin,
                               .end = end,
-                              .signature = std::move(name),
-                              .shared_record = true});
+                              .signature = std::move(signature),
+                              .default_visibility = default_visibility,
+                              .kind = kind});
     return true;
   }
 
-  bool DescribePrototype(const clang::FunctionDecl &fn) {
-    if (Header(fn).empty() || declarations_at_.lookup(fn.getBeginLoc()) != 1 ||
-        !fn.hasPrototype() || fn.isInlined() ||
-        fn.doesThisDeclarationHaveABody() || !fn.hasExternalFormalLinkage() ||
-        !llvm::all_of(
+  bool DescribeFunction(const clang::FunctionDecl &fn) {
+    if (Header(fn).empty() || !fn.hasPrototype() || fn.isInlined() ||
+        !fn.hasExternalFormalLinkage())
+      return true;
+    if (fn.doesThisDeclarationHaveABody())
+      return DescribeDeclaration(fn, DeclarationSpan::UnitDefinition);
+    if (!llvm::all_of(
             fn.attrs(),
             [](const auto *attribute) {
               return IsSourceOnlyFunctionAttribute(attribute) ||
@@ -392,16 +431,6 @@ private:
         }))
       return true;
 
-    auto semicolon = clang::Lexer::findNextToken(
-        fn.getEndLoc(), ctx_.getSourceManager(), ctx_.getLangOpts());
-    if (!semicolon || semicolon->isNot(clang::tok::semi))
-      return true;
-    auto located = source_.Locate(clang::CharSourceRange::getTokenRange(
-        fn.getBeginLoc(), semicolon->getLocation()));
-    if (!located) {
-      error_ = located.takeError();
-      return false;
-    }
     std::string signature = fn.getNameAsString() + ":" +
                             fn.getType().getCanonicalType().getAsString();
     bool default_visibility = false;
@@ -411,11 +440,8 @@ private:
       if (!default_visibility)
         signature += ":" + std::to_string(attribute->getVisibility());
     }
-    declarations_->push_back(
-        {located->bytes.getOffset(),
-         located->bytes.getOffset() + located->bytes.getLength(),
-         std::move(signature), default_visibility});
-    return true;
+    return DescribeDeclaration(fn, DeclarationSpan::Prototype,
+                               std::move(signature), default_visibility);
   }
 
   bool InInput(clang::SourceLocation loc) const {
@@ -461,8 +487,12 @@ private:
   bool Rename(const clang::NamedDecl *decl, clang::SourceLocation loc) {
     if (!InInput(loc) || !InInput(decl->getCanonicalDecl()->getLocation()))
       return true;
-    auto text =
-        Replacement(*clang::cast<clang::NamedDecl>(decl->getCanonicalDecl()));
+    // C allows identical typedefs in distinct headers. Use the written
+    // alias so its generated name does not depend on include order.
+    const auto *target = clang::isa<clang::TypedefNameDecl>(decl)
+                             ? decl
+                             : clang::cast<clang::NamedDecl>(decl->getCanonicalDecl());
+    auto text = Replacement(*target);
     if (text.empty() || !renamed_.insert(loc).second)
       return true;
     return Add(clang::CharSourceRange::getTokenRange(loc), std::move(text));

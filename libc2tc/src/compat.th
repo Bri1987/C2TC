@@ -2,6 +2,7 @@
 #define C2TC_COMPAT_H
 
 #include "static_storage.th"
+#include <errno.h>
 
 // 独立的 Value<i32> 初始为零，仅返回其弱 Ptr。
 _Safe Ptr<int> cpp2rust_errno(void);

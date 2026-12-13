@@ -30,6 +30,13 @@ std::string RecordTokens(const std::string &text) {
 }
 } // namespace
 
+void TrustCFiles::CountIncludes(llvm::ArrayRef<IncludeBoundary> includes) {
+  std::set<fs::path> seen;
+  for (const auto &event : includes)
+    if (!event.path.empty() && !event.skipped && seen.insert(event.path).second)
+      ++include_counts_[event.path];
+}
+
 llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
                              llvm::ArrayRef<IncludeBoundary> includes,
                              llvm::ArrayRef<DeclarationSpan> declarations,
@@ -56,10 +63,38 @@ llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
   };
   std::vector<Frame> stack = {{main, {}}};
   std::set<fs::path> entered = {main};
+  // A header may include system headers before its own include guard.
+  // Reusing its first occurrence is safe only for a matching include prefix,
+  // without declarations or a reconfigurable assert.h.
+  auto repeated_prefix = [&](const Frame &frame) {
+    auto first = inputs_.find(frame.path);
+    if (frame.parts.size() != 1 || first == inputs_.end() ||
+        first->second.empty())
+      return false;
+    auto *repeat = std::get_if<Spelling>(&frame.parts.front());
+    auto *original = std::get_if<Spelling>(&first->second.front());
+    if (!repeat || !original)
+      return false;
+    auto prefix = llvm::StringRef(repeat->text).trim();
+    auto full = llvm::StringRef(original->text).trim();
+    if (!full.consume_front(prefix))
+      return false;
+    for (auto line : llvm::split(prefix, '\n')) {
+      auto directive = line.trim();
+      if (!directive.empty() &&
+          (!directive.consume_front("#include <") ||
+           !directive.consume_back(">") || directive == "assert.h"))
+        return false;
+    }
+    return true;
+  };
   auto finish = [&]() -> llvm::Error {
     auto frame = std::move(stack.back());
     stack.pop_back();
-    if (frame.repeated && !CompatibleHeaderVariants(frame.parts, {})) {
+    if (frame.repeated && repeated_prefix(frame))
+      frame.skipped = true;
+    if (frame.repeated && !frame.skipped &&
+        !CompatibleHeaderVariants(frame.parts, {})) {
       if (frame.empty)
         return llvm::Error::success();
       // The first occurrence provides the shared interface. Later macro
@@ -102,13 +137,14 @@ llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
     }
     return llvm::Error::success();
   };
-  auto append_text = [&](unsigned begin, unsigned end) {
+  Frame definitions;
+  auto append_text = [&](Frame &frame, unsigned begin, unsigned end) {
     auto first =
         std::ranges::lower_bound(lines, begin, {}, &SourceLine::offset);
     auto last = std::lower_bound(
         first, lines.end(), end,
         [](const auto &mark, unsigned limit) { return mark.offset < limit; });
-    stack.back().AppendText(text.slice(begin, end), {first, last}, begin);
+    frame.AppendText(text.slice(begin, end), {first, last}, begin);
   };
   unsigned start = 0;
   auto declaration = declarations.begin();
@@ -118,18 +154,27 @@ llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
         return llvm::createStringError(
             llvm::inconvertibleErrorCode(),
             "a declaration crosses a source boundary");
-      append_text(start, declaration->begin);
-      auto spelling = text.slice(declaration->begin, declaration->end).str();
-      if (declaration->shared_record)
+      append_text(stack.back(), start, declaration->begin);
+      auto spelling = text.slice(declaration->begin, declaration->end);
+      if (declaration->kind == DeclarationSpan::UnitDefinition) {
+        // A macro can enable an external definition in just one
+        // includer. Emit it once in that unit, after the header's types.
+        if (include_counts_[stack.back().path] > 1) {
+          append_text(definitions, declaration->begin, declaration->end);
+          definitions.AppendText("\n", {}, 0);
+        } else {
+          append_text(stack.back(), declaration->begin, declaration->end);
+        }
+      } else if (declaration->kind == DeclarationSpan::SharedRecord)
         stack.back().parts.emplace_back(
-            RecordSpelling{declaration->signature, std::move(spelling)});
+            RecordSpelling{declaration->signature, spelling.str()});
       else
         stack.back().parts.emplace_back(
-            PrototypeSpelling{declaration->signature, std::move(spelling),
+            PrototypeSpelling{declaration->signature, spelling.str(),
                               declaration->default_visibility});
       start = declaration++->end;
     }
-    append_text(start, end);
+    append_text(stack.back(), start, end);
     start = end;
     return llvm::Error::success();
   };
@@ -139,6 +184,10 @@ llvm::Error TrustCFiles::Add(const fs::path &main, llvm::StringRef text,
     if (event.path.empty()) {
       if (auto error = finish())
         return error;
+      if (stack.size() == 1 && !definitions.parts.empty()) {
+        stack.front().parts.push_back(std::move(definitions.parts.front()));
+        definitions.parts.clear();
+      }
     } else {
       fs::path path(event.path);
       const bool repeated = !event.inline_in_unit && !event.skipped &&
@@ -306,7 +355,12 @@ void TrustCFiles::Append(const fs::path &input) {
   }
 }
 
-llvm::Error TrustCFiles::Compose() {
+llvm::Error TrustCFiles::Compose(llvm::ArrayRef<unsigned> entries,
+                                 unsigned selected) {
+  files_.clear();
+  lines_.clear();
+  source_.clear();
+  shared_records_.clear();
   if (root_.empty())
     root_ = units_.front().parent_path();
   for (const auto &[path, parts] : inputs_) {
@@ -330,8 +384,9 @@ llvm::Error TrustCFiles::Compose() {
           llvm::inconvertibleErrorCode(),
           "file names map to the same TrustC output: %s",
           Target(path).string().c_str());
-  for (const auto &unit : units_)
-    Append(unit);
+  for (unsigned i = 0; i < units_.size(); ++i)
+    if (i == selected || !std::ranges::binary_search(entries, i))
+      Append(units_[i]);
   return llvm::Error::success();
 }
 } // namespace cpp2rust::converter2

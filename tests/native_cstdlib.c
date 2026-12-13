@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -6,10 +7,19 @@ static int compare(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+static int *pending;
+
+static void release_pending(void) {
+    if (*pending != 42) abort();
+    free(pending);
+}
+
+static void update_pending(void) { ++*pending; }
+
 int main(void) {
     const char *value = getenv("PATH");
     if (value == NULL || value[0] == 0) return 1;
-    char buffer[64];
+    char buffer[PATH_MAX];
     char *resolved = realpath("/", buffer);
     if (resolved != buffer || strcmp(buffer, "/") != 0) return 2;
     char *allocated = realpath("/", NULL);
@@ -22,5 +32,10 @@ int main(void) {
     int key = 2;
     int *found = bsearch(&key, values, 3, sizeof(int), compare);
     if (found == NULL || *found != 2) return 6;
+    pending = malloc(sizeof *pending);
+    if (!pending) return 7;
+    *pending = 41;
+    // Callbacks run in reverse order while the static pointer and heap are live.
+    if (atexit(release_pending) != 0 || atexit(update_pending) != 0) return 8;
     return 0;
 }

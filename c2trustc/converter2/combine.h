@@ -23,6 +23,7 @@ struct SourceLine;
 
 // These descriptions outlive the AST that was used to collect them.
 struct UnitInterface {
+  bool defines_main = false;
   std::map<std::string, std::string> symbols;
   std::map<std::string, std::string> tags;
   std::map<std::string, std::set<std::string>> tag_headers;

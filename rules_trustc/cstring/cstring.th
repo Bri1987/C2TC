@@ -3,7 +3,7 @@
 
 #include "alloc.th"
 
-// 对应 rules/cstring/src.c 的 18 个 C 入口；refcount 保留受检访问，unsafe 直接使用 C API。
+// 对应 rules/cstring/src.c 的 C 入口；refcount 保留受检访问，unsafe 直接使用 C API。
 _Safe AnyPtr refcount_memcpy(AnyPtr dst, AnyPtr src, size_t count);
 _Safe AnyPtr refcount_memmove(AnyPtr dst, AnyPtr src, size_t count);
 _Safe AnyPtr refcount_memset(AnyPtr dst, int value, size_t count);
@@ -61,6 +61,7 @@ _Safe AnyPtr refcount_memchr(AnyPtr text, int value, size_t count);
 _Safe Ptr<char> refcount_strrchr(Ptr<char> text, int value);
 _Safe size_t refcount_strcspn(Ptr<char> text, Ptr<char> set);
 _Safe size_t refcount_strspn(Ptr<char> text, Ptr<char> set);
+_Safe Ptr<char> refcount_strsep(Ptr<Ptr<char>> state, Ptr<char> delimiters);
 _Safe Ptr<char> refcount_strtok_r(Ptr<char> text, Ptr<char> delimiters, Ptr<Ptr<char>> state);
 _Safe Ptr<char> refcount_strtok(Ptr<char> text, Ptr<char> delimiters);
 _Safe Ptr<char> refcount_strstr(Ptr<char> text, Ptr<char> needle);
@@ -72,6 +73,7 @@ _Safe int refcount_strncasecmp(Ptr<char> left, Ptr<char> right, size_t count);
 _Safe Ptr<char> refcount_strerror(int error);
 _Safe Ptr<char> refcount_strerror_r(int error, Ptr<char> buffer, size_t count);
 _Safe Ptr<char> refcount_strcpy(Ptr<char> dst, Ptr<char> src);
+_Safe Ptr<char> refcount_strndup(Ptr<char> source, size_t limit);
 _Safe Ptr<char> refcount_strncpy(Ptr<char> dst, Ptr<char> src, size_t count);
 _Safe Ptr<char> refcount_strcat(Ptr<char> dst, Ptr<char> src);
 _Safe Ptr<char> refcount_strncat(Ptr<char> dst, Ptr<char> src, size_t count);

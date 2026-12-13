@@ -1,10 +1,16 @@
 #include "termios.th"
 #include "common/native.th"
 
+_Safe static struct termios termios_native(const Ptr<Termios> *_Borrow value) {
+    StrongPtr<Termios> root = value->upgrade();
+    BorrowRef<Termios> guard = root.borrow();
+    struct termios result = guard.deref()->to_libc();
+    return result;
+}
+
 // 受检读取记录，fd/action 直接交原生 API。
 _Safe int refcount_tcsetattr(int a0, int a1, Ptr<Termios> a2) {
-    struct termios native;
-    { StrongPtr<Termios> root = a2.upgrade(); BorrowRef<Termios> guard = root.borrow(); native = guard.deref()->to_libc(); }
+    struct termios native = termios_native(&_Const a2);
     int result = _Unsafe(tcsetattr(a0, a1, &native));
     if (result < 0) c2tc_rule_capture_errno();
     return result;
@@ -16,4 +22,30 @@ _Safe int refcount_tcgetattr(int a0, Ptr<Termios> a1) {
     int result = _Unsafe(tcgetattr(a0, &native));
     if (result < 0) { c2tc_rule_capture_errno(); return result; }
     Termios value = Termios::from_libc(&_Const native); a1.write(value); return 0;
+}
+
+_Safe speed_t refcount_cfgetispeed(Ptr<Termios> value) {
+    struct termios native = termios_native(&_Const value);
+    return _Unsafe(cfgetispeed(&native));
+}
+
+_Safe int refcount_cfsetispeed(Ptr<Termios> value, speed_t speed) {
+    struct termios native = termios_native(&_Const value);
+    int result = _Unsafe(cfsetispeed(&native, speed));
+    if (result < 0) c2tc_rule_capture_errno();
+    else value.write(Termios::from_libc(&_Const native));
+    return result;
+}
+
+_Safe speed_t refcount_cfgetospeed(Ptr<Termios> value) {
+    struct termios native = termios_native(&_Const value);
+    return _Unsafe(cfgetospeed(&native));
+}
+
+_Safe int refcount_cfsetospeed(Ptr<Termios> value, speed_t speed) {
+    struct termios native = termios_native(&_Const value);
+    int result = _Unsafe(cfsetospeed(&native, speed));
+    if (result < 0) c2tc_rule_capture_errno();
+    else value.write(Termios::from_libc(&_Const native));
+    return result;
 }

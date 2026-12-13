@@ -4,6 +4,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include <utime.h>
+#include <sys/resource.h>
 
 typedef struct tm t1;
 typedef struct timeval t2;
@@ -46,3 +47,11 @@ time_t f13(struct tm *value) { return timegm(value); }
 int f14(const struct timespec *request, struct timespec *remaining) {
   return nanosleep(request, remaining);
 }
+
+typedef struct itimerval t4;
+
+typedef struct timezone t5;
+
+typedef struct rlimit t6;
+
+typedef struct rusage t7;
